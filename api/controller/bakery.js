@@ -330,6 +330,15 @@ const loadOrder = async (bakery, store, rawId, transaction, lock = false) => {
   return row
 }
 
+// DR-BKY-12 / BR-BKY-023: what is still owed on the POS order behind a
+// pre-order (collected minus refunded, same math as serializeOrders).
+const outstandingOf = async (row, transaction) => {
+  const order = await db.order.findByPk(row.orderId, { attributes: ['id', 'totalPrice'], paranoid: false, transaction })
+  const payments = await db.transaction.findAll({ where: { order: row.orderId }, attributes: ['amount'], transaction })
+  const paid = payments.reduce((s, p) => s + Number(p.amount || 0), 0)
+  return Math.max(0, (Number(order?.totalPrice) || 0) - Math.max(0, paid))
+}
+
 const publicOrder = async (id, transaction) => (await serializeOrders([await db.bakery_order.findByPk(id, { transaction })], transaction))[0]
 
 // ---------- dates ----------
@@ -557,6 +566,14 @@ exports.updateStatus = bakeryRoute({ perm: 'bakery.order.manage', store: true },
     }
     if (input.status === 'PICKED_UP' && row.fulfillmentType !== 'pickup') throw invalidTransition(from, input.status, 'Pesanan ini dikirim, bukan diambil')
     if (input.status === 'DELIVERED' && row.fulfillmentType !== 'delivery') throw invalidTransition(from, input.status, 'Pesanan ini diambil, bukan dikirim')
+    if (DONE.includes(input.status)) {
+      // Handing the goods over needs the bill settled first; no credit/tempo
+      // exception in the MVP (DR-BKY-12). Laundry's equivalent is 409 OUTSTANDING_PAYMENT.
+      const remainingAmount = await outstandingOf(row, t)
+      if (remainingAmount > 0) {
+        throw new BakeryError('PAYMENT_REQUIRED', 'Pesanan harus lunas sebelum diambil/dikirim. Catat pelunasan dulu.', 409, { remainingAmount })
+      }
+    }
     await db.bakery_status_history.create(
       { tenantId: bakery.tenant.id, bakeryOrderId: row.id, fromStatus: from, toStatus: input.status, reason: input.reason || null, idempotencyKey: input.idempotencyKey, createdBy: user.id },
       { transaction: t }
