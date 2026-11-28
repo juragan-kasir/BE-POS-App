@@ -683,7 +683,8 @@ module.exports = async () => {
     '20261119000007-queue-daily-number', // batch B25
     '20261121000001-salon-domain', // batch B26
     '20261124000001-store-tenant-check', // batch B27
-    '20261125000001-bakery-domain' // batch B28
+    '20261125000001-bakery-domain', // batch B28
+    '20261129000001-waiter-request-number-length' // batch B29
   ]
   try {
     const { Sequelize } = require('sequelize')

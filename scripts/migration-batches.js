@@ -403,6 +403,18 @@ const E2_BATCHES = Object.freeze({
     // like laundry_order). The tenant model reads bakerySettings, so B28
     // must be recorded before this code deploys: run it BEFORE the merge.
     openGates: []
+  }),
+  B29: deepFreeze({
+    id: 'B29',
+    title: 'waiter_request.requestNumber VARCHAR(20) -> VARCHAR(40)',
+    expectedCount: 1,
+    migrations: ['20261129000001-waiter-request-number-length.js'],
+    // WR-<storeId>-<yymmdd>-<seq> overflowed VARCHAR(20) once a store id had
+    // 6 digits (400 VALUE_TOO_LONG on waiter requests). Catalog-only widen,
+    // replay-safe, down() no-op. The model declares STRING(40) but Sequelize
+    // does not enforce lengths, so B29 may run before or after the deploy;
+    // run it BEFORE the merge like every batch.
+    openGates: []
   })
 })
 
@@ -434,7 +446,8 @@ const BATCH_ORDER = Object.freeze([
   'B25',
   'B26',
   'B27',
-  'B28'
+  'B28',
+  'B29'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

@@ -14,7 +14,8 @@ module.exports = (sequelize, DataTypes) => {
       },
       requestNumber: {
         allowNull: false,
-        type: DataTypes.STRING(20)
+        // B29: widened from 20 (WR-<storeId>-<yymmdd>-<seq> overflowed at 6-digit store ids)
+        type: DataTypes.STRING(40)
       },
       tableId: {
         type: DataTypes.INTEGER
