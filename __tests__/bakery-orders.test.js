@@ -298,6 +298,17 @@ describe('pre-orders', () => {
     expect(res.body.items.find((i) => i.productId === String(f.roti.id))).toMatchObject({ orderedQty: 10, hasRecipe: false, materials: [] })
   })
 
+  test('pickup is refused while the order is not fully paid (DR-BKY-12)', async () => {
+    const path = `/bakery/orders/${f.order.id}/status${qa()}`
+    const early = await call('kasir', 'patch', path, { status: 'PICKED_UP', idempotencyKey: key() })
+    expect(early.status).toBe(409)
+    expect(early.body.code).toBe('PAYMENT_REQUIRED')
+    expect(early.body.details).toMatchObject({ remainingAmount: 500000 })
+    const row = await db.bakery_order.findByPk(Number(f.order.id))
+    expect(row.processStatus).toBe('READY')
+    expect(await db.bakery_status_history.count({ where: { bakeryOrderId: row.id, toStatus: 'PICKED_UP' } })).toBe(0)
+  })
+
   test('the settlement goes through the POS payment path and completes the sale', async () => {
     const path = `/bakery/orders/${f.order.id}/payments${qa()}`
     const over = await call('kasir', 'post', path, { amount: 600000, method: 'cash', idempotencyKey: key() })
