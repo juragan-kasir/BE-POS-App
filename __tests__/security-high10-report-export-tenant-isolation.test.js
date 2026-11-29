@@ -119,16 +119,18 @@ beforeAll(async () => {
     JWT_SECRET
   )
 
-  const today = new Date().toISOString().slice(0, 10)
-
-  // Seed real sales (productSales / categorySales read live order_item data,
-  // not the never-written *_sales_summary tables).
-  const sell = async (store, product, quantity, price, hppSnapshot) => {
+  // Seed real sales (productSales / categorySales / kasirPerformance read
+  // live order data, not the never-written summary tables).
+  const sell = async (store, product, quantity, price, hppSnapshot, cashier) => {
     const order = await db.order.create({
       orderNumber: `HIGH10-${store.id}-${suffix}`,
       store: store.id,
       status: 'paid',
       paymentStatus: 'paid',
+      cashierId: cashier.id,
+      subTotal: quantity * price,
+      taxAmount: 0,
+      totalPrice: quantity * price,
       discountAmount: 0,
       totalQuantity: quantity,
       source: 'pos',
@@ -146,33 +148,12 @@ beforeAll(async () => {
       status: 'served'
     })
   }
-  await sell(store1, product1, 10, 15000, 10000)
-  await sell(store2, product2, 20, 25000, 15000)
-
-  // Seed cashier performance
-  await db.kasir_performance.bulkCreate([
-    {
-      store: store1.id,
-      cashier: cashierUser1.id,
-      report_date: today,
-      total_sales: 150000,
-      transactions: 5,
-      items_sold: 10
-    },
-    {
-      store: store2.id,
-      cashier: cashierUser2.id,
-      report_date: today,
-      total_sales: 500000,
-      transactions: 12,
-      items_sold: 20
-    }
-  ])
+  await sell(store1, product1, 10, 15000, 10000, cashierUser1)
+  await sell(store2, product2, 20, 25000, 15000, cashierUser2)
 })
 
 afterAll(async () => {
   const storeIds = [store1?.id, store2?.id].filter(Boolean)
-  await db.kasir_performance.destroy({ where: { store: storeIds }, force: true })
   await db.order_item.destroy({ where: { order: seededOrderIds }, force: true })
   await db.order.destroy({ where: { id: seededOrderIds }, force: true })
   await db.product.destroy({ where: { id: [product1?.id, product2?.id].filter(Boolean) }, force: true })
