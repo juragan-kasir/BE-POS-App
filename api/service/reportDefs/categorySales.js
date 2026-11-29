@@ -1,7 +1,6 @@
 'use strict'
 const db = require('../../../db/models')
-const { Op } = require('sequelize')
-const { assertReportStore, getReportStores, storeWhere } = require('./getReportStore')
+const profitPerProduct = require('./profitPerProduct')
 
 const defaultColumns = [
   { key: 'category', label: 'Kategori', type: 'string', width: 24, align: 'left' },
@@ -14,53 +13,35 @@ const totals = ['quantitySold', 'revenue', 'cost', 'profit']
 const filename = () => 'penjualan-per-kategori'
 const label = 'Penjualan per Kategori'
 
+// Per-product live figures (profitPerProduct) rolled up by the product's
+// category. It used to read category_sales_summary, a table no production
+// code ever writes, so the report was always empty.
 const getData = async (req) => {
-  const { startDate, endDate } = req.query
-  assertReportStore(req)
-  // PGA-11: aggregate the whole outlet set (a multi-outlet owner's tenant).
-  const stores = getReportStores(req)
-
-  const where = storeWhere(stores)
-  if (startDate || endDate) {
-    where.report_date = {}
-    if (startDate) where.report_date[Op.gte] = new Date(startDate)
-    if (endDate) where.report_date[Op.lte] = new Date(endDate)
+  const { rows, subtitle } = await profitPerProduct.getData(req)
+  const productIds = [...new Set(rows.map((r) => Number(r.productId)).filter(Boolean))]
+  const products = productIds.length
+    ? await db.product.findAll({
+        where: { id: productIds },
+        attributes: ['id', 'category'],
+        include: [{ model: db.category, as: 'categoryData', attributes: ['id', 'name'], required: false }],
+        paranoid: false
+      })
+    : []
+  const categoryOf = new Map(
+    products.map((p) => [Number(p.id), p.categoryData?.name || null])
+  )
+  const byCategory = new Map()
+  for (const r of rows) {
+    const name = categoryOf.get(Number(r.productId)) || 'Tanpa kategori'
+    const acc = byCategory.get(name) || { category: name, quantitySold: 0, revenue: 0, cost: 0, profit: 0 }
+    acc.quantitySold += Number(r.qtySold || 0)
+    acc.revenue += Number(r.totalSales || 0)
+    acc.cost += Number(r.totalHpp || 0)
+    acc.profit += Number(r.profit || 0)
+    byCategory.set(name, acc)
   }
-
-  const { rows } = await db.category_sales_summary.findAndCountAll({
-    where,
-    include: [
-      {
-        model: db.category,
-        as: 'categoryData',
-        attributes: ['id', 'name']
-      },
-      { model: db.location, as: 'storeData', attributes: ['id', 'name'] }
-    ],
-    order: [
-      ['revenue', 'DESC'],
-      ['report_date', 'DESC']
-    ]
-  })
-
-  const mapRows = rows.map((r) => ({
-    category: r.categoryData?.name || '-',
-    quantitySold: Number(r.quantity_sold || 0),
-    revenue: Number(r.revenue || 0),
-    cost: Number(r.cost || 0),
-    profit: Number(r.profit || 0)
-  }))
-
-  const subtitleParts = []
-  if (startDate) subtitleParts.push(new Date(startDate).toLocaleDateString('id-ID'))
-  if (endDate) subtitleParts.push(new Date(endDate).toLocaleDateString('id-ID'))
-  if (stores.length) subtitleParts.push(`Toko: ${stores.join(', ')}`)
-
-  return {
-    rows: mapRows,
-    title: label,
-    subtitle: subtitleParts.join(' - ') || 'Periode'
-  }
+  const mapRows = [...byCategory.values()].sort((a, b) => b.revenue - a.revenue)
+  return { rows: mapRows, title: label, subtitle }
 }
 
 const archetype = 'ranking'

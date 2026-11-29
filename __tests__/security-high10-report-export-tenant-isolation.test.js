@@ -36,6 +36,7 @@ let product1 = null
 let product2 = null
 let cashierUser1 = null
 let cashierUser2 = null
+const seededOrderIds = []
 
 beforeAll(async () => {
   const suffix = Date.now()
@@ -120,49 +121,33 @@ beforeAll(async () => {
 
   const today = new Date().toISOString().slice(0, 10)
 
-  // Seed product sales summary
-  await db.product_sales_summary.bulkCreate([
-    {
-      store: store1.id,
-      product: product1.id,
-      report_date: today,
-      quantity_sold: 10,
-      revenue: 150000,
-      cost: 100000,
-      profit: 50000
-    },
-    {
-      store: store2.id,
-      product: product2.id,
-      report_date: today,
-      quantity_sold: 20,
-      revenue: 500000,
-      cost: 300000,
-      profit: 200000
-    }
-  ])
-
-  // Seed category sales summary
-  await db.category_sales_summary.bulkCreate([
-    {
-      store: store1.id,
-      category: category1.id,
-      report_date: today,
-      quantity_sold: 10,
-      revenue: 150000,
-      cost: 100000,
-      profit: 50000
-    },
-    {
-      store: store2.id,
-      category: category1.id,
-      report_date: today,
-      quantity_sold: 20,
-      revenue: 500000,
-      cost: 300000,
-      profit: 200000
-    }
-  ])
+  // Seed real sales (productSales / categorySales read live order_item data,
+  // not the never-written *_sales_summary tables).
+  const sell = async (store, product, quantity, price, hppSnapshot) => {
+    const order = await db.order.create({
+      orderNumber: `HIGH10-${store.id}-${suffix}`,
+      store: store.id,
+      status: 'paid',
+      paymentStatus: 'paid',
+      discountAmount: 0,
+      totalQuantity: quantity,
+      source: 'pos',
+      createdAt: new Date()
+    })
+    seededOrderIds.push(order.id)
+    await db.order_item.create({
+      order: order.id,
+      product: product.id,
+      productName: product.nameProduct,
+      quantity,
+      price,
+      totalPrice: quantity * price,
+      hppSnapshot,
+      status: 'served'
+    })
+  }
+  await sell(store1, product1, 10, 15000, 10000)
+  await sell(store2, product2, 20, 25000, 15000)
 
   // Seed cashier performance
   await db.kasir_performance.bulkCreate([
@@ -188,8 +173,8 @@ beforeAll(async () => {
 afterAll(async () => {
   const storeIds = [store1?.id, store2?.id].filter(Boolean)
   await db.kasir_performance.destroy({ where: { store: storeIds }, force: true })
-  await db.category_sales_summary.destroy({ where: { store: storeIds }, force: true })
-  await db.product_sales_summary.destroy({ where: { store: storeIds }, force: true })
+  await db.order_item.destroy({ where: { order: seededOrderIds }, force: true })
+  await db.order.destroy({ where: { id: seededOrderIds }, force: true })
   await db.product.destroy({ where: { id: [product1?.id, product2?.id].filter(Boolean) }, force: true })
   await db.category.destroy({ where: { id: category1?.id }, force: true })
   await db.user.destroy({ where: { id: [9910, 9911, 9912, 9913, 9914, 9915] }, force: true })
