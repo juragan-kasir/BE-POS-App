@@ -4368,6 +4368,14 @@ exports.getCustomerMenu = async (req, res) => {
       return res.status(400).json({ message: 'Invalid store value' })
     }
 
+    // A QR pointing at an outlet that does not exist, was deleted or was
+    // deactivated is "not recognised" (BISA maps 404 → its QR screen), not an
+    // empty menu. Draft outlets keep serving, as before.
+    const outlet = await db.location.findByPk(storeId, { attributes: ['id', 'status'] })
+    if (!outlet || outlet.status === 'inactive') {
+      return res.status(404).json({ message: 'Store not found', code: 'STORE_NOT_FOUND' })
+    }
+
     const productWhere = { status: 'active' }
     const categoryWhere = { status: 'active' }
 
