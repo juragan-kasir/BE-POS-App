@@ -53,6 +53,8 @@ describe('PUT /product/edit-product — manual stock edit', () => {
       price: 10000,
       stock: 20
     })
+    // An outlet product (a store-less one is a platform row, T-9 / W3-y).
+    await db.product_store.create({ product: product.id, store: location.id })
     await db.product_store_stock.create({
       product: product.id,
       store: location.id,
@@ -95,6 +97,8 @@ describe('PUT /product/edit-product — manual stock edit', () => {
       price: 10000,
       stock: 10
     })
+    // An outlet product (a store-less one is a platform row, T-9 / W3-y).
+    await db.product_store.create({ product: product.id, store: location.id })
     await db.product_store_stock.create({
       product: product.id,
       store: location.id,

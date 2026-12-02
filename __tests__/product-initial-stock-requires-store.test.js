@@ -96,19 +96,30 @@ describe('initial stock needs a store (BA finding #2)', () => {
     expect(res.body.code).toBe('STOCK_REQUIRES_STORE')
   })
 
-  test('a "Semua Toko" product with no initial stock still saves (global catalog)', async () => {
-    const res = await feCreate(`${TAG}_CATALOG`, { stores: '', stock: '0' })
-    expect(res.status).toBe(200)
-    const id = res.body.data.id
-    const shadow = await db.product_store_stock.findAll({ where: { product: id }, raw: true })
-    expect(shadow.length).toBe(0)
+  test('the old "Semua Toko" encoding (stores="") no longer makes a tenant product global (T-9)', async () => {
+    // A store-less active product is a platform row shown on every outlet of
+    // every tenant; only a store-less account may create one (W3-y). The FE
+    // now sends every visible outlet for "Semua Toko" (storesForSave).
+    const name = `${TAG}_CATALOG`
+    const res = await feCreate(name, { stores: '', stock: '0' })
+    expect(res.status).toBe(400)
+    expect(res.body.code).toBe('PRODUCT_UNASSIGNED_NOT_SELLABLE')
+    expect(await db.product.findOne({ where: { nameProduct: name } })).toBeNull()
   })
 
-  test('make_to_order ignores product stock — still creatable without stores', async () => {
+  test('make_to_order ignores product stock — no STOCK_REQUIRES_STORE, but still needs an outlet', async () => {
     // BA finding #2 product type where product stock is unused: the recipe's
     // ingredients are deducted instead, so a stock value here is harmless.
-    const res = await feCreate(`${TAG}_MTO`, {
+    // It still needs an outlet like any sellable tenant product (T-9).
+    const noStore = await feCreate(`${TAG}_MTO`, {
       stores: '',
+      stock: '100',
+      inventoryMode: 'make_to_order'
+    })
+    expect(noStore.body.code).not.toBe('STOCK_REQUIRES_STORE')
+    expect(noStore.body.code).toBe('PRODUCT_UNASSIGNED_NOT_SELLABLE')
+    const res = await feCreate(`${TAG}_MTO_STORED`, {
+      stores: JSON.stringify([store.id]),
       stock: '100',
       inventoryMode: 'make_to_order'
     })

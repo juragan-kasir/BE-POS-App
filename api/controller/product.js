@@ -877,8 +877,12 @@ exports.postAddProduct = async (req, res) => {
           'Stok awal hanya bisa disimpan ke toko tertentu. Pilih minimal satu toko, atau kosongkan stok.'
       })
     }
+    // T-9 / W3-y: a store-less product is a platform row shown on every
+    // outlet; only an unrestricted (store-less) account may create one, so for
+    // a tenant account an omitted `stores` counts as an empty assignment.
+    const unrestrictedCaller = (await callerStoreIds(req)) === null
     const assignmentDecision = assertSellableProductAssignment({
-      assignmentProvided: stores !== undefined && stores !== null,
+      assignmentProvided: (stores !== undefined && stores !== null) || !unrestrictedCaller,
       storeIds: parsedStores,
       status: normalizeStatus(status),
       isAvailable
@@ -1255,9 +1259,19 @@ exports.editProductByLocationAndId = async (req, res) => {
         parsedStores = []
       }
     }
+    // T-9 / W3-y: when a tenant account edits without `stores`, judge the
+    // product's CURRENT assignment, so a store-less draft cannot be activated
+    // into a platform row visible on every outlet.
+    let assignmentProvided = stores !== undefined
+    let assignmentStoreIds = parsedStores
+    if (!assignmentProvided && (await callerStoreIds(req)) !== null && (await hasProductStoreTable())) {
+      const current = await db.product_store.findAll({ where: { product: id }, attributes: ['store'] })
+      assignmentProvided = true
+      assignmentStoreIds = current.map((row) => Number(row.store))
+    }
     const assignmentDecision = assertSellableProductAssignment({
-      assignmentProvided: stores !== undefined,
-      storeIds: parsedStores,
+      assignmentProvided,
+      storeIds: assignmentStoreIds,
       status:
         status !== undefined
           ? normalizeStatus(status)
