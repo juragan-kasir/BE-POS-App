@@ -4,7 +4,7 @@ const db = require('../../../db/models')
 const { salonRoute, withStatus } = require('./http')
 const { SalonError } = require('../../service/salonContext')
 const { QueueInput, QueueCallInput } = require('../../validation/salonSchemas')
-const { staffServicePlan, totalSpanMin, buildItems, isStaffFree } = require('../../service/salonSlots')
+const { staffServicePlan, totalSpanMin, buildItems, isStaffFree, workWindows } = require('../../service/salonSlots')
 const { MIN, localDate, overlaps, toIso } = require('../../service/salonTime')
 const { SALON_SERVICE, idParam, notFound } = require('./shared')
 const { bookingKit } = require('./appointments')
@@ -56,6 +56,31 @@ const earliestFree = (busy, from, span) => {
 const blocksOf = (staff) => [...staff.busy, ...staff.timeOff]
 
 /**
+ * Earliest instant ≥ `from`, inside one of the staff's working `windows`,
+ * when `busy` leaves `span` minutes free. `null` when no window of the day can
+ * fit it: the staff is off today or already past their working hours.
+ */
+const earliestFreeWithin = (windows, busy, from, span) => {
+  const length = span * MIN
+  const blocks = [...busy].sort((a, b) => a.startAt - b.startAt)
+  for (const w of [...windows].sort((a, b) => a.start - b.start)) {
+    let t = Math.max(from, w.start)
+    let moved = true
+    while (moved && t + length <= w.end) {
+      moved = false
+      for (const b of blocks) {
+        if (overlaps(t, t + length, b.startAt, b.endAt)) {
+          t = b.endAt
+          moved = true
+        }
+      }
+    }
+    if (t + length <= w.end) return t
+  }
+  return null
+}
+
+/**
  * Today's board of the outlet. `estimates` (ticket id → { at, staffId }) is
  * also returned for the call handler.
  */
@@ -93,6 +118,7 @@ const loadBoard = async (salon, store, transaction) => {
       })).map((p) => ({ id: p.id, name: p.nameProduct, basePrice: Number(p.price) || 0, serviceConfig: p.serviceConfig || {} }))
     : []
   const busy = new Map(staffList.map((s) => [s.userId, blocksOf(s)]))
+  const windows = new Map(staffList.map((s) => [s.userId, workWindows(s, shape, businessDate)]))
   const estimates = new Map()
   for (const ticket of waiting) {
     const wanted = ticket.serviceIds.map((id) => services.find((s) => s.id === Number(id)))
@@ -101,7 +127,8 @@ const loadBoard = async (salon, store, transaction) => {
       if (ticket.preferredStaffId && s.userId !== ticket.preferredStaffId) continue
       if (!wanted.every((svc) => svc && staffServicePlan(s, svc))) continue
       const span = totalSpanMin(s, wanted)
-      const at = earliestFree(busy.get(s.userId), now, span)
+      const at = earliestFreeWithin(windows.get(s.userId), busy.get(s.userId), now, span)
+      if (at == null) continue
       if (!best || at < best.at) best = { at, staffId: s.userId, span }
     }
     if (best) {

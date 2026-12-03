@@ -261,4 +261,36 @@ describe('salon walk-in queue', () => {
     const dewiFree = Date.parse(board.staffFreeAt.find((s) => s.staffId === f.dewi).freeAt)
     expect(dewiFree - Date.now()).toBeLessThan(MIN)
   })
+
+  test('estimates stay inside working hours: an off-duty stylist is not picked', async () => {
+    // A service only these two stylists can do, so other staff are not candidates.
+    const fresh = await service('JamKerja', 60)
+    const on = await stylist('on', 'OnDuty', [fresh.id])
+    const off = await stylist('off', 'OffDuty', [fresh.id])
+    const businessDate = localDate(Date.now(), TZ)
+    const today = new Date(`${businessDate}T00:00:00Z`).getUTCDay()
+    // `off` does not work today at all: no availability on this weekday.
+    await call('owner', 'put', `/salon/staff/${off}/availability${qa()}`,
+      [0, 1, 2, 3, 4, 5, 6].filter((weekday) => weekday !== today)
+        .map((weekday) => ({ weekday, startTime: '00:00', endTime: '23:59' })))
+
+    // Keep the only on-duty stylist busy for the next hour.
+    const busy = await call('admin', 'post', `/salon/queue${qa()}`,
+      ticketInput({ customerName: 'Sibuk', serviceIds: [fresh.id], preferredStaffId: on }))
+    expect(busy.status).toBe(201)
+    const busyTicket = busy.body.tickets.find((t) => t.preferredStaffId === String(on) && t.status === 'waiting')
+    expect((await call('admin', 'post', `/salon/queue/${busyTicket.id}/call${qa()}`, { staffId: on })).status).toBe(200)
+
+    const now = Date.now()
+    const res = await call('admin', 'post', `/salon/queue${qa()}`,
+      ticketInput({ customerName: 'Jam Kerja', serviceIds: [fresh.id] }))
+    expect(res.status).toBe(201)
+    const waiting = res.body.tickets.find((t) => t.customerName === 'Jam Kerja')
+    // Old code gives `now` from the off-duty stylist; it must wait for the on-duty one.
+    expect(Date.parse(waiting.estimatedStartAt) - now).toBeGreaterThanOrEqual(55 * MIN)
+    // Auto-call also must not hand the ticket to the off-duty stylist.
+    const autoCall = await call('admin', 'post', `/salon/queue/${waiting.id}/call${qa()}`, {})
+    expect(autoCall.status).toBe(409)
+    expect(autoCall.body.code).toBe('SLOT_TAKEN')
+  })
 })
