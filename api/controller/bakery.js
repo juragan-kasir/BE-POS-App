@@ -259,11 +259,13 @@ const serializeOrders = async (rows, transaction) => {
     const o = orders.find((x) => x.id === r.orderId)
     const own = payments.filter((p) => p.order === r.orderId)
     const collected = own.filter((p) => Number(p.amount) > 0).reduce((s, p) => s + Number(p.amount), 0)
-    const refunded = own.filter((p) => Number(p.amount) < 0).reduce((s, p) => s - Number(p.amount), 0)
+    const refundRows = own.filter((p) => Number(p.amount) < 0)
+    const refunded = refundRows.reduce((s, p) => s - Number(p.amount), 0)
     const total = Number(o?.totalPrice) || 0
     const paidAmount = Math.max(0, collected - refunded)
     return {
       id: String(r.id),
+      orderId: String(r.orderId),
       orderNo: o?.orderNumber || '',
       storeId: String(r.store),
       member: publicMember(members.find((m) => m.id === r.memberId)),
@@ -276,10 +278,14 @@ const serializeOrders = async (rows, transaction) => {
       customerNote: r.customerNote || null,
       adminNote: r.adminNote || null,
       processStatus: r.processStatus,
-      paymentStatus: PAYMENT_STATUS[o?.paymentStatus] || (paidAmount >= total && total > 0 ? 'paid' : paidAmount > 0 ? 'partial' : 'unpaid'),
+      paymentStatus:
+        refunded > 0 && paidAmount <= 0
+          ? 'refunded'
+          : PAYMENT_STATUS[o?.paymentStatus] || (paidAmount >= total && total > 0 ? 'paid' : paidAmount > 0 ? 'partial' : 'unpaid'),
       items: items
         .filter((i) => i.order === r.orderId)
         .map((i) => ({
+          orderItemId: String(i.id),
           productId: String(i.product),
           productName: i.productName || '',
           qty: Number(i.quantity),
@@ -293,6 +299,7 @@ const serializeOrders = async (rows, transaction) => {
       tax: Number(o?.taxAmount) || 0,
       total,
       paidAmount,
+      refundedAmount: refunded,
       remainingAmount: Math.max(0, total - paidAmount),
       payments: own
         .filter((p) => Number(p.amount) > 0)
@@ -304,6 +311,13 @@ const serializeOrders = async (rows, transaction) => {
           paidAt: toIso(p.createdAt),
           idempotencyKey: p.idempotencyKey || null
         })),
+      refunds: refundRows.map((p) => ({
+        id: String(p.id),
+        amount: Math.abs(Number(p.amount)),
+        method: CONTRACT_METHOD[p.typePayment] || 'other',
+        note: p.referenceNumber || p.notes || null,
+        refundedAt: toIso(p.createdAt)
+      })),
       history: history
         .filter((h) => h.bakeryOrderId === r.id)
         .map((h) => ({
