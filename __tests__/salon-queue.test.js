@@ -9,6 +9,10 @@ const { localDate } = require('../api/service/salonTime')
 
 const JWT_SECRET = process.env.JWT_SECRET_KEY || 'secret-key-user'
 
+// Pin "now" to 10:00 WIB so estimates always fit inside the 00:00–23:59
+// working window; otherwise this suite fails when CI runs near midnight.
+const FIXED_NOW = new Date('2026-12-03T03:00:00.000Z').getTime()
+
 // Salon walk-in queue (S2-b; table from B26). Shapes follow FE-SALON-App
 // src/api/contract.ts QueueBoard; rules follow src/mocks/engine/queue.ts.
 
@@ -104,6 +108,7 @@ const ticketInput = (extra = {}) => ({
 const ticket = (board, label) => board.tickets.find((t) => t.label === label)
 
 beforeAll(async () => {
+  jest.spyOn(Date, 'now').mockReturnValue(FIXED_NOW)
   tenants.salon = await db.tenant.create({ code: `sq-${stamp}`, name: 'Salon Antri', businessType: 'salon' })
   tenants.other = await db.tenant.create({ code: `sq-o-${stamp}`, name: 'Salon Lain', businessType: 'salon' })
   stores.a = await makeLocation(tenants.salon.id, 'SQ_A')
@@ -141,6 +146,7 @@ afterAll(async () => {
   await del('location', { id: storeIds })
   await del('tenant', { id: tenantIds })
   await db.sequelize.close()
+  jest.restoreAllMocks()
 })
 
 describe('salon walk-in queue', () => {
