@@ -16,6 +16,8 @@ const BAKERY_PERMISSIONS = Object.freeze([
   'bakery.production.read',
   'bakery.settings.manage',
   'pos.sell',
+  'refund.request',
+  'refund.approve',
   'report.read',
   'settings.manage',
   'outlet.manage'
@@ -37,6 +39,7 @@ const BAKERY_ROLE_PERMISSIONS = Object.freeze({
     'catalog.read',
     'member.read',
     'pos.sell',
+    'refund.request',
     'bakery.production.read'
   ]),
   // Kitchen / production crew: read orders and the production plan.
