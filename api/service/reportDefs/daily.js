@@ -207,7 +207,7 @@ const getData = async (req) => {
         foodCostPersen,
         grossProfit,
         netProfit,
-        totalCovers: Number(row.totalCovers || 0) || Number(row.totalQty || 0)
+        totalCovers: Number(row.totalCovers || 0)
       })
     }
   }
