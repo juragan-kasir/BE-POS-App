@@ -18,7 +18,8 @@ const {
 } = require('../service/accountingOutboxService')
 const { normalizePaymentMethod, requiresTenderReference } = require('../service/canonicalPayment')
 const { resolveAttributedRegister } = require('../service/settlementAttribution')
-const { reverseEarnedPoints } = require('../service/loyaltyService')
+const { reverseEarnedPoints, adjustMemberPoints } = require('../service/loyaltyService')
+const { planOriginalTenderRefund, isOrderHeaderMethod } = require('../service/returnRefundPlan')
 
 const salesReturnController = {
   async getAll(req, res) {
@@ -743,24 +744,70 @@ const salesReturnController = {
         // immutable ledger row. Cash without an open register is refused;
         // non-cash without one proceeds unattributed (NULL, never guessed).
         if (ret.refundAmount > 0) {
-          const refundMethod = normalizePaymentMethod(
-            ret.refundMethod || order.paymentMethod || 'cash'
-          )
+          // G-02 (DR-13, DR-23 §G): the default refund goes back in the
+          // tenders that were actually collected, LIFO, exactly like a void.
+          // The stored refundMethod is the order header unless staff chose
+          // another one — and for a QR order the header is only the diner's
+          // declared intent ("Postpaid", "Split Bill", "QRIS" paid in cash).
+          // An explicit different method stays a single staff-chosen row.
+          const useOriginalTenders =
+            !ret.refundMethod || isOrderHeaderMethod(ret.refundMethod, order.paymentMethod)
+          let parts
+          if (useOriginalTenders) {
+            const fin = await computeOrderFinancials(order, transaction)
+            const plan = planOriginalTenderRefund({
+              settlements: fin.settlements,
+              alreadyRefunded: fin.R,
+              amount: Math.abs(Number(ret.refundAmount))
+            })
+            if (!plan.ok) {
+              throw approvalError(409, plan.message, plan.code)
+            }
+            parts = plan.parts.map((p) => ({
+              method: normalizePaymentMethod(p.row.typePayment),
+              amount: p.amount,
+              paymentMethodName: p.row.paymentMethodName ?? null,
+              settlementId: p.row.id
+            }))
+          } else {
+            parts = [
+              {
+                method: normalizePaymentMethod(ret.refundMethod),
+                amount: Math.abs(Number(ret.refundAmount)),
+                paymentMethodName: null,
+                settlementId: null
+              }
+            ]
+          }
           // BA gap 009 (DR-23 §D/§G, DR-13): a non-cash refund carries its
           // external reference (OTHER: a description) so it stays
           // traceable. Refused inside the transaction: nothing is restocked,
           // refunded or approved.
-          if (requiresTenderReference(refundMethod) && !trimmedReference) {
+          const externalPart = parts.find(
+            (p) => p.method !== 'POINTS' && requiresTenderReference(p.method)
+          )
+          if (externalPart && !trimmedReference) {
             throw approvalError(
               422,
-              refundMethod === 'OTHER'
+              externalPart.method === 'OTHER'
                 ? 'A description of how this refund was made is required for an OTHER refund'
-                : `A refund reference is required for a ${refundMethod} refund`,
+                : `A refund reference is required for a ${externalPart.method} refund`,
               'REFERENCE_REQUIRED'
             )
           }
+          if (parts.some((p) => p.method === 'POINTS') && !order.customerId) {
+            throw approvalError(
+              409,
+              'The points portion cannot be restored: the order has no attached member',
+              'POINTS_REFUND_UNAVAILABLE'
+            )
+          }
+          // P1 (DR-PAY-ATTR-01/02): cash is refunded from the register open
+          // at refund time (SHARE-serialized against close); without one a
+          // cash refund is refused. Non-cash rows take the open register
+          // opportunistically (NULL when none, never guessed).
           let refundRegisterId = null
-          if (refundMethod === 'CASH') {
+          if (parts.some((p) => p.method === 'CASH')) {
             const refunding = await resolveAttributedRegister(
               ret.store ?? order.store,
               transaction
@@ -774,19 +821,35 @@ const salesReturnController = {
             })
             if (opportunistic) refundRegisterId = opportunistic.id
           }
-          await db.transaction.create(
-            {
-              order: ret.order,
-              salesReturnId: ret.id,
-              typePayment: refundMethod,
-              amount: -Math.abs(ret.refundAmount),
-              referenceNumber: trimmedReference || null,
-              cashRegisterId: refundRegisterId,
-              notes: `Refund for return ${ret.returnNumber}`,
-              createdBy: req.user?.id || null
-            },
-            { transaction }
-          )
+          for (const part of parts) {
+            await db.transaction.create(
+              {
+                order: ret.order,
+                salesReturnId: ret.id,
+                typePayment: part.method,
+                paymentMethodName: part.paymentMethodName,
+                amount: -Math.abs(part.amount),
+                referenceNumber:
+                  part.method === 'CASH' || part.method === 'POINTS' ? null : trimmedReference || null,
+                cashRegisterId: refundRegisterId,
+                notes: part.settlementId
+                  ? `Refund for return ${ret.returnNumber} (settlement #${part.settlementId})`
+                  : `Refund for return ${ret.returnNumber}`,
+                createdBy: req.user?.id || null
+              },
+              { transaction }
+            )
+            if (part.method === 'POINTS') {
+              await adjustMemberPoints({
+                memberId: order.customerId,
+                deltaPoints: part.amount,
+                referenceId: ret.order,
+                notes: `Restored ${part.amount} points: return ${ret.returnNumber}`,
+                createdBy: req.user?.id || null,
+                transaction
+              })
+            }
+          }
         }
 
         // 3. Update Return Status + approval metadata — populated only
