@@ -4253,12 +4253,16 @@ exports.getKitchenOrders = async (req, res) => {
 
   try {
     // ponytail: order-level status is 'paid' at POS — kitchen cares about item status only
-    // QR orders should only appear in kitchen after being accepted (status != pending/cancelled/void)
+    // G-03 (V1 gap register): a cancelled or voided order never reaches the
+    // kitchen, whatever its channel — before, only QR orders were filtered,
+    // so a voided counter order with unserved items stayed on the KDS.
+    // QR orders additionally appear only after staff accept them (not pending).
     const whereClause = store ? { store } : {}
+    whereClause.status = { [Op.notIn]: [...TERMINAL_FULFILMENT] }
     whereClause[Op.or] = [
       { source: { [Op.ne]: 'qr' } },
       { source: { [Op.is]: null } },
-      { status: { [Op.notIn]: ['pending', 'cancelled', 'void'] } }
+      { status: { [Op.ne]: 'pending' } }
     ]
     const orderAttributes = await getOrderAttributes()
     const orders = await Order.findAll({
