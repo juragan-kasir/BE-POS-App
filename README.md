@@ -3,9 +3,9 @@
 [![Node.js](https://img.shields.io/badge/Node.js-v18+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/License-ISC-blue.svg)](LICENSE)
 
-Point of Sale (POS) backend API built with Node.js, Express, and PostgreSQL. One backend serves three business types per outlet: F&B/retail POS, laundry (`/laundry`) and salon & barbershop (`/salon`).
+Point of Sale (POS) backend API built with Node.js, Express, and PostgreSQL. One backend serves four business types per outlet: F&B/retail POS, laundry (`/laundry`), salon & barbershop (`/salon`) and bakery/catering pre-orders (`/bakery`).
 
-> **Checkpoint:** reconciled against `development` `6ff3faa` on 2026-11-21. Current scale: 609 route handlers (603 static + 6 salon appointment transitions) + 3 inline routes, 126 models, 265 migrations, 443 Jest test files, 6 Vercel daily crons.
+> **Checkpoint:** reconciled against `development` `2fbd8864` on 2026-12-05. Current scale: 652 route handlers (646 static + 6 salon appointment transitions) + 3 inline routes, 128 models, 268 migrations, 457 Jest test files, 6 Vercel daily crons.
 
 ## Tech Stack
 
@@ -22,7 +22,7 @@ Point of Sale (POS) backend API built with Node.js, Express, and PostgreSQL. One
 | **Excel** | ExcelJS |
 | **Security** | Helmet, CORS, express-rate-limit |
 | **Monitoring** | Sentry (`SENTRY_DSN`) |
-| **Deployment** | Vercel (serverless, 6 daily crons) |
+| **Deployment** | UAT: Vercel from `development` (serverless, 6 daily crons) · Production: Railway from `master` |
 
 ---
 
@@ -111,8 +111,8 @@ npm start                 # Start server
 BE-POS-APP/
 ├── api/
 │   ├── index.js              # Express app entry + 3 inline HTTP routes + thermal print endpoint
-│   ├── controller/           # Route controllers (78 files + salon/ folder)
-│   ├── routes/               # API routes (80 modules)
+│   ├── controller/           # Route controllers (79 files + salon/ folder)
+│   ├── routes/               # API routes (81 modules)
 │   ├── middleware/
 │   │   └── validate.js       # Zod validation middleware
 │   ├── service/              # Domain services (pricing, stock, accounting outbox, salon slots, …)
@@ -123,7 +123,7 @@ BE-POS-APP/
 │   ├── config.js             # Sequelize DB config
 │   └── database.js           # Database connection
 ├── db/
-│   ├── models/               # Sequelize models (126 files)
+│   ├── models/               # Sequelize models (128 files)
 │   ├── migrations/           # Database migrations
 │   └── seeders/              # Database seeders
 ├── utils/
@@ -140,7 +140,7 @@ BE-POS-APP/
 │   ├── userContext.js        # AsyncLocalStorage user context
 ├── scripts/                  # Migration & utility scripts
 ├── docs/                     # Documentation
-├── API_DOCUMENTATION.md      # Full API reference (547 routes)
+├── API_DOCUMENTATION.md      # API reference (see the coverage note under API Endpoints)
 └── vercel.json               # Vercel deployment config
 ```
 
@@ -184,7 +184,9 @@ BE-POS-APP/
 
 ## API Endpoints
 
-The endpoint reference is [`API_DOCUMENTATION.md`](./API_DOCUMENTATION.md) (every route, with auth, request and response). This README only lists the route modules, so it cannot drift from the code: 80 modules, 609 handlers, mounted in `api/index.js`, plus 3 inline routes (`GET /health`, `POST /print-thermal`, `GET /`).
+The endpoint reference is [`API_DOCUMENTATION.md`](./API_DOCUMENTATION.md) (auth, request and response per route). This README only lists the route modules, so it cannot drift from the code: 81 modules, 652 handlers, mounted in `api/index.js`, plus 3 inline routes (`GET /health`, `POST /print-thermal`, `GET /`).
+
+> **Coverage gap (2026-12-05):** `API_DOCUMENTATION.md` was last reconciled at `c9fe118` (2026-10-23). It has no `/laundry` or `/bakery` section yet, and it lacks the salon S2 routes (shift, checkout, orders and refund, queue, reports, `/salon/me`, shift-swap approval, outlet owner PIN) plus `POST /onboarding/tenants`, `GET /location/get-location-mine`, `GET /order/customer-table` and `POST /order/:id/payments`. Until it catches up, the route files are the reference for those.
 
 | Mount | Route file (`api/routes/`) | Handlers |
 |-------|----------------------------|----------|
@@ -197,6 +199,7 @@ The endpoint reference is [`API_DOCUMENTATION.md`](./API_DOCUMENTATION.md) (ever
 | `/auth` | `auth.js` | 11 |
 | `/auth` | `authorizationContext.js` | 4 |
 | `/backup` | `backup.js` | 7 |
+| `/bakery` | `bakery.js` | 16 |
 | `/best-selling` | `best-selling.js` | 5 |
 | `/bom` | `bom.js` | 7 |
 | `/business-trip` | `businessTrip.js` | 6 |
@@ -248,7 +251,7 @@ The endpoint reference is [`API_DOCUMENTATION.md`](./API_DOCUMENTATION.md) (ever
 | `/reports` | `reporting.js` | 4 |
 | `/reservation` | `reservation.js` | 6 |
 | `/role` | `role.js` | 9 |
-| `/salon` | `salon.js` | 42 (36 + 6 appointment transitions) |
+| `/salon` | `salon.js` | 69 (63 + 6 appointment transitions) |
 | `/sales-return` | `salesReturn.js` | 4 |
 | `/shift` | `shift.js` | 6 |
 | `/shift-swap` | `shiftSwap.js` | 4 |
@@ -282,7 +285,7 @@ Sub-category endpoints are **not mounted**; use categories.
 | **kasir** | POS Staff | POS + Membership |
 | **user** | General Staff | Limited access |
 
-RBAC is enforced via `requireRole` middleware in `utils/authorization.js`. Granular per-menu permissions are stored in the `role` model; menu-level enforcement is currently partial (30/77 route files write-gated, `MENU_ENFORCED_ROUTES` empty) — see `FG-SEC-01`.
+RBAC is enforced via `requireRole` middleware in `utils/authorization.js`. Granular per-menu permissions are stored in the `role` model; menu-level enforcement is currently partial (48/81 route files write-gated, `MENU_ENFORCED_ROUTES` empty) — see `FG-SEC-01`.
 
 Authorization itself comes from the server-resolved `req.authContext` (`utils/authContext.js`, `utils/tenantScope.js`), never from JWT claims, cookies or request store IDs. With `AUTHZ_OWNER_V2` on, the owner → tenant → outlet hierarchy (`utils/ownerRoles.js`) uses the canonical roles `owner`, `admin`, `kasir`, `staff` plus `platform_admin`; the legacy aliases `tenant_admin`, `store_admin` and `cashier` map onto them. The database allows at most one active owner per tenant, and writes on an outlet without a tenant are refused with `422 STORE_TENANT_REQUIRED`.
 
@@ -290,7 +293,7 @@ Authorization itself comes from the server-resolved `req.authContext` (`utils/au
 
 ## Database Models
 
-126 Sequelize models covering:
+128 Sequelize models covering:
 
 | Domain | Models |
 |--------|--------|
@@ -309,6 +312,7 @@ Authorization itself comes from the server-resolved `req.authContext` (`utils/au
 | **Settings** | shift, invoice_setting, social_media, currency, taxConfig |
 | **Tenancy** | tenant, tenantMembership, platformAdmin |
 | **Laundry** | laundry_order (1:1 with order), laundry_status_history, laundry_turnaround |
+| **Bakery** | bakery_order (1:1 with order), bakery_status_history |
 | **Salon** | salon_appointment, salon_appointment_item, salon_appointment_event, salon_availability, salon_time_off, salon_staff_profile, salon_staff_skill, salon_staff_commission, salon_queue_ticket, salon_order |
 | **System** | notification, auditLog, best_selling, daily_report, dailySummary, splitBill, station_dapur |
 
@@ -327,17 +331,20 @@ Socket.IO starts only on a long-running server (`if (!process.env.VERCEL)` in `a
 
 ## Deployment
 
-Deployed on **Vercel** with serverless functions.
+| Branch | Environment | Host |
+|--------|-------------|------|
+| `development` | **UAT** | Vercel serverless: API https://api-bisa-nota.vercel.app, FE https://bisa-nota-demo.vercel.app |
+| `master` | **Production** | Railway (GitHub deployment environment `juragan kasir / production`) |
 
-- **API Base URL**: https://api-bisa-nota.vercel.app
-- **Frontend**: https://bisa-nota-demo.vercel.app
-- **Crons**: 6 daily jobs in `vercel.json` (`0 0 * * *` UTC) call `/internal/*` with `CRON_SECRET`: accounting outbox drain, QR order expiry, backup, recurring expenses, shift-swap expiry, AP reminders.
-- **CI**: `.github/workflows/ci.yml` runs on push/PR to `master` and `development` (the production branch): Jest against Postgres 16 on Node 20/22, plus `npx eslint api/ utils/ --max-warnings 0`. There is no `lint` script, so run that ESLint command and `npm test` (sharded Jest, `scripts/run-tests-sharded.js`) locally before pushing.
+- **Migrations:** a PR that adds a migration batch needs that batch run on the target database **before** it is merged. The ORM selects every model column, so code that reaches a database without the new columns returns 500. See `RELEASING.md` and `npm run check:production-schema`.
+- **Crons (UAT):** 6 daily jobs in `vercel.json` (`0 0 * * *` UTC) call `/internal/*` with `CRON_SECRET`: accounting outbox drain, QR order expiry, backup, recurring expenses, shift-swap expiry, AP reminders.
+- **Schedulers (production):** `.github/workflows/scheduler.yml` on `master` calls `PROD_API_URL/internal/accounting-outbox/drain` and `/internal/qr-orders/expire` every 5 minutes.
+- **CI**: `.github/workflows/ci.yml` runs on push/PR to `master` and `development`: Jest against Postgres 16 on Node 20/22, plus `npx eslint api/ utils/ --max-warnings 0`. There is no `lint` script, so run that ESLint command and `npm test` (sharded Jest, `scripts/run-tests-sharded.js`) locally before pushing.
 
 ---
 
 ## Related
 
 - [Frontend App](../FE-POS-App/README.md)
-- [API Documentation](./API_DOCUMENTATION.md) (all 547 routes with request/response examples)
+- [API Documentation](./API_DOCUMENTATION.md) (request/response examples; see the coverage note above)
 - [API Response Contracts — ERP/Akuntansi](./docs/api-response-contracts.md) (envelope, error codes, response shapes untuk FE)
