@@ -4,6 +4,7 @@ const Location = db.location
 const Position = db.position
 const generateToken = require('../../utils/jwtConvert')
 const { credentialWindow, lifetimeFor } = require('../../utils/jwtConvert')
+const { setSessionCookie, clearSessionCookie } = require('../../utils/sessionCookie')
 const {
   createContextSession,
   revokeContextSession,
@@ -678,6 +679,11 @@ exports.login = async (req, res) => {
       },
       credential
     )
+    // G-06: the same credential as an HttpOnly cookie. `token` stays in the
+    // body for clients that send it as Bearer; `expiresAt` lets a client
+    // size its own (non-secret) cookies without decoding the token.
+    setSessionCookie(res, getToken, { expSeconds: credential.exp, remember: rememberMe === true })
+    const expiresAt = new Date(credential.exp * 1000).toISOString()
 
     // Ambil role dan accessMenu
     let roleData = null
@@ -727,6 +733,7 @@ exports.login = async (req, res) => {
       return res.status(200).json({
         message: 'Success Login',
         token: getToken,
+        expiresAt,
         user: {
           ...safeUser,
           roleType: findUser.roleType || 'user',
@@ -746,6 +753,7 @@ exports.login = async (req, res) => {
     return res.status(200).json({
       message: 'Success Login',
       token: getToken,
+      expiresAt,
       user: {
         ...safeUser,
         roleType: findUser.roleType || 'user',
@@ -1136,7 +1144,7 @@ exports.logout = async (req, res) => {
       source: 'session'
     })
 
-    res.clearCookie('token')
+    clearSessionCookie(res)
 
     return res.status(200).json({
       message: 'User Berhasil Logout'

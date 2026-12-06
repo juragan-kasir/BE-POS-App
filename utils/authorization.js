@@ -1,5 +1,7 @@
 const jwt = require('jsonwebtoken')
 const userContext = require('./userContext')
+const { SESSION_COOKIE } = require('./sessionCookie')
+const { allowedOrigins, isDevLocalhost } = require('../api/utils/corsOptions')
 
 // ---------------------------------------------------------------------------
 // Canonical cutover boundary (F5/TASK 6).
@@ -31,16 +33,41 @@ const setUserContext = (user) => {
   }
 }
 
-const getToken = (req) => {
-  let token = req?.cookies?.token
-  if (!token) {
-    const authHeader = req?.headers?.authorization
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7)
-    }
+// G-06: an explicit Bearer header wins over the session cookie. A header
+// cannot be attached by a cross-site page, so only cookie-authenticated
+// requests need the CSRF origin check below.
+const bearerToken = (req) => {
+  const authHeader = req?.headers?.authorization
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    return authHeader.substring(7) || null
   }
-  return token
+  return null
 }
+
+const getCredential = (req) => {
+  const bearer = bearerToken(req)
+  if (bearer) return { token: bearer, source: 'bearer' }
+  const cookie = req?.cookies?.[SESSION_COOKIE]
+  if (cookie) return { token: cookie, source: 'cookie' }
+  return { token: null, source: null }
+}
+
+const getToken = (req) => getCredential(req).token
+
+// G-06 CSRF guard: a browser attaches the session cookie to any request to
+// this API, including one fired by another page (SameSite=Lax still allows
+// it from a same-site host, SameSite=None from anywhere). A state-changing
+// request authenticated by the cookie must therefore come from an allowed
+// front end: its Origin must be on the CORS allowlist. Browsers send Origin
+// on every cross-origin and every non-GET same-origin request; a missing
+// Origin on a cookie-authenticated write is refused.
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+const isAllowedOrigin = (origin) =>
+  Boolean(origin) && (allowedOrigins.includes(origin) || isDevLocalhost(origin))
+const csrfOriginRejected = (req, source) =>
+  source === 'cookie' &&
+  !SAFE_METHODS.has(String(req.method || 'GET').toUpperCase()) &&
+  !isAllowedOrigin(req.headers?.origin)
 
 const SESSION_INVALID = { message: 'Session revoked or expired', code: 'SESSION_INVALID' }
 
@@ -132,12 +159,20 @@ const authenticateCredential = async (token) => {
 }
 
 const authorization = async (req, res, next) => {
-  const result = await authenticateCredential(getToken(req))
+  const { token, source } = getCredential(req)
+  if (csrfOriginRejected(req, source)) {
+    return res.status(403).json({
+      message: 'Request origin not allowed',
+      code: 'CSRF_ORIGIN_REJECTED'
+    })
+  }
+  const result = await authenticateCredential(token)
   if (!result.ok) {
     return res.status(result.status).json(result.body)
   }
   req.user = result.user
   req.authSession = result.session
+  req.authSource = source
   setUserContext(req.user)
   return next()
 }
@@ -167,13 +202,13 @@ const requireRole = (...roles) => {
 // NOT session liveness (that needs a DB read on every request); revoked
 // credentials still hit the canonical 401 on protected routes. Any other
 // Authorization value — including forged or expired tokens — is anonymous.
+// G-06: the session cookie is the same credential, so it exempts the same way
+// (a busy POS terminal on cookie auth must not hit the anonymous limit).
 const getVerifiedBearerPayload = (req) => {
   if (req && Object.prototype.hasOwnProperty.call(req, '_verifiedBearerPayload')) {
     return req._verifiedBearerPayload
   }
-  const authHeader = req?.headers?.authorization
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null
-  const token = authHeader.slice('Bearer '.length)
+  const token = getToken(req)
   if (!token) return null
   try {
     const payload = jwt.verify(token, process.env.JWT_SECRET_KEY)
@@ -192,6 +227,7 @@ module.exports = authorization
 module.exports.requireRole = requireRole
 module.exports.setUserContext = setUserContext
 module.exports.getToken = getToken
+module.exports.getCredential = getCredential
 module.exports.authenticateCredential = authenticateCredential
 module.exports.getVerifiedBearerPayload = getVerifiedBearerPayload
 module.exports.hasVerifiedBearerCredential = hasVerifiedBearerCredential
