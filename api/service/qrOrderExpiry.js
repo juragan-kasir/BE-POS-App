@@ -110,12 +110,15 @@ const expireOne = async (orderId, cutoff, minutes, actorType) =>
 
 // Expires every stale QR order in scope (optionally one store and/or one
 // table). Each order commits on its own, so one failure never blocks the
-// rest. Returns the expired orders.
+// rest. `limit` bounds how many one call expires (oldest first) so a
+// scheduler tick stays small; the next tick picks up the rest. Returns the
+// expired orders.
 const expireStaleQrOrders = async ({
   store = null,
   tableId = null,
   now = new Date(),
-  actorType = ACTOR_TYPES.SYSTEM
+  actorType = ACTOR_TYPES.SYSTEM,
+  limit = null
 } = {}) => {
   const minutes = qrPendingExpiryMinutes()
   if (!minutes) return []
@@ -133,8 +136,13 @@ const expireStaleQrOrders = async ({
     attributes: ['id'],
     order: [['id', 'ASC']]
   })
+  // The limit counts expired orders, not candidates: a candidate expireOne
+  // refuses (money already collected, a split bill) must never use up the
+  // batch, or it would block every order behind it on each tick.
+  const max = Number.isInteger(limit) && limit > 0 ? limit : Infinity
   const expired = []
   for (const { id } of candidates) {
+    if (expired.length >= max) break
     const result = await expireOne(id, cutoff, minutes, actorType)
     if (result) expired.push(result)
   }

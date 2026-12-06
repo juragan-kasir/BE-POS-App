@@ -7,6 +7,8 @@ const { signSessionToken } = require('../test-helpers/authSession')
 const app = require('../api/index')
 const db = require('../db/models')
 const { withTestTenant } = require('../test-helpers/fixtures')
+const { runQrOrderExpiryTick } = require('../api/service/qrOrderExpiryScheduler')
+const { expireStaleQrOrders } = require('../api/service/qrOrderExpiry')
 
 const JWT_SECRET = process.env.JWT_SECRET_KEY || 'secret-key-user'
 
@@ -307,6 +309,64 @@ describe('public order endReason (expired vs cancelled)', () => {
       // expiry text: only the system's own expiry row counts.
       const staffRow = await read(staffCancelled.body.data.id)
       expect(staffRow.body.data.endReason).toBe('cancelled')
+    })
+  })
+  // G-07: on a long-lived host (Railway) the sweep runs in-process every
+  // minute instead of waiting for an external cron.
+  describe('G-07 in-process expiry scheduler', () => {
+    const freeLock = () =>
+      db.sequelize.query(`DELETE FROM scheduler_lock WHERE name = 'qr-order-expiry'`)
+
+    test('a tick is a no-op while expiry is off', async () => {
+      await withExpiry(null, async () => {
+        await freeLock()
+        expect(await runQrOrderExpiryTick()).toEqual({ enabled: false, expired: 0 })
+      })
+    })
+
+    test('a tick expires stale orders as JOB and releases the table', async () => {
+      await withExpiry(30, async () => {
+        const table = await makeTable()
+        const placed = await qrOrder(table)
+        expect(placed.status).toBe(201)
+        await ageOrder(placed.body.data.id, 45)
+        await freeLock()
+        const result = await runQrOrderExpiryTick()
+        expect(result).toMatchObject({ enabled: true, locked: true })
+        expect(result.orders).toContain(placed.body.data.id)
+        const order = await db.order.findByPk(placed.body.data.id)
+        expect(order.status).toBe('cancelled')
+        expect((await db.table.findByPk(table.id)).status).toBe('available')
+        const audit = await db.auditLog.findOne({
+          where: { entity: 'order', entityId: placed.body.data.id, source: 'qr_order_expiry' }
+        })
+        expect(audit.actorType).toBe('JOB')
+      })
+    })
+
+    test('a second instance holding the lease skips the tick', async () => {
+      await withExpiry(30, async () => {
+        await freeLock()
+        await db.sequelize.query(
+          `INSERT INTO scheduler_lock (name, "lockedUntil", "lockedBy", "updatedAt")
+           VALUES ('qr-order-expiry', NOW() + interval '1 minute', 'other-instance', NOW())`
+        )
+        expect(await runQrOrderExpiryTick()).toEqual({ enabled: true, locked: false, expired: 0 })
+        await freeLock()
+      })
+    })
+
+    test('limit bounds one sweep to the oldest orders', async () => {
+      await withExpiry(30, async () => {
+        const older = await qrOrder(await makeTable())
+        const newer = await qrOrder(await makeTable())
+        await ageOrder(older.body.data.id, 50)
+        await ageOrder(newer.body.data.id, 40)
+        const first = await expireStaleQrOrders({ store: store.id, limit: 1 })
+        expect(first.map((o) => o.id)).toEqual([older.body.data.id])
+        const second = await expireStaleQrOrders({ store: store.id, limit: 1 })
+        expect(second.map((o) => o.id)).toEqual([newer.body.data.id])
+      })
     })
   })
 })
