@@ -399,8 +399,12 @@ exports.getAllUser = async (req, res) => {
 
     const whereCondition = {}
 
-    // Admin can only see users in their store
+    // Admin can only see users in their store (G-05). An admin with no
+    // outlet has no audience: `store = NULL` would list store-less accounts.
     if (currentUserRole === 'admin') {
+      if (currentUserStore == null || currentUserStore === '') {
+        return res.status(403).json({ message: 'Forbidden' })
+      }
       whereCondition.store = currentUserStore
       whereCondition.roleType = { [Op.ne]: 'super_admin' }
     }

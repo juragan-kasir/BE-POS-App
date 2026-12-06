@@ -96,11 +96,13 @@ router.get(
   authController.userByLocation
 )
 
-// Get All User - Super Admin only
+// Get All User - Super Admin + Admin (G-05). The controller confines an
+// admin (and a store-bound super_admin) to its own outlet, super_admin rows
+// hidden; only a global super_admin sees every account.
 router.get(
   '/get-all-user',
   authorization,
-  requireRole('super_admin'),
+  requireRole('super_admin', 'admin'),
   authController.getAllUser
 )
 
