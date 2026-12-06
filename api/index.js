@@ -632,6 +632,8 @@ if (!process.env.VERCEL) {
   startAccountingOutboxScheduler()
   const { startApReminderScheduler } = require('./service/apReminderScheduler')
   startApReminderScheduler()
+  const { startQrOrderExpiryScheduler } = require('./service/qrOrderExpiryScheduler')
+  startQrOrderExpiryScheduler()
 
   // ponytail: graceful shutdown agar koneksi aktif (HTTP & DB pool) tidak
   // terputus paksa saat deploy/restart di tengah trafik tinggi

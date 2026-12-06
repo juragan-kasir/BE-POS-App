@@ -9,6 +9,12 @@ name: Production Schedulers
 # configuration (Settings → Secrets and variables → Actions): secret
 # CRON_SECRET (>= 32 chars, same value as the Vercel project env
 # CRON_SECRET) and variable PROD_API_URL (e.g. https://api.example.com).
+#
+# G-07 (2026-12-06): PROD_API_URL points at the Vercel deployment, which is
+# UAT (branch development). Production runs on a long-lived host (Railway,
+# branch master), where api/index.js runs these jobs in-process, QR expiry
+# included (qrOrderExpiryScheduler). GitHub delays scheduled runs by hours
+# (observed every 5-24 h), so this workflow is only a best-effort fallback.
 
 on:
   schedule:
