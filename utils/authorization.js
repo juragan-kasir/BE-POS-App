@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken')
 const userContext = require('./userContext')
 const { SESSION_COOKIE } = require('./sessionCookie')
+const { isOwnerV2Enabled } = require('./ownerRoles')
 const { allowedOrigins, isDevLocalhost } = require('../api/utils/corsOptions')
 
 // ---------------------------------------------------------------------------
@@ -74,6 +75,81 @@ const SESSION_INVALID = { message: 'Session revoked or expired', code: 'SESSION_
 // Account columns legacy authorization reads; hydrated into req.user.
 const ACCOUNT_ATTRIBUTES = ['id', 'userName', 'fullName', 'roleType', 'roleId', 'store', 'status', 'disabledAt', 'deletedAt']
 
+// G-15: a suspended (or soft-deleted) tenant authorizes nothing — including
+// through the legacy routes that only run `authorization` and never resolve a
+// canonical tenant context. Tenant bindings are read from persisted state
+// only: the tenant of the account's home store (user.store) plus every tenant
+// membership. An account bound to at least one active tenant stays valid; one
+// bound only to non-active tenants is denied. Platform actors are exempt (a
+// global super_admin, or — with the owner-V2 flag — an ACTIVE platform_admin
+// grant): they administer tenants and must be able to reactivate one.
+const tenantIsActive = (tenant) =>
+  tenant != null && tenant.deletedAt == null && tenant.status === 'active'
+
+const positiveId = (value) => {
+  if (typeof value === 'number') return Number.isInteger(value) && value > 0 ? value : null
+  if (typeof value === 'string' && /^[1-9]\d*$/.test(value)) return Number(value)
+  return null
+}
+
+const isPlatformActor = async (db, account) => {
+  if (account.roleType === 'super_admin' && account.store == null) return true
+  if (isOwnerV2Enabled() && db.platformAdmin) {
+    const grant = await db.platformAdmin.findOne({
+      where: { userId: account.id, status: 'ACTIVE' },
+      attributes: ['id']
+    })
+    if (grant) return true
+  }
+  return false
+}
+
+// False = tenant lifecycle does not block the credential (also the
+// no-tenant-binding case). True = the account is bound only to suspended or
+// soft-deleted tenants.
+const boundOnlyToInactiveTenants = async (db, account) => {
+  const tenants = []
+  const homeStore = positiveId(account.store)
+  if (homeStore != null) {
+    const store = await db.location.findByPk(homeStore, { attributes: ['id', 'tenantId'] })
+    const homeTenantId = store ? positiveId(store.tenantId) : null
+    if (homeTenantId != null) {
+      const homeTenant = await db.tenant.findByPk(homeTenantId, {
+        attributes: ['id', 'status', 'deletedAt'],
+        paranoid: false
+      })
+      // Fast path: an active home-store tenant allows without any further
+      // read (the common case — no platform-grant or membership lookup).
+      if (tenantIsActive(homeTenant)) return false
+      if (homeTenant) tenants.push(homeTenant)
+    }
+  }
+
+  // Only potentially-blocked accounts pay for the platform-grant lookup.
+  if (await isPlatformActor(db, account)) return false
+
+  const memberships = await db.tenantMembership.findAll({
+    where: { userId: account.id },
+    include: [
+      {
+        model: db.tenant,
+        as: 'tenant',
+        attributes: ['id', 'status', 'deletedAt'],
+        required: false,
+        paranoid: false
+      }
+    ]
+  })
+  for (const membership of memberships) {
+    if (membership.tenant) tenants.push(membership.tenant)
+  }
+
+  // No binding at all (platform/vendor account or a legacy store without a
+  // tenant): not a tenant-suspension concern.
+  if (tenants.length === 0) return false
+  return !tenants.some(tenantIsActive)
+}
+
 // One query: the session row joined with its owning account. paranoid:false
 // so a soft-deleted owner is seen (and denied) rather than silently absent.
 const loadAuthenticatedSession = (db, sessionId) =>
@@ -137,6 +213,19 @@ const authenticateCredential = async (token) => {
     account.disabledAt != null ||
     account.status === 'draft'
   ) {
+    return deny(403, { message: 'Akses Ditolak - Anda tidak memiliki izin' })
+  }
+
+  // G-15: a suspended or soft-deleted tenant authorizes nothing, on every
+  // route. Same denial shape as the account-eligibility gate so tenant state
+  // is not disclosed.
+  let tenantBlocked = false
+  try {
+    tenantBlocked = await boundOnlyToInactiveTenants(require('../db/models'), account)
+  } catch {
+    return deny(500, { message: 'Internal Server Error' })
+  }
+  if (tenantBlocked) {
     return deny(403, { message: 'Akses Ditolak - Anda tidak memiliki izin' })
   }
 

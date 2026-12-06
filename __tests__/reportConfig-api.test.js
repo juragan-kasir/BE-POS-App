@@ -29,6 +29,10 @@ jest.mock('../db/models', () => ({
     )
   },
   role: { findByPk: jest.fn(() => Promise.resolve(null)) },
+  // G-15: canonical authentication also reads the account's tenant bindings.
+  // These fixtures have no store and no membership, so the lifecycle check
+  // finds nothing to block.
+  tenantMembership: { findAll: jest.fn(() => Promise.resolve([])) },
   reportConfig: {
     findAll: jest.fn(() => Promise.resolve([])),
     findOne: jest.fn(() => Promise.resolve(null)),
