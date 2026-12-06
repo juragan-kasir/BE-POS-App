@@ -1,0 +1,84 @@
+name: Database backup
+
+# G-08 (DR-07, L-08): a daily production backup that is proven restorable.
+# Each run dumps the production database with pg_dump 17 (Neon runs
+# Postgres 17), restores the dump into a throwaway Postgres 17 service in
+# this job and checks it is complete (scripts/db-backup/dump-and-verify.sh),
+# then keeps the dump AES-256 encrypted as a workflow artifact for 14 days.
+# The in-process backup on the API host writes to its own (ephemeral) disk,
+# so it is not a backup of record. Restore steps: docs/runbooks/db-backup-restore.md.
+#
+# Required repository secrets (Settings -> Secrets and variables -> Actions):
+#   PROD_DATABASE_URL  postgresql://… URL of the production database
+#                      (sslmode=require for Neon; a read-only role is enough)
+#   BACKUP_PASSPHRASE  >= 24 chars; keep a copy outside GitHub, it is the
+#                      only way to decrypt the artifacts
+# Scheduled runs use the workflow on the default branch (master) and GitHub
+# may start them late; run it by hand with "Run workflow" when needed.
+
+on:
+  schedule:
+    - cron: "30 18 * * *" # 01:30 WIB
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Dump, verify by restore, encrypt
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      restore:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: restore_check
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d restore_check"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check configuration
+        env:
+          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          test -n "$PROD_DATABASE_URL" || { echo "PROD_DATABASE_URL secret is not set"; exit 1; }
+          test -n "$BACKUP_PASSPHRASE" || { echo "BACKUP_PASSPHRASE secret is not set"; exit 1; }
+
+      - name: Install the PostgreSQL 17 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Dump, restore check, encrypt
+        env:
+          SOURCE_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          RESTORE_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/restore_check
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          OUT_DIR: ${{ runner.temp }}/db-backup
+          PG_BIN: /usr/lib/postgresql/17/bin
+          BACKUP_LABEL: production
+        run: scripts/db-backup/dump-and-verify.sh
+
+      - name: Keep the encrypted dump and its manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/db-backup/
+          retention-days: 14
+          if-no-files-found: warn
