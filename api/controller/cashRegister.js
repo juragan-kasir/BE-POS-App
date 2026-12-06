@@ -865,6 +865,11 @@ const cashRegisterController = {
         })
       }
 
+      // G-14 / BR-CASH-009: the opening balance must be whole rupiah. The
+      // column is INTEGER, so a fractional count would otherwise be silently
+      // rounded by Postgres instead of rejected.
+      assertIntegerRupiah(openingBalance, 'openingBalance')
+
       // Fast, friendly fast-path — the partial unique index below
       // (cash_register_store_open_unique) is the real, race-safe
       // guarantee for the case this check can't catch.
@@ -994,6 +999,11 @@ const cashRegisterController = {
           message: 'Count the cash in the drawer and enter it to close the register'
         })
       }
+
+      // G-14 / BR-CASH-009: the closing balance must be whole rupiah too.
+      // A missing count for a non-cashier role is treated as zero, matching
+      // the `closingBalance || 0` persistence below.
+      assertIntegerRupiah(closingBalance ?? 0, 'closingBalance')
 
       const result = await withDeadlockRetry(() =>
         db.sequelize.transaction(async (t) => {
