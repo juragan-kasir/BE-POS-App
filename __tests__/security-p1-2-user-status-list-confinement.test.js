@@ -48,6 +48,8 @@ beforeAll(async () => {
   actors.superGlobal = await makeUser('superGlobal', { roleType: 'super_admin', userType: 'admin', store: null })
   actors.superBoundA = await makeUser('superBoundA', { roleType: 'super_admin', userType: 'admin', store: storeA.id })
   actors.globalTarget = await makeUser('globalTarget', { roleType: 'super_admin', userType: 'admin', store: null })
+  actors.adminNoStore = await makeUser('adminNoStore', { roleType: 'admin', userType: 'admin', store: null })
+  actors.kasirA = await makeUser('kasirA', { roleType: 'kasir', userType: 'user', store: storeA.id })
 })
 
 afterAll(async () => {
@@ -60,7 +62,9 @@ afterAll(async () => {
 const tokens = async () => ({
   adminA: await sign({ id: actors.adminA.id, roleType: 'admin', store: storeA.id }),
   superGlobal: await sign({ id: actors.superGlobal.id, roleType: 'super_admin', store: null }),
-  superBoundA: await sign({ id: actors.superBoundA.id, roleType: 'super_admin', store: storeA.id })
+  superBoundA: await sign({ id: actors.superBoundA.id, roleType: 'super_admin', store: storeA.id }),
+  adminNoStore: await sign({ id: actors.adminNoStore.id, roleType: 'admin', store: null }),
+  kasirA: await sign({ id: actors.kasirA.id, roleType: 'kasir', store: storeA.id })
 })
 
 // ---- change-user-status ----
@@ -128,6 +132,41 @@ describe('P1-2 get-all-user confinement', () => {
     expect(res.status).toBe(200)
     const ids = res.body.data.map((u) => u.id)
     expect(ids).toContain(actors.globalTarget.id)
+  })
+})
+
+// ---- G-05: the User List page (/user-list) is open to admin ----
+describe('G-05 get-all-user for an outlet admin', () => {
+  test('admin sees the users of its own outlet only, never a super_admin', async () => {
+    const ownUser = await makeUser('g05Own', { roleType: 'kasir', store: storeA.id })
+    const foreignUser = await makeUser('g05For', { roleType: 'kasir', store: storeB.id })
+    const res = await request(app).get('/auth/get-all-user?page=1&limit=100').set(bearer((await tokens()).adminA))
+    expect(res.status).toBe(200)
+    const ids = res.body.data.map((u) => u.id)
+    expect(ids).toContain(ownUser.id)
+    expect(ids).toContain(actors.adminA.id)
+    expect(ids).not.toContain(foreignUser.id)
+    expect(ids).not.toContain(actors.superBoundA.id)
+    expect(ids).not.toContain(actors.globalTarget.id)
+    for (const u of res.body.data) {
+      expect(u.store).toBe(storeA.id)
+      expect(u.roleType).not.toBe('super_admin')
+      expect(u.password).toBeUndefined()
+      expect(u.resetToken).toBeUndefined()
+    }
+    // Summary cards count the same audience.
+    expect(res.body.stats.total).toBe(res.body.total)
+  })
+
+  test('admin without an outlet gets 403, not the store-less accounts', async () => {
+    const res = await request(app).get('/auth/get-all-user').set(bearer((await tokens()).adminNoStore))
+    expect(res.status).toBe(403)
+    expect(res.body.data).toBeUndefined()
+  })
+
+  test('kasir stays forbidden', async () => {
+    const res = await request(app).get('/auth/get-all-user').set(bearer((await tokens()).kasirA))
+    expect(res.status).toBe(403)
   })
 })
 
