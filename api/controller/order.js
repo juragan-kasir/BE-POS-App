@@ -23,6 +23,7 @@ const { incrementPromoUsage } = require('../service/promoUsageService')
 const { buyXGetYCondition, spendThreshold } = require('../../utils/promoRuleCondition')
 const { getStoreClock, getStoreLocalDate } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
+const { completedSaleSql, firstSettledInRegisterSql } = require('../../utils/completedSaleSql')
 const {
   enqueueAccountingJob,
   attemptJob,
@@ -2708,29 +2709,30 @@ exports.getOrdersByStore = async (req, res) => {
       where.store = register.store
       const endAt = register.closedAt || new Date()
       if (window === 'outside') {
-        // Phase 39 Batch 4 follow-up: the "outside register period"
-        // history on /cash-register/history/detail. Population mirrors the
-        // reconciliation OUTSIDE_WINDOW bucket exactly (same store +
-        // opener attribution + paid/refunded + not cancelled/void, only the
-        // time predicate inverted) so the listed rows match the bucket's
-        // count/total 1:1. Explicit status/paymentStatus query params still
-        // narrow further when provided; otherwise the bucket membership is
-        // the default. Same SQL-side filtering, pagination, and shape.
-        where.createdBy = register.user
-        // Sequelize cannot express OR across two comparisons on one column
-        // with a plain object — use an explicit OR group.
-        where.createdAt = {
-          [Op.or]: [
-            { [Op.lt]: register.openedAt },
-            { [Op.gt]: endAt }
-          ]
-        }
-        if (!status) where.status = { [Op.notIn]: ['cancelled', 'void'] }
-        if (!req.query.paymentStatus) {
-          where.paymentStatus = {
-            [Op.in]: ['paid', 'refunded', 'partially_refunded']
+        // G-04 (DR-23 §I): the "outside register period" history on
+        // /cash-register/history/detail lists orders created outside the
+        // window whose sale still counts in this shift (its first payment
+        // was taken here, inside the window), e.g. a QR order placed before
+        // the drawer opened. Same membership as the z-report's
+        // reconciliation.sales.createdOutsideWindow, so the rows match its
+        // count/total 1:1. Explicit status/paymentStatus params still narrow.
+        const outsideRows = await db.sequelize.query(
+          `SELECT o.id FROM "order" o
+            WHERE o."store" = :store
+              AND (o."createdAt" < :openedAt OR o."createdAt" > :endAt)
+              AND ${firstSettledInRegisterSql('o.')}
+              AND ${completedSaleSql('o.')}`,
+          {
+            replacements: {
+              store: register.store,
+              registerId: register.id,
+              openedAt: register.openedAt,
+              endAt
+            },
+            type: db.sequelize.QueryTypes.SELECT
           }
-        }
+        )
+        where.id = { [Op.in]: outsideRows.map((r) => r.id) }
       } else {
         where.createdAt = {
           [Op.gte]: register.openedAt,

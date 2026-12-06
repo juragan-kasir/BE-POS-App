@@ -9,29 +9,11 @@ const { reportingBucket, CANONICAL_METHOD_ORDER } = require('../service/canonica
 const {
   completedSaleSql,
   unsettledSaleSql,
-  approvedReturnExistsSql
+  firstSettledInRegisterSql
 } = require('../../utils/completedSaleSql')
 const { toStoreRangeBound } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { otherStaffActivity } = require('../service/registerOtherStaff')
-
-// An order belongs to the shift whose register took its first payment,
-// judged by when that payment happened. Using the order's own createdAt
-// dropped QR orders placed just before the drawer opened, while the cash
-// ledger (payment time) still counted their money.
-function firstSettledInRegisterSql(q = '') {
-  return `EXISTS (
-    SELECT 1 FROM (
-      SELECT t1."cashRegisterId" AS "registerId", t1."createdAt" AS "paidAt"
-        FROM "transaction" t1
-       WHERE t1."order" = ${q}id AND t1."amount" > 0
-       ORDER BY t1."createdAt", t1.id
-       LIMIT 1
-    ) first_payment
-    WHERE COALESCE(first_payment."registerId", ${q}"cashRegisterId") = :registerId
-      AND first_payment."paidAt" >= :openedAt AND first_payment."paidAt" <= :endAt
-  )`
-}
 
 // P1 (DR-PAY-ATTR-06): payment-breakdown bucketing speaks canonical
 // methods. Historical rows whose tender cannot be mapped are summed into
@@ -493,11 +475,11 @@ async function buildReportData({
 // P1 (DR-PAY-ATTR-04): authoritative close-time snapshot, computed once
 // inside close()'s transaction (which already holds the register UPDATE
 // lock, so no settlement/refund can race into the gap between calculation
-// and the status flip). Cash/drawer/refund legs are per-record attribution
-// (transaction.cashRegisterId with legacy order-header fallback); gross and
-// payment/expense breakdowns freeze the existing creator-basis display
-// queries byte-for-byte as computed live at close time. Everything is
-// derived from immutable rows — no history is rewritten to build it.
+// and the status flip). Every figure uses register attribution: drawer and
+// payment legs per ledger row (transaction.cashRegisterId with legacy
+// order-header fallback), gross sales per order whose first payment this
+// register took (DR-23 §I). Everything is derived from immutable rows — no
+// history is rewritten to build it.
 async function buildCloseSnapshot({ registerId, store, user, openedAt, endAt, openingBalance, transaction }) {
   const replacements = { registerId, store, user, openedAt, endAt }
   const queryOpts = {
@@ -617,26 +599,29 @@ async function buildCloseSnapshot({ registerId, store, user, openedAt, endAt, op
 }
 
 // Batch B: explainable register reconciliation for
-// /cash-register/history/detail. The detail page used to render a frozen
-// close-time snapshot (paid-only, opener-attributed) next to a live
-// store+date order list of ALL statuses with no stated inclusion rules,
-// so "Total Penjualan Rp0 next to 15 transactions" could never be
-// reconciled. This helper reuses the EXACT close-time membership semantics
-// (store + createdBy=opener + [openedAt,endAt] window + paymentStatus) and
-// additionally partitions every other plausibly-relevant record into
-// explicit exclusion buckets with reason codes. Additive, read-only, no
-// schema change; monetary SUMs use the same Number() handling as the rest
-// of this controller (exact for values under Number.MAX_SAFE_INTEGER).
-async function buildRegisterReconciliation({ registerId, store, user, openedAt, endAt, transaction }) {
+// /cash-register/history/detail: which orders feed the shift's sales figure
+// and why every other order listed for the shift does not.
+//
+// G-04 (DR-23 §I, BR-CASH-010): the sales population is the one the X/Z
+// report, getCurrent() and the close snapshot already use, so the screen
+// shows one population. An order counts for the register that took its
+// first payment inside the shift, whoever created the order. The method
+// split reads the ledger rows booked to the register, like the drawer cash.
+// It used to count only paid orders the opener created, so with two
+// cashiers the sales total and the drawer disagreed.
+//
+// The exclusion buckets explain the shift's order list (store + createdAt
+// inside the window), so every listed order is either eligible or carries
+// one reason. Orders created outside the window but paid in this shift are
+// eligible; they are listed in sales.createdOutsideWindow.
+async function buildRegisterReconciliation({ registerId, store, openedAt, endAt, transaction }) {
   const queryOpts = {
     type: db.sequelize.QueryTypes.SELECT,
     ...(transaction ? { transaction } : {})
   }
-  const eligibleWhere = `"store" = :store AND "createdBy" = :user
-    AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
-    AND "paymentStatus" = 'paid'
-    AND "status" NOT IN ('cancelled', 'void')`
-  const base = { store, user, openedAt, endAt }
+  const base = { registerId, store, openedAt, endAt }
+  const inWindow = `o."store" = :store AND o."createdAt" >= :openedAt AND o."createdAt" <= :endAt`
+  const settledHere = `o."store" = :store AND ${firstSettledInRegisterSql('o.')} AND ${completedSaleSql('o.')}`
 
   const pack = (rows) => {
     const list = rows || []
@@ -652,90 +637,86 @@ async function buildRegisterReconciliation({ registerId, store, user, openedAt, 
 
   const [eligibleRows, methodRows] = await Promise.all([
     db.sequelize.query(
-      `SELECT id, "totalPrice" FROM "order" WHERE ${eligibleWhere} ORDER BY id`,
+      `SELECT o.id, o."totalPrice", o."createdAt" FROM "order" o WHERE ${settledHere} ORDER BY o.id`,
       { replacements: base, ...queryOpts }
     ),
-    // Method split over the same eligible population, sourced from recorded
-    // payment rows (a transaction row exists exactly when money moved —
-    // same convention as the payments breakdown in buildReportData).
+    // Same rows as the X/Z payments breakdown: every ledger row booked to
+    // this register inside the window, refunds netting out of their leg.
     db.sequelize.query(
-      `SELECT t."typePayment" as type,
-              COALESCE(SUM(t."amount"), 0) as amount,
-              COUNT(DISTINCT o.id)::int as orders
+      `SELECT t."typePayment", t."order" as "orderId", COALESCE(SUM(t."amount"), 0) as amount
          FROM "transaction" t
          JOIN "order" o ON o.id = t."order"
-        WHERE o."store" = :store AND o."createdBy" = :user
-          AND o."createdAt" >= :openedAt AND o."createdAt" <= :endAt
-          AND o."paymentStatus" = 'paid'
-          AND o."status" NOT IN ('cancelled', 'void')
-        GROUP BY t."typePayment" ORDER BY amount DESC`,
+        WHERE o."store" = :store
+          AND COALESCE(t."cashRegisterId", o."cashRegisterId") = :registerId
+          AND t."createdAt" >= :openedAt AND t."createdAt" <= :endAt
+          AND ${completedSaleSql('o.')}
+        GROUP BY t."typePayment", t."order"`,
       { replacements: base, ...queryOpts }
     )
   ])
 
-  const excludedQueries = {
-    UNPAID: [
-      'UNPAID',
-      'Order is not paid yet (unpaid, or a partially paid split bill), so it is not a recognized sale.'
-    ],
-    CANCELLED_VOID: [
-      'CANCELLED_VOID',
-      'Order was cancelled or voided, so it is excluded from sales.'
-    ],
-    REFUNDED: [
-      'REFUNDED',
-      'Order was refunded (fully, or partially by an approved sales return); its cash effect nets inside the cash ledger, not gross sales.'
-    ],
-    OTHER_CREATOR: [
-      'OTHER_CREATOR',
-      'Paid order recorded by another cashier/system account, outside this register opener attribution.'
-    ],
-    OUTSIDE_WINDOW: [
-      'OUTSIDE_WINDOW',
-      'Paid order created outside this register open window.'
-    ]
+  const byMethod = new Map()
+  for (const row of methodRows || []) {
+    const type = reportingBucket(row.typePayment)
+    const entry = byMethod.get(type) || { type, amount: 0, orderIds: new Set() }
+    entry.amount += Number(row.amount || 0)
+    entry.orderIds.add(row.orderId)
+    byMethod.set(type, entry)
   }
-  const [unpaidRows, cancelledRows, refundedRows, otherCreatorRows, outsideRows] = await Promise.all([
+  const byPaymentMethod = [...byMethod.values()]
+    .map((e) => ({ type: e.type, orders: e.orderIds.size, amount: e.amount }))
+    .sort(
+      (a, b) =>
+        b.amount - a.amount ||
+        (CANONICAL_METHOD_ORDER[a.type] ?? CANONICAL_METHOD_ORDER.UNRECONCILED) -
+          (CANONICAL_METHOD_ORDER[b.type] ?? CANONICAL_METHOD_ORDER.UNRECONCILED)
+    )
+
+  const openedMs = new Date(openedAt).getTime()
+  const endMs = new Date(endAt).getTime()
+  const createdOutsideRows = (eligibleRows || []).filter((r) => {
+    const createdMs = new Date(r.createdAt).getTime()
+    return createdMs < openedMs || createdMs > endMs
+  })
+
+  const [unpaidRows, cancelledRows, otherRegisterRows] = await Promise.all([
     db.sequelize.query(
-      `SELECT id, "totalPrice" FROM "order"
-        WHERE "store" = :store AND "createdBy" = :user
-          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
-          AND ${unsettledSaleSql()}
-          AND "status" NOT IN ('cancelled', 'void') ORDER BY id`,
+      `SELECT o.id, o."totalPrice" FROM "order" o
+        WHERE ${inWindow}
+          AND ${unsettledSaleSql('o.')}
+          AND o."status" NOT IN ('cancelled', 'void') ORDER BY o.id`,
       { replacements: base, ...queryOpts }
     ),
     db.sequelize.query(
-      `SELECT id, "totalPrice" FROM "order"
-        WHERE "store" = :store AND "createdBy" = :user
-          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
-          AND "status" IN ('cancelled', 'void') ORDER BY id`,
+      `SELECT o.id, o."totalPrice" FROM "order" o
+        WHERE ${inWindow}
+          AND o."status" IN ('cancelled', 'void') ORDER BY o.id`,
       { replacements: base, ...queryOpts }
     ),
     db.sequelize.query(
-      `SELECT id, "totalPrice" FROM "order"
-        WHERE "store" = :store AND "createdBy" = :user
-          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
-          AND ("paymentStatus" IN ('refunded', 'partially_refunded')
-            OR ("paymentStatus" = 'partial' AND ${approvedReturnExistsSql()}))
-          AND "status" NOT IN ('cancelled', 'void') ORDER BY id`,
-      { replacements: base, ...queryOpts }
-    ),
-    db.sequelize.query(
-      `SELECT id, "totalPrice" FROM "order"
-        WHERE "store" = :store
-          AND ("createdBy" IS DISTINCT FROM :user)
-          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
-          AND ${completedSaleSql()} ORDER BY id`,
-      { replacements: base, ...queryOpts }
-    ),
-    db.sequelize.query(
-      `SELECT id, "totalPrice" FROM "order"
-        WHERE "store" = :store AND "createdBy" = :user
-          AND ("createdAt" < :openedAt OR "createdAt" > :endAt)
-          AND ${completedSaleSql()} ORDER BY id`,
+      `SELECT o.id, o."totalPrice" FROM "order" o
+        WHERE ${inWindow}
+          AND ${completedSaleSql('o.')}
+          AND NOT ${firstSettledInRegisterSql('o.')} ORDER BY o.id`,
       { replacements: base, ...queryOpts }
     )
   ])
+
+  const excluded = []
+  const pushBucket = (code, reason, rows) => {
+    if (rows && rows.length > 0) excluded.push(bucket(code, reason, rows))
+  }
+  pushBucket(
+    'UNPAID',
+    'Order is not paid yet (unpaid, or a partially paid split bill), so it is not a recognized sale.',
+    unpaidRows
+  )
+  pushBucket('CANCELLED_VOID', 'Order was cancelled or voided, so it is excluded from sales.', cancelledRows)
+  pushBucket(
+    'OTHER_REGISTER',
+    'Order was paid at another cash register shift, so its sale counts there.',
+    otherRegisterRows
+  )
 
   // Cash expenses use the same contract as computeCashLedgerSummary
   // (store + cash method + approved + system-createdAt window, no
@@ -797,17 +778,6 @@ async function buildRegisterReconciliation({ registerId, store, user, openedAt, 
     ).then((r) => r[0])
   ])
 
-  const excluded = []
-  const pushBucket = (code, rows) => {
-    const [bucketCode, reason] = excludedQueries[code]
-    if (rows && rows.length > 0) excluded.push(bucket(bucketCode, reason, rows))
-  }
-  pushBucket('UNPAID', unpaidRows)
-  pushBucket('CANCELLED_VOID', cancelledRows)
-  pushBucket('REFUNDED', refundedRows)
-  pushBucket('OTHER_CREATOR', otherCreatorRows)
-  pushBucket('OUTSIDE_WINDOW', outsideRows)
-
   const expExcluded = []
   const pushExpBucket = (code, reason, rows) => {
     if (rows && rows.length > 0) {
@@ -841,12 +811,11 @@ async function buildRegisterReconciliation({ registerId, store, user, openedAt, 
     sales: {
       eligible: {
         ...pack(eligibleRows),
-        byPaymentMethod: (methodRows || []).map((r) => ({
-          type: r.type,
-          orders: Number(r.orders || 0),
-          amount: Number(r.amount || 0)
-        }))
+        byPaymentMethod
       },
+      // Subset of eligible: counted in this shift, created before it opened
+      // (typically a QR order placed before the drawer opened).
+      createdOutsideWindow: pack(createdOutsideRows),
       excluded
     },
     expenses: {
@@ -1920,16 +1889,19 @@ const cashRegisterController = {
 
         const expenseQueries = openRegisters.map(async (row) => {
           const d = row.get({ plain: true })
+          // Same cash-expense contract as computeCashLedgerSummary (cash,
+          // approved, system createdAt inside the window, whoever recorded
+          // it), so this column matches the detail page and the close.
           const [result] = await db.sequelize.query(
             `SELECT COALESCE(SUM("amount"), 0) as "totalExpenses"
              FROM expense
-             WHERE "store" = :store AND "createdBy" = :user
-               AND "date" >= :openedAt AND "status" = 'approved'`,
+             WHERE "store" = :store AND "paymentMethod" = 'cash' AND "status" = 'approved'
+               AND "createdAt" >= :openedAt AND "createdAt" <= :endAt`,
             {
               replacements: {
                 store: d.store,
-                user: d.user,
-                openedAt: d.openedAt
+                openedAt: d.openedAt,
+                endAt: new Date()
               },
               type: db.sequelize.QueryTypes.SELECT
             }
@@ -1952,28 +1924,27 @@ const cashRegisterController = {
         return data
       })
 
-      // Phase 39 Batch 4 follow-up: per-register outside-window sales
-      // population for the /cash-register/history list ("Di luar periode:
-      // Nx · RpY") so users can see why a register's closing balance only
-      // reflects its own window. Same OUTSIDE_WINDOW membership as the
-      // reconciliation bucket (store + opener + paid/refunded + not
-      // cancelled/void, outside [openedAt, closedAt||now]); one aggregate
-      // query per listed register, bounded by the page limit. Read-only,
-      // additive — no stored financial meaning is changed.
+      // Phase 39 Batch 4 follow-up, G-04: per-register "Di luar periode"
+      // column = orders created outside the register window whose sale
+      // still counts in this shift (first payment taken here, inside the
+      // window). Same membership as reconciliation.sales.createdOutsideWindow
+      // and /order/get-orders?window=outside; one aggregate query per listed
+      // register, bounded by the page limit. Read-only.
       const outsideMap = {}
       await Promise.all(
         rows.map(async (row) => {
           const d = typeof row.get === 'function' ? row.get({ plain: true }) : row
           const [outside] = await db.sequelize.query(
-            `SELECT COUNT(*)::int as count, COALESCE(SUM("totalPrice"), 0) as total
-               FROM "order"
-              WHERE "store" = :store AND "createdBy" = :user
-                AND ("createdAt" < :openedAt OR "createdAt" > :endAt)
-                AND ${completedSaleSql()}`,
+            `SELECT COUNT(*)::int as count, COALESCE(SUM(o."totalPrice"), 0) as total
+               FROM "order" o
+              WHERE o."store" = :store
+                AND (o."createdAt" < :openedAt OR o."createdAt" > :endAt)
+                AND ${firstSettledInRegisterSql('o.')}
+                AND ${completedSaleSql('o.')}`,
             {
               replacements: {
                 store: d.store,
-                user: d.user,
+                registerId: d.id,
                 openedAt: d.openedAt,
                 endAt: d.closedAt || new Date()
               },
@@ -2251,7 +2222,6 @@ const cashRegisterController = {
       data.reconciliation = await buildRegisterReconciliation({
         registerId: register.id,
         store: register.store,
-        user: register.user,
         openedAt: register.openedAt,
         endAt: register.closedAt || new Date()
       })
