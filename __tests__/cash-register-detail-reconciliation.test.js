@@ -10,18 +10,15 @@ const { normalizePaymentMethod } = require('../api/service/canonicalPayment')
 
 const JWT_SECRET = process.env.JWT_SECRET_KEY || 'secret-key-user'
 
-// Batch B RED: /cash-register/history/detail shows a frozen close snapshot
-// (paid-only, opener-attributed) next to a live store+date order list of ALL
-// statuses with NOTHING explaining which transactions count toward the
-// summary. The Z-report (the canonical breakdown endpoint) exposes no
-// inclusion rules and no per-order eligibility, so the page cannot
-// reconcile. This suite pins the reconciliation contract:
+// Batch B: GET /cash-register/z-report/:id carries data.reconciliation =
+// { window, sales: { eligible, createdOutsideWindow, excluded[] }, expenses,
+// movements } so /cash-register/history/detail can explain every figure.
 //
-//   GET /cash-register/z-report/:id → data.reconciliation = {
-//     window, sales: { eligible, excluded[] }, expenses, movements }
-//
-// Every test below FAILS against the current implementation
-// (data.reconciliation is undefined) for the actual root cause.
+// G-04 (DR-23 §I, BR-CASH-010): sales use register attribution. An order
+// counts for the register that took its first payment inside the shift,
+// whoever created it, and the method split reads the ledger rows booked to
+// the register. So eligible.total equals summary.totalSales and the method
+// split equals summary payments, also with two cashiers on one drawer.
 
 const SUFFIX = Date.now()
 
@@ -32,6 +29,7 @@ let otherCashier = null
 let adminToken = null
 let register = null
 let emptyRegister = null
+let parallelRegister = null
 
 // Fixed register window: 10:00:00Z .. 10:05:00Z on 2026-09-12.
 const OPENED_AT = new Date('2026-09-12T10:00:00.000Z')
@@ -42,7 +40,15 @@ const AMT_CASH = 27750
 const AMT_QRIS = 27750
 const AMT_EWALLET = 55500
 const AMT_BIG = 99999999999999 // 15 digits: exact under Number.MAX_SAFE_INTEGER
-const ELIGIBLE_TOTAL = AMT_CASH + AMT_QRIS + AMT_EWALLET + AMT_BIG
+const AMT_EDGE = 1000
+const AMT_OTHER_CASHIER = 27750
+const AMT_BEFORE_OPEN = 27750
+const AMT_REFUNDED = 27750
+const ELIGIBLE_NAMES = ['CASH', 'QRIS', 'EWALLET', 'BIG', 'EDGE_OPEN', 'OTHER_CASHIER', 'BEFORE_OPEN', 'REFUNDED']
+const ELIGIBLE_TOTAL =
+  AMT_CASH + AMT_QRIS + AMT_EWALLET + AMT_BIG + AMT_EDGE + AMT_OTHER_CASHIER + AMT_BEFORE_OPEN + AMT_REFUNDED
+// The refund row nets the refunded sale's cash out of the method split.
+const CASH_LEDGER = AMT_CASH + AMT_BIG + AMT_EDGE + AMT_OTHER_CASHIER + AMT_BEFORE_OPEN
 
 const orderIds = {}
 constTxIds = []
@@ -62,11 +68,14 @@ async function mkOrder(name, overrides) {
   return row
 }
 
-async function mkTx(orderId, typePayment, amount) {
+async function mkTx(orderId, typePayment, amount, { registerId, createdAt } = {}) {
   const row = await db.transaction.create({
     order: orderId,
     typePayment: normalizePaymentMethod(typePayment),
-    amount
+    amount,
+    cashRegisterId: registerId === undefined ? register.id : registerId,
+    createdAt: createdAt || at(150000),
+    updatedAt: createdAt || at(150000)
   })
   constTxIds.push(row.id)
   return row
@@ -128,7 +137,19 @@ beforeAll(async () => {
     closedAt: at(3660000)
   })
 
-  // ---- eligible sales (paid, opener, in-window) ----
+  // Another cashier's drawer open over the same window.
+  parallelRegister = await db.cashRegister.create({
+    store: store.id,
+    user: otherCashier.id,
+    shift: 3,
+    openingBalance: 0,
+    closingBalance: 0,
+    status: 'closed',
+    openedAt: OPENED_AT,
+    closedAt: CLOSED_AT
+  })
+
+  // ---- eligible sales (first payment taken by this register in-window) ----
   const o1 = await mkOrder('CASH', {
     createdBy: opener.id,
     createdAt: at(60000),
@@ -154,7 +175,7 @@ beforeAll(async () => {
     paymentMethod: 'e-wallet',
     totalPrice: AMT_EWALLET
   })
-  await mkTx(o3.id, 'e-wallet', AMT_EWALLET)
+  await mkTx(o3.id, 'e-wallet', AMT_EWALLET, { createdAt: at(181000) })
 
   const o11 = await mkOrder('BIG', {
     createdBy: opener.id,
@@ -163,7 +184,7 @@ beforeAll(async () => {
     paymentMethod: 'cash',
     totalPrice: AMT_BIG
   })
-  await mkTx(o11.id, 'cash', AMT_BIG)
+  await mkTx(o11.id, 'cash', AMT_BIG, { createdAt: at(241000) })
 
   // createdAt exactly at openedAt boundary → inside window (>=).
   const o12 = await mkOrder('EDGE_OPEN', {
@@ -171,9 +192,44 @@ beforeAll(async () => {
     createdAt: new Date(OPENED_AT.getTime()),
     paymentStatus: 'paid',
     paymentMethod: 'cash',
-    totalPrice: 1000
+    totalPrice: AMT_EDGE
   })
-  await mkTx(o12.id, 'cash', 1000)
+  await mkTx(o12.id, 'cash', AMT_EDGE)
+
+  // G-04: rung up by a second cashier on the same drawer → counts.
+  const oOther = await mkOrder('OTHER_CASHIER', {
+    createdBy: otherCashier.id,
+    createdAt: at(90000),
+    paymentStatus: 'paid',
+    paymentMethod: 'cash',
+    totalPrice: AMT_OTHER_CASHIER
+  })
+  await mkTx(oOther.id, 'cash', AMT_OTHER_CASHIER)
+
+  // QR order placed before the drawer opened, paid here → counts, and is
+  // listed as created outside the window.
+  const oBefore = await mkOrder('BEFORE_OPEN', {
+    createdBy: null,
+    source: 'qr',
+    createdAt: new Date(OPENED_AT.getTime() - 1000),
+    paymentStatus: 'paid',
+    paymentMethod: 'cash',
+    totalPrice: AMT_BEFORE_OPEN
+  })
+  await mkTx(oBefore.id, 'cash', AMT_BEFORE_OPEN, { createdAt: at(30000) })
+
+  // Refunded after the sale: the gross sale stays, the refund row nets the
+  // method split (completedSaleSql, like the X/Z report).
+  const oRefunded = await mkOrder('REFUNDED', {
+    createdBy: opener.id,
+    createdAt: at(60000),
+    paymentStatus: 'refunded',
+    status: 'served',
+    paymentMethod: 'cash',
+    totalPrice: AMT_REFUNDED
+  })
+  await mkTx(oRefunded.id, 'cash', AMT_REFUNDED, { createdAt: at(70000) })
+  await mkTx(oRefunded.id, 'cash', -AMT_REFUNDED, { createdAt: at(200000) })
 
   // ---- excluded sales ----
   await mkOrder('UNPAID', {
@@ -192,15 +248,18 @@ beforeAll(async () => {
     paymentMethod: 'cash',
     totalPrice: 27750
   })
-  await mkOrder('OTHER_CREATOR', {
-    createdBy: otherCashier.id,
+  // Rung up by the opener but paid at the other drawer → counts there.
+  const oOtherReg = await mkOrder('OTHER_REGISTER', {
+    createdBy: opener.id,
     createdAt: at(60000),
     paymentStatus: 'paid',
     status: 'served',
     paymentMethod: 'cash',
     totalPrice: 27750
   })
-  await mkOrder('AFTER_CLOSE', {
+  await mkTx(oOtherReg.id, 'cash', 27750, { registerId: parallelRegister.id, createdAt: at(70000) })
+  // Created and paid after close at the other drawer → in no population.
+  const oAfter = await mkOrder('AFTER_CLOSE', {
     createdBy: opener.id,
     createdAt: new Date(CLOSED_AT.getTime() + 60000),
     paymentStatus: 'paid',
@@ -208,21 +267,9 @@ beforeAll(async () => {
     paymentMethod: 'cash',
     totalPrice: 27750
   })
-  await mkOrder('BEFORE_OPEN', {
-    createdBy: opener.id,
-    createdAt: new Date(OPENED_AT.getTime() - 1000),
-    paymentStatus: 'paid',
-    status: 'served',
-    paymentMethod: 'cash',
-    totalPrice: 27750
-  })
-  await mkOrder('REFUNDED', {
-    createdBy: opener.id,
-    createdAt: at(60000),
-    paymentStatus: 'refunded',
-    status: 'served',
-    paymentMethod: 'cash',
-    totalPrice: 27750
+  await mkTx(oAfter.id, 'cash', 27750, {
+    registerId: parallelRegister.id,
+    createdAt: new Date(CLOSED_AT.getTime() + 61000)
   })
   // other store: must appear nowhere.
   await db.order.create({
@@ -298,7 +345,7 @@ afterAll(async () => {
   await db.order.destroy({ where: { store: [store?.id, storeOther?.id].filter(Boolean) }, force: true }).catch(() => {})
   await db.expense.destroy({ where: { store: [store?.id, storeOther?.id].filter(Boolean) }, force: true }).catch(() => {})
   await db.cashMovement.destroy({ where: { cashRegisterId: [register?.id, emptyRegister?.id].filter(Boolean) }, force: true }).catch(() => {})
-  await db.cashRegister.destroy({ where: { id: [register?.id, emptyRegister?.id].filter(Boolean) }, force: true }).catch(() => {})
+  await db.cashRegister.destroy({ where: { id: [register?.id, emptyRegister?.id, parallelRegister?.id].filter(Boolean) }, force: true }).catch(() => {})
   await db.user.destroy({ where: { id: [opener?.id, otherCashier?.id].filter(Boolean) }, force: true }).catch(() => {})
   await db.location.destroy({ where: { id: [store?.id, storeOther?.id].filter(Boolean) }, force: true }).catch(() => {})
 })
@@ -309,51 +356,75 @@ async function zReport(id, token = adminToken) {
     .set('Authorization', `Bearer ${token}`)
 }
 
-describe('Batch B RED — register reconciliation contract', () => {
+describe('Batch B + G-04 — register reconciliation contract', () => {
   test('R1 — z-report exposes a reconciliation block', async () => {
     const res = await zReport(register.id)
     expect(res.status).toBe(200)
     expect(res.body.data.reconciliation).toBeDefined()
   })
 
-  test('R2 — eligible sales are exactly the paid opener in-window orders', async () => {
+  test('R2 — eligible sales are every order this register settled in-window, whoever created it', async () => {
     const res = await zReport(register.id)
     const eligible = res.body.data.reconciliation.sales.eligible
-    expect(eligible.count).toBe(5)
-    expect(eligible.total).toBe(ELIGIBLE_TOTAL + 1000)
-    expect(new Set(eligible.orderIds).size).toBe(5)
-    for (const name of ['CASH', 'QRIS', 'EWALLET', 'BIG', 'EDGE_OPEN']) {
+    expect(eligible.count).toBe(ELIGIBLE_NAMES.length)
+    expect(eligible.total).toBe(ELIGIBLE_TOTAL)
+    expect(new Set(eligible.orderIds).size).toBe(ELIGIBLE_NAMES.length)
+    for (const name of ELIGIBLE_NAMES) {
       expect(eligible.orderIds).toContain(orderIds[name])
     }
   })
 
-  test('R3 — eligible sales split by payment method', async () => {
+  test('R3 — the method split is the ledger rows booked to the register', async () => {
     const res = await zReport(register.id)
     const byMethod = res.body.data.reconciliation.sales.eligible.byPaymentMethod
     const byType = Object.fromEntries(byMethod.map((r) => [r.type, r]))
-    expect(byType.CASH.amount).toBe(AMT_CASH + AMT_BIG + 1000)
+    expect(byType.CASH.amount).toBe(CASH_LEDGER)
     expect(byType.QRIS.amount).toBe(AMT_QRIS)
     expect(byType.E_WALLET.amount).toBe(AMT_EWALLET)
+    // CASH, BIG, EDGE_OPEN, OTHER_CASHIER, BEFORE_OPEN, REFUNDED.
+    expect(byType.CASH.orders).toBe(6)
   })
 
-  test('R4 — excluded sales carry explicit reason codes', async () => {
+  test('R3b — G-04: one population on the screen (sales, methods and drawer agree)', async () => {
     const res = await zReport(register.id)
-    const excluded = res.body.data.reconciliation.sales.excluded
-    const byCode = Object.fromEntries(excluded.map((r) => [r.code, r]))
-    expect(byCode.UNPAID.orderIds).toContain(orderIds.UNPAID)
-    expect(byCode.CANCELLED_VOID.orderIds).toContain(orderIds.CANCELLED)
-    expect(byCode.OTHER_CREATOR.orderIds).toContain(orderIds.OTHER_CREATOR)
-    expect(byCode.OUTSIDE_WINDOW.orderIds).toEqual(
-      expect.arrayContaining([orderIds.AFTER_CLOSE, orderIds.BEFORE_OPEN])
+    const { summary, payments, reconciliation } = res.body.data
+    expect(reconciliation.sales.eligible.total).toBe(Number(summary.totalSales))
+    expect(reconciliation.sales.eligible.count).toBe(summary.totalTransactions)
+    const paid = Object.fromEntries(payments.map((p) => [p.type, Number(p.amount)]))
+    const split = Object.fromEntries(
+      reconciliation.sales.eligible.byPaymentMethod.map((r) => [r.type, r.amount])
     )
-    expect(byCode.REFUNDED.orderIds).toContain(orderIds.REFUNDED)
-    // eligible and excluded populations are disjoint.
-    const eligibleIds = new Set(res.body.data.reconciliation.sales.eligible.orderIds)
-    for (const bucket of excluded) {
+    expect(split).toEqual(paid)
+    expect(split.CASH).toBe(summary.totalCashPayment)
+  })
+
+  test('R4 — every in-window order outside the sales carries one reason code', async () => {
+    const res = await zReport(register.id)
+    const { sales } = res.body.data.reconciliation
+    const byCode = Object.fromEntries(sales.excluded.map((r) => [r.code, r]))
+    expect(byCode.UNPAID.orderIds).toEqual([orderIds.UNPAID])
+    expect(byCode.CANCELLED_VOID.orderIds).toEqual([orderIds.CANCELLED])
+    expect(byCode.OTHER_REGISTER.orderIds).toEqual([orderIds.OTHER_REGISTER])
+    // Opener-based buckets are gone: other cashiers and refunds count.
+    expect(Object.keys(byCode).sort()).toEqual(['CANCELLED_VOID', 'OTHER_REGISTER', 'UNPAID'])
+    const eligibleIds = new Set(sales.eligible.orderIds)
+    for (const bucket of sales.excluded) {
       for (const id of bucket.orderIds) {
         expect(eligibleIds.has(id)).toBe(false)
       }
     }
+    const everywhere = [...sales.eligible.orderIds, ...sales.excluded.flatMap((b) => b.orderIds)]
+    expect(everywhere).not.toContain(orderIds.AFTER_CLOSE)
+  })
+
+  test('R4b — orders created before the window but paid in it are listed apart', async () => {
+    const res = await zReport(register.id)
+    const outside = res.body.data.reconciliation.sales.createdOutsideWindow
+    expect(outside).toEqual({
+      count: 1,
+      total: AMT_BEFORE_OPEN,
+      orderIds: [orderIds.BEFORE_OPEN]
+    })
   })
 
   test('R5 — cash expenses reconcile with the displayed total and exclusions are explicit', async () => {
@@ -377,7 +448,7 @@ describe('Batch B RED — register reconciliation contract', () => {
   test('R7 — other-store records never leak into any population', async () => {
     const res = await zReport(register.id)
     const rec = res.body.data.reconciliation
-    expect(rec.sales.eligible.total).toBe(ELIGIBLE_TOTAL + 1000)
+    expect(rec.sales.eligible.total).toBe(ELIGIBLE_TOTAL)
     expect(rec.expenses.includedCash.total).toBe(15000)
     const allSalesIds = [
       ...rec.sales.eligible.orderIds,
@@ -399,7 +470,7 @@ describe('Batch B RED — register reconciliation contract', () => {
 
   test('R9 — BIGINT amounts survive aggregation exactly', async () => {
     const res = await zReport(register.id)
-    expect(res.body.data.reconciliation.sales.eligible.total).toBe(ELIGIBLE_TOTAL + 1000)
+    expect(res.body.data.reconciliation.sales.eligible.total).toBe(ELIGIBLE_TOTAL)
   })
 
   test('R10 — cross-store access stays forbidden', async () => {

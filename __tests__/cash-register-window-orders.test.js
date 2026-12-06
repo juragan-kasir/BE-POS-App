@@ -44,6 +44,19 @@ let otherStoreOrder = null
 // below never had order_item rows to worry about.
 const multiItemOrderIds = []
 
+// G-04: an order counts in the shift whose register took its first payment
+// inside the window, so outside-window fixtures carry a payment row.
+async function payInRegister(orderId, amount = 10000) {
+  await db.transaction.create({
+    order: orderId,
+    typePayment: 'CASH',
+    amount,
+    cashRegisterId: register.id,
+    createdAt: new Date(OPENED_AT.getTime() + 60 * 1000),
+    updatedAt: new Date(OPENED_AT.getTime() + 60 * 1000)
+  })
+}
+
 async function mkOrder(name, overrides) {
   const row = await db.order.create({
     orderNumber: `CRW-${name}-${SUFFIX}`,
@@ -117,8 +130,10 @@ beforeAll(async () => {
     closedAt: null
   })
 
-  // A: same calendar date as opening, BEFORE opening time → EXCLUDED.
-  await mkOrder('SAME_DAY_BEFORE_OPEN', { createdAt: new Date('2026-09-14T14:00:00+07:00') })
+  // A: same calendar date as opening, BEFORE opening time → EXCLUDED from
+  // the in-window list; paid in this shift, so it is the outside list.
+  const beforeOpen = await mkOrder('SAME_DAY_BEFORE_OPEN', { createdAt: new Date('2026-09-14T14:00:00+07:00') })
+  await payInRegister(beforeOpen.id)
   // B: exactly at opening → INCLUDED.
   await mkOrder('EDGE_OPEN', { createdAt: new Date(OPENED_AT.getTime()) })
   // C: mid-window → INCLUDED.
@@ -155,6 +170,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await db.transaction.destroy({ where: { cashRegisterId: register?.id }, force: true }).catch(() => {})
   await db.order_item.destroy({ where: { order: multiItemOrderIds }, force: true }).catch(() => {})
   await db.order.destroy({ where: { store: [store?.id, storeOther?.id].filter(Boolean) }, force: true }).catch(() => {})
   await db.cashRegister.destroy({ where: { id: [register?.id, registerOtherWindow?.id, openRegister?.id].filter(Boolean) }, force: true }).catch(() => {})
@@ -241,15 +257,15 @@ describe('Phase 39 Batch 4 — register-window order querying', () => {
     expect(created).toEqual(sorted)
   })
 
-  test('W10 — window=outside lists exactly the OUTSIDE_WINDOW bucket population', async () => {
+  test('W10 — window=outside lists the orders created outside the window but paid in it', async () => {
     const res = await getOrders({ store: store.id, cashRegisterId: register.id, window: 'outside', limit: 100 })
     expect(res.status).toBe(200)
     const ids = res.body.data.map((o) => o.id)
-    // Same-day-outside orders that the old calendar-date table could never
-    // explain are listed here…
+    // Created before opening, paid in this shift → listed here.
     expect(ids).toContain(orderIds.SAME_DAY_BEFORE_OPEN)
-    expect(ids).toContain(orderIds.SAME_DAY_AFTER_CLOSE)
-    expect(ids).toContain(orderIds.OTHER_REGISTER)
+    // Outside the window and not paid in this shift → counts elsewhere.
+    expect(ids).not.toContain(orderIds.SAME_DAY_AFTER_CLOSE)
+    expect(ids).not.toContain(orderIds.OTHER_REGISTER)
     // …while in-window and other-store orders are not.
     for (const name of ['EDGE_OPEN', 'MID_15', 'MID_20', 'EDGE_CLOSE']) {
       expect(ids).not.toContain(orderIds[name])
@@ -258,19 +274,19 @@ describe('Phase 39 Batch 4 — register-window order querying', () => {
       where: { orderNumber: `CRW-OTHERSTORE-${SUFFIX}` }
     })
     expect(ids).not.toContain(otherStoreOrder.id)
-    // 1:1 parity with the z-report reconciliation bucket (same membership
-    // semantics, only the time predicate inverted).
+    // 1:1 parity with the z-report reconciliation (same membership).
     const z = await request(app)
       .get(`/cash-register/z-report/${register.id}`)
       .query({ store: store.id })
       .set('Authorization', `Bearer ${adminToken}`)
     expect(z.status).toBe(200)
-    const bucket = (z.body.data.reconciliation.sales.excluded || []).find(
-      (b) => b.code === 'OUTSIDE_WINDOW'
-    )
-    expect(bucket).toBeDefined()
-    expect(new Set(ids)).toEqual(new Set(bucket.orderIds))
-    expect(res.body.pagination.total).toBe(bucket.count)
+    const outside = z.body.data.reconciliation.sales.createdOutsideWindow
+    expect(new Set(ids)).toEqual(new Set(outside.orderIds))
+    expect(res.body.pagination.total).toBe(outside.count)
+    // Listed apart, but part of the shift's sales.
+    for (const id of outside.orderIds) {
+      expect(z.body.data.reconciliation.sales.eligible.orderIds).toContain(id)
+    }
   })
 
   test('W11 — window=outside on an unknown register is 404', async () => {
@@ -287,16 +303,15 @@ describe('Phase 39 Batch 4 — register-window order querying', () => {
     const row = res.body.data.find((r) => r.id === register.id)
     expect(row).toBeDefined()
     expect(row.outsideWindow).toBeDefined()
-    // Parity with the reconciliation bucket for the same register.
+    // Parity with the reconciliation for the same register.
     const z = await request(app)
       .get(`/cash-register/z-report/${register.id}`)
       .query({ store: store.id })
       .set('Authorization', `Bearer ${adminToken}`)
-    const bucket = (z.body.data.reconciliation.sales.excluded || []).find(
-      (b) => b.code === 'OUTSIDE_WINDOW'
-    )
-    expect(row.outsideWindow.count).toBe(bucket.count)
-    expect(row.outsideWindow.total).toBe(bucket.total)
+    const outside = z.body.data.reconciliation.sales.createdOutsideWindow
+    expect(outside.count).toBeGreaterThan(0)
+    expect(row.outsideWindow.count).toBe(outside.count)
+    expect(row.outsideWindow.total).toBe(outside.total)
   })
 
   // Phase 39 Batch 5: getOrdersByStore's findAndCountAll includes `items`
@@ -313,6 +328,7 @@ describe('Phase 39 Batch 4 — register-window order querying', () => {
       createdAt: new Date('2026-09-13T10:00:00+07:00')
     })
     multiItemOrderIds.push(order.id)
+    await payInRegister(order.id)
     await db.order_item.bulkCreate([
       { order: order.id, product: 1, quantity: 1, price: 5000, totalPrice: 5000 },
       { order: order.id, product: 2, quantity: 1, price: 5000, totalPrice: 5000 }
@@ -326,19 +342,16 @@ describe('Phase 39 Batch 4 — register-window order querying', () => {
     // pagination.total counts distinct orders, matching the fetched page.
     expect(res.body.pagination.total).toBe(res.body.data.length)
 
-    // 1:1 parity with the joinless reconciliation bucket — this is the
-    // assertion that fails without `distinct: true` (total would be
-    // bucket.count + 1 extra from the second item).
+    // 1:1 parity with the joinless reconciliation — this is the assertion
+    // that fails without `distinct: true` (total would be one extra from
+    // the second item).
     const z = await request(app)
       .get(`/cash-register/z-report/${register.id}`)
       .query({ store: store.id })
       .set('Authorization', `Bearer ${adminToken}`)
-    const bucket = (z.body.data.reconciliation.sales.excluded || []).find(
-      (b) => b.code === 'OUTSIDE_WINDOW'
-    )
-    expect(bucket).toBeDefined()
-    expect(bucket.orderIds).toContain(order.id)
-    expect(res.body.pagination.total).toBe(bucket.count)
+    const outside = z.body.data.reconciliation.sales.createdOutsideWindow
+    expect(outside.orderIds).toContain(order.id)
+    expect(res.body.pagination.total).toBe(outside.count)
   })
 
   test('W14 — in-window query counts a multi-item order once, not once per item', async () => {
