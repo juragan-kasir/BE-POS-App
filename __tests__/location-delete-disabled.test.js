@@ -9,16 +9,21 @@ const { withTestTenant } = require('../test-helpers/fixtures')
 
 const JWT_SECRET = process.env.JWT_SECRET_KEY || 'secret-key-user'
 
-// P1-9: deleting a location must leave a consistent store behind — one
-// atomic unit (no partial cascade), no dangling store assignments, shared
-// catalog rows (products) untouched, and the unpaid-order lifecycle
-// preserved (cancelled, still attributable).
+// G-17 (DR-05): outlet closure is archive-only. The legacy hard-delete route
+// is disabled — it answers 410 OUTLET_HARD_DELETE_DISABLED and mutates
+// nothing, so the location, its orders, catalog assignments and stock shadows
+// all survive. Archive (POST /location/archive-location) is the only closure
+// path.
 
 let store = null
 let category = null
 let product = null
+let order = null
 let superToken = null
+let kasirToken = null
 
+const superId = 7991
+const kasirId = 7992
 const auth = (token) => ({ Authorization: `Bearer ${token}` })
 
 beforeAll(async () => {
@@ -34,7 +39,7 @@ beforeAll(async () => {
   await db.product_store.create({ product: product.id, store: store.id })
   await db.product_store_stock.create({ product: product.id, store: store.id, stock: 50 })
   await db.user.create({
-    id: 7991,
+    id: superId,
     userName: `locdel_super_${Date.now()}`,
     email: `locdel_super_${Date.now()}@test.com`,
     roleType: 'super_admin',
@@ -43,13 +48,26 @@ beforeAll(async () => {
     status: 'active',
     fullName: 'LocDel Super'
   })
+  await db.user.create({
+    id: kasirId,
+    userName: `locdel_kasir_${Date.now()}`,
+    email: `locdel_kasir_${Date.now()}@test.com`,
+    roleType: 'kasir',
+    userType: 'user',
+    store: store.id,
+    status: 'active',
+    fullName: 'LocDel Kasir'
+  })
   superToken = await signSessionToken(
-    { id: 7991, userName: 'locdel_super', roleType: 'super_admin', store: null },
+    { id: superId, userName: 'locdel_super', roleType: 'super_admin', store: null },
     JWT_SECRET
   )
-  // An unpaid order: cancel-safe (no collected money), must survive as a
-  // cancelled record of this store.
-  await db.order.create({
+  kasirToken = await signSessionToken(
+    { id: kasirId, userName: 'locdel_kasir', roleType: 'kasir', store: store.id },
+    JWT_SECRET
+  )
+  // An unpaid order: it must survive the refused hard delete as-is.
+  order = await db.order.create({
     orderNumber: `LOCDEL-${Date.now()}`,
     store: store.id,
     status: 'pending',
@@ -72,39 +90,43 @@ afterAll(async () => {
   await db.product_store_stock.destroy({ where: { store: store.id }, force: true }).catch(() => {})
   await db.product.destroy({ where: { id: product.id }, force: true }).catch(() => {})
   await db.category.destroy({ where: { id: category.id }, force: true }).catch(() => {})
-  await db.user.destroy({ where: { id: [7991] }, force: true }).catch(() => {})
+  await db.user.destroy({ where: { id: [superId, kasirId] }, force: true }).catch(() => {})
   await db.location.destroy({ where: { id: store.id }, force: true }).catch(() => {})
 })
 
-describe('P1-9 — location delete is atomic and leaves no dangling assignments', () => {
-  test('unpaid-order store deletes atomically with consistent fallout', async () => {
+describe('G-17 — legacy outlet hard delete is disabled', () => {
+  test('super_admin hard delete → 410 and nothing is mutated', async () => {
+    const before = await db.order.findByPk(order.id)
+
     const res = await request(app)
       .delete('/location/delete-location')
       .set(auth(superToken))
       .send({ id: `loc-${store.id}` })
-    expect(res.status).toBe(200)
 
-    // Location soft-deleted (paranoid), not hard-gone.
-    expect(await db.location.findByPk(store.id)).toBeNull()
-    const tombstone = await db.location.findByPk(store.id, { paranoid: false })
-    expect(tombstone.deletedAt).not.toBeNull()
+    expect(res.status).toBe(410)
+    expect(res.body.code).toBe('OUTLET_HARD_DELETE_DISABLED')
 
-    // Unpaid order preserved as cancelled history of this store.
-    const orders = await db.order.findAll({ where: { store: store.id } })
-    expect(orders.length).toBeGreaterThan(0)
-    for (const o of orders) {
-      expect(['cancelled', 'void']).toContain(o.status)
-    }
+    // Location still present (not even soft-deleted).
+    expect(await db.location.findByPk(store.id)).not.toBeNull()
 
-    // No dangling store assignments or per-store shadows…
-    expect(
-      await db.product_store.count({ where: { store: store.id } })
-    ).toBe(0)
-    expect(
-      await db.product_store_stock.count({ where: { store: store.id } })
-    ).toBe(0)
+    // The order survives unchanged (the cascade never ran).
+    const after = await db.order.findByPk(order.id)
+    expect(after.status).toBe(before.status)
+    expect(['cancelled', 'void']).not.toContain(after.status)
 
-    // …but the shared catalog product itself survives.
+    // Per-store assignments and stock shadows are untouched.
+    expect(await db.product_store.count({ where: { store: store.id } })).toBe(1)
+    expect(await db.product_store_stock.count({ where: { store: store.id } })).toBe(1)
     expect(await db.product.findByPk(product.id)).not.toBeNull()
+  })
+
+  test('non-super-admin is refused by the role gate (403) and nothing changes', async () => {
+    const res = await request(app)
+      .delete('/location/delete-location')
+      .set(auth(kasirToken))
+      .send({ id: `loc-${store.id}` })
+
+    expect(res.status).toBe(403)
+    expect(await db.location.findByPk(store.id)).not.toBeNull()
   })
 })

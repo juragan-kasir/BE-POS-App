@@ -146,7 +146,8 @@ router.get(
 // DR-24 C-04 (DR-05 §35.7): outlet closure by archive — reversible and
 // audited, with fail-closed preconditions (open registers, unsettled orders,
 // in-transit transfers). Admin acts on its own store only (D-09); the
-// platform super_admin on any. The destructive /delete-location is unchanged.
+// platform super_admin on any. G-17: the destructive /delete-location is
+// disabled — see below.
 router.post(
   '/archive-location',
   authorization,
@@ -161,13 +162,14 @@ router.post(
   locationController.reactivateLocationById
 )
 
-// Delete location - Super Admin only
+// G-17 (DR-05): outlet closure is archive-only. The legacy hard-delete route
+// is disabled: it answers 410 OUTLET_HARD_DELETE_DISABLED and never cascades.
 router.delete(
   '/delete-location',
   authorization,
   validateStoreAccess,
   requireRole('super_admin'),
-  locationController.deleteLocationById
+  locationController.legacyDeleteDisabled
 )
 
 module.exports = router

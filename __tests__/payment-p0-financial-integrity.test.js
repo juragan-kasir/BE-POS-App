@@ -568,8 +568,10 @@ describe('P0-3 equivalent path — store deletion never cancels orders that hold
         .delete('/location/delete-location')
         .set(auth(superToken))
         .send({ id: `loc-${doomed.id}` })
-      expect(res.status).toBe(409)
-      expect(res.body.code).toBe('STORE_HAS_COLLECTED_ORDERS')
+      // G-17: hard delete is disabled outright, so a store that holds
+      // collected money can never be cascade-cancelled either.
+      expect(res.status).toBe(410)
+      expect(res.body.code).toBe('OUTLET_HARD_DELETE_DISABLED')
 
       const stillPaid = await db.order.findByPk(paid.id)
       expect(stillPaid.status).toBe('paid')
