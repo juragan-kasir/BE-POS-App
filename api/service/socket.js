@@ -3,6 +3,8 @@ const { Server } = require('socket.io')
 const { corsOriginCheck } = require('../utils/corsOptions')
 const userContext = require('../../utils/userContext')
 const { authenticateCredential } = require('../../utils/authorization')
+const { parse: parseCookie } = require('cookie')
+const { SESSION_COOKIE } = require('../../utils/sessionCookie')
 
 let io = null
 
@@ -24,6 +26,14 @@ const getSocketToken = (socket) => {
   const authHeader = socket.handshake?.headers?.authorization
   if (authHeader && authHeader.startsWith('Bearer ')) {
     return authHeader.substring(7)
+  }
+  // G-06: a browser client on cookie auth (withCredentials) sends the
+  // HttpOnly session cookie with the handshake. The handshake origin is
+  // already limited by the shared CORS policy (corsOriginCheck).
+  const cookieHeader = socket.handshake?.headers?.cookie
+  if (cookieHeader) {
+    const value = parseCookie(cookieHeader)[SESSION_COOKIE]
+    if (value) return value
   }
   return null
 }
@@ -256,5 +266,7 @@ module.exports = {
   emitNotification,
   canJoinStoreCanonical,
   disconnectSession,
-  disconnectUser
+  disconnectUser,
+  // Test seam (G-06).
+  getSocketToken
 }

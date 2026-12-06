@@ -75,4 +75,4 @@ const corsOptions = {
   optionsSuccessStatus: 204
 }
 
-module.exports = { allowedOrigins, corsOriginCheck, corsOptions }
+module.exports = { allowedOrigins, corsOriginCheck, corsOptions, isDevLocalhost }

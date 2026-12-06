@@ -1,5 +1,6 @@
 'use strict'
 
+const { clearSessionCookie } = require('../../utils/sessionCookie')
 const { onboardingRequiredFor } = require('../service/tenantOnboarding')
 
 // TASK 3 — authorization context endpoints.
@@ -149,7 +150,7 @@ exports.clearContext = async (req, res) => {
     // AUTH-1 P4: the revocation is committed; drop this session's live sockets.
     disconnectSession(sessionId)
   }
-  res.clearCookie('token')
+  clearSessionCookie(res)
   return res.status(200).json({ message: 'Context cleared' })
 }
 
