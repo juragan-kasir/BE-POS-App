@@ -20,6 +20,7 @@ const { normalizePaymentMethod, requiresTenderReference } = require('../service/
 const { resolveAttributedRegister } = require('../service/settlementAttribution')
 const { reverseEarnedPoints, adjustMemberPoints, restoreRedeemedPoints } = require('../service/loyaltyService')
 const { planOriginalTenderRefund, isOrderHeaderMethod } = require('../service/returnRefundPlan')
+const { restoreUnbatchedStock } = require('../service/batchService')
 
 const salesReturnController = {
   async getAll(req, res) {
@@ -701,6 +702,32 @@ const salesReturnController = {
             },
             { transaction }
           )
+        }
+
+        // G-11 (DR-18): credit the FIFO batch ledger for the restored units.
+        // The sale did not record which source batch it consumed, so the
+        // restored quantity becomes an explicit unbatched restock lot instead
+        // of guessing a batch (see batchService.restoreUnbatchedStock). This
+        // keeps the batch total equal to the outlet stock again.
+        const batchRestoreByProduct = new Map()
+        for (const line of fgRestoreLines) {
+          if (!(line.baseQty > 0)) continue
+          batchRestoreByProduct.set(
+            line.productId,
+            (batchRestoreByProduct.get(line.productId) || 0) + line.baseQty
+          )
+        }
+        for (const [productId, qty] of batchRestoreByProduct) {
+          await restoreUnbatchedStock({
+            productId,
+            store: ret.store,
+            qty,
+            referenceType: 'sale_return',
+            referenceId: ret.id,
+            orderNumber: order.orderNumber,
+            createdBy: req.user?.id || null,
+            transaction
+          })
         }
 
         // 1b. Restore BOM ingredient stock — F-RET-1: reverses the exact

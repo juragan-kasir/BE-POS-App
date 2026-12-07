@@ -113,6 +113,73 @@ async function deductFifo({ productId, store, qty, transaction }) {
   return qtyInt - remaining
 }
 
+// G-11 (register P2, finding S-1, DR-18): a sale consumes FIFO batches but a
+// return/void used to restore only on-hand stock, so the batch ledger fell
+// behind product_store_stock forever. The sale never records which source
+// batch it consumed, so DR-18's other accepted path is taken: the restored
+// units are recorded as an explicit *unbatched restock*. The lot is a normal
+// product_batch (the batch total again equals the outlet stock and the units
+// stay FIFO-consumable) but carries an UNBATCHED-RESTOCK- code and a note so
+// reports and audits can tell it apart from a received delivery. Products this
+// outlet never batch-tracked are skipped: there is no lot to keep consistent
+// and inventing one would fabricate a shelf life we do not know.
+async function restoreUnbatchedStock({
+  productId,
+  store,
+  qty,
+  referenceType,
+  referenceId,
+  orderNumber = null,
+  transaction,
+  createdBy = null
+}) {
+  const qtyInt = Math.floor(Number(qty) || 0)
+  if (qtyInt <= 0 || !productId || !store) return null
+
+  const tracked = await db.product_batch.count({
+    where: { product: productId, store },
+    transaction
+  })
+  if (!tracked) return null
+
+  const today = toDateOnly(new Date())
+  const ref = referenceType || 'restock'
+  const refId = referenceId != null ? referenceId : 'na'
+
+  const batch = await db.product_batch.create(
+    {
+      product: productId,
+      batchCode: `UNBATCHED-RESTOCK-${ref}-${refId}-${productId}-${Date.now()}`,
+      expiryDate: DEFAULT_EXPIRY,
+      qty: qtyInt,
+      store,
+      status: 'active',
+      received_date: today,
+      received_quantity: qtyInt,
+      cost_per_unit: 0,
+      createdBy: createdBy || null,
+      notes:
+        `Unbatched restock from ${ref} #${refId}` +
+        `${orderNumber ? ` (${orderNumber})` : ''}: no source batch was recorded at sale time`
+    },
+    { transaction }
+  )
+
+  await db.product_batch_stock.create(
+    {
+      batch: batch.id,
+      store,
+      quantity: qtyInt,
+      reserved_quantity: 0,
+      allocated_quantity: 0,
+      unit_cost: 0
+    },
+    { transaction }
+  )
+
+  return batch
+}
+
 // Mark expired batches (expiryDate < today) as 'expired' and write off their
 // remaining qty from product.stock + product_store_stock. Returns a summary.
 async function writeOffExpired({
@@ -206,4 +273,9 @@ async function writeOffExpired({
   return summary
 }
 
-module.exports = { addBatchStock, deductFifo, writeOffExpired }
+module.exports = {
+  addBatchStock,
+  deductFifo,
+  restoreUnbatchedStock,
+  writeOffExpired
+}
