@@ -3304,6 +3304,24 @@ const reverseSaleStockForOrder = async ({ id, effectiveStore, order, changedBy }
     )
   }
 
+  // G-11 (DR-18): credit the batch ledger back for the restored finished
+  // goods. The sale recorded which stock moved but not which source batch,
+  // so the reversal records an explicit unbatched restock lot instead of
+  // guessing a batch (see batchService.restoreUnbatchedStock). The batch
+  // total again equals the outlet stock.
+  for (const [productId, restoreQty] of fgRestore) {
+    await batchService.restoreUnbatchedStock({
+      productId,
+      store: effectiveStore,
+      qty: restoreQty,
+      referenceType: 'sale_reversal',
+      referenceId: order.id,
+      orderNumber: order.orderNumber,
+      createdBy: changedBy,
+      transaction: t
+    })
+  }
+
   // best_selling: undo exactly what the sale incremented for the same
   // (productId, store) rows (the table's unique key), floored at zero.
   for (const [productId, decQty] of bsDecrement) {
