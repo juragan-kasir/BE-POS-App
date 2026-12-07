@@ -207,8 +207,65 @@ async function reverseEarnedPoints({
     referenceId: orderId,
     notes: `Reversed ${amount} earned points from order ${orderNumber} (${reason})`,
     createdBy: userId,
+    transaction,
+    // DR-23 §H: the full reversal applies even when the balance is too low;
+    // the balance may go negative (clawback is NOT floored at zero).
+    floorAtZero: false
+  })
+}
+
+// DR-23 §H: restore discount-redeemed points on cancel/void/full return, and
+// proportionally on a partial return. `redeemed` is the order's redeemedPoints
+// (the discount redeemed at checkout — distinct from a POINTS tender, which the
+// void/refund row already restores). `returnedRawBase` is the raw value of the
+// units returned so far and `orderRawBase` the order's raw subtotal, so a full
+// return restores exactly the redeemed amount. Restoration is derived from the
+// durable ledger (prior 'Restored ... redeemed' rows) and capped at `redeemed`,
+// so repeated partial returns can never over-restore.
+async function restoreRedeemedPoints({
+  orderId,
+  orderNumber,
+  memberId,
+  redeemed,
+  returnedRawBase = 0,
+  orderRawBase = 0,
+  userId = null,
+  transaction,
+  reason
+}) {
+  if (!memberId) return null
+  const total = Math.trunc(Number(redeemed)) || 0
+  if (!(total > 0)) return null
+  const rows = await db.member_point_history.findAll({
+    where: { member: memberId, transactionId: String(orderId) },
+    transaction
+  })
+  const already = rows
+    .filter(
+      (r) =>
+        String(r.notes || '').startsWith('Restored ') &&
+        String(r.notes || '').includes('redeemed')
+    )
+    .reduce((s, r) => s + Math.abs(Number(r.pointsChange)), 0)
+  const outstanding = total - already
+  if (!(outstanding > 0)) return null
+  const rawTotal = Number(orderRawBase) || 0
+  const rawReturned = Number(returnedRawBase) || 0
+  // No measurable raw base (e.g. a whole-order cancel/void passes the order's
+  // own subtotal as both sides): restore everything still outstanding.
+  const target = rawTotal > 0
+    ? Math.min(total, Math.floor((total * rawReturned) / rawTotal))
+    : total
+  const amount = Math.min(outstanding, target - already)
+  if (!(amount > 0)) return null
+  return adjustMemberPoints({
+    memberId,
+    deltaPoints: amount,
+    referenceId: orderId,
+    notes: `Restored ${amount} redeemed points from order ${orderNumber} (${reason})`,
+    createdBy: userId,
     transaction
   })
 }
 
-module.exports = { adjustMemberPoints, maybeUpgradeMemberTier, computeEarnedPoints, awardEarnedPointsOnce, reverseEarnedPoints }
+module.exports = { adjustMemberPoints, maybeUpgradeMemberTier, computeEarnedPoints, awardEarnedPointsOnce, reverseEarnedPoints, restoreRedeemedPoints }
