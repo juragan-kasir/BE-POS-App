@@ -1,6 +1,7 @@
 const { Op } = require('sequelize')
 const db = require('../../db/models')
 const { recordAudit, AUDIT_ACTIONS } = require('../../utils/auditLog')
+const { unsettledSaleSql } = require('../../utils/completedSaleSql')
 const Location = db.location
 const Region = db.region
 const sequelize = db.sequelize
@@ -1529,9 +1530,21 @@ const archivePreconditionFailure = async (storeId) => {
       }
     }
   }
-  const unsettledOrders = await db.order.count({
-    where: { store: storeId, status: { [Op.notIn]: ['paid', 'cancelled', 'void'] } }
-  })
+  // G-20 (DR-08): whether an outlet has open orders is a payment fact, not
+  // the fulfilment status. The kitchen cascade moves a paid order's `status`
+  // to preparing/ready/served, so counting `status NOT IN ('paid', ...)`
+  // wrongly treated a served-and-paid order as unsettled and blocked the
+  // archive. Use the shared reporting definition (paymentStatus + a
+  // cancelled/void exclusion), exactly as the cash register does.
+  const [unsettledRows] = await sequelize.query(
+    `SELECT COUNT(*)::int AS count FROM "order" o
+      WHERE o."store" = :storeId
+        AND o."deletedAt" IS NULL
+        AND ${unsettledSaleSql('o.')}
+        AND o."status" NOT IN ('cancelled', 'void')`,
+    { replacements: { storeId } }
+  )
+  const unsettledOrders = Number(unsettledRows[0]?.count) || 0
   if (unsettledOrders > 0) {
     return {
       status: 409,
