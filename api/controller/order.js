@@ -18,7 +18,7 @@ const {
 } = require('../../utils/financialCapabilities')
 const { emitItemStatusUpdate, emitNewOrder, emitOrderUpdate } = require('../service/socket')
 const batchService = require('../service/batchService')
-const { adjustMemberPoints, maybeUpgradeMemberTier, computeEarnedPoints, awardEarnedPointsOnce, reverseEarnedPoints } = require('../service/loyaltyService')
+const { adjustMemberPoints, maybeUpgradeMemberTier, computeEarnedPoints, awardEarnedPointsOnce, reverseEarnedPoints, restoreRedeemedPoints } = require('../service/loyaltyService')
 const { incrementPromoUsage } = require('../service/promoUsageService')
 const { buyXGetYCondition, spendThreshold } = require('../../utils/promoRuleCondition')
 const { getStoreClock, getStoreLocalDate } = require('../../utils/businessDate')
@@ -889,6 +889,7 @@ const resolveOrderDiscount = async ({
       if ((member.totalPoints || 0) < rp) {
         const e = new Error('Insufficient point balance')
         e.statusCode = 400
+        e.code = 'INSUFFICIENT_POINTS'
         throw e
       }
       pointDiscountAmount = rp * POINT_VALUE
@@ -2458,6 +2459,7 @@ const redeemSettlementPoints = async ({ lockedOrder, effectiveStore, userId, amo
   if ((Number(member.totalPoints) || 0) < pointsRequired) {
     const err = new Error('Insufficient point balance')
     err.statusCode = 422
+    err.code = 'INSUFFICIENT_POINTS'
     throw err
   }
   await adjustMemberPoints({
@@ -3976,6 +3978,23 @@ exports.updateOrderStatus = async (req, res) => {
           orderNumber: lockedOrder.orderNumber,
           memberId: lockedOrder.customerId,
           items: cancelItems,
+          userId: req.user?.id || null,
+          transaction: t,
+          reason: isVoiding ? 'void' : 'cancel'
+        })
+
+        // DR-23 §H: restore the discount-redeemed points of the order. A
+        // cancel/void reverses the whole order, so the full redeemed amount
+        // comes back (distinct from a POINTS tender, restored per settlement
+        // above). No-op when nothing was redeemed at checkout.
+        const orderRawBase = Number(lockedOrder.subTotal) || 0
+        await restoreRedeemedPoints({
+          orderId: id,
+          orderNumber: lockedOrder.orderNumber,
+          memberId: lockedOrder.customerId,
+          redeemed: lockedOrder.redeemedPoints,
+          returnedRawBase: orderRawBase,
+          orderRawBase,
           userId: req.user?.id || null,
           transaction: t,
           reason: isVoiding ? 'void' : 'cancel'

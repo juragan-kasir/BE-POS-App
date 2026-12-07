@@ -18,7 +18,7 @@ const {
 } = require('../service/accountingOutboxService')
 const { normalizePaymentMethod, requiresTenderReference } = require('../service/canonicalPayment')
 const { resolveAttributedRegister } = require('../service/settlementAttribution')
-const { reverseEarnedPoints, adjustMemberPoints } = require('../service/loyaltyService')
+const { reverseEarnedPoints, adjustMemberPoints, restoreRedeemedPoints } = require('../service/loyaltyService')
 const { planOriginalTenderRefund, isOrderHeaderMethod } = require('../service/returnRefundPlan')
 
 const salesReturnController = {
@@ -878,6 +878,54 @@ const salesReturnController = {
           orderNumber: order.orderNumber,
           memberId: order.customerId,
           items: (ret.items || []).map((i) => ({ productId: i.product, quantity: i.qty })),
+          userId: req.user?.id || null,
+          transaction,
+          reason: `sales return ${ret.returnNumber}`
+        })
+
+        // DR-23 §H: restore discount-redeemed points. A full return gives
+        // back everything redeemed; a partial return restores
+        // floor(redeemed x cumulativeReturnedRawBase / orderRawBase), capped
+        // by the ledger so the sum of all approvals never exceeds the
+        // redeemed amount. Raw base per line mirrors the create-return
+        // allocation (order_item.totalPrice / quantity x returned qty).
+        const returnItemRawBase = (item) => {
+          const oi = item.orderItem ? originalOrderItemById.get(item.orderItem) : null
+          const qty = Number(item.qty) || 0
+          if (oi && Number(oi.quantity) > 0) {
+            return (Number(oi.totalPrice) / Number(oi.quantity)) * qty
+          }
+          return (Number(item.price) || 0) * qty
+        }
+        const thisReturnRawBase = (ret.items || []).reduce(
+          (sum, item) => sum + returnItemRawBase(item),
+          0
+        )
+        // ret is already 'approved' at this point — exclude it from the
+        // prior-approval cumulative sum so its own lines count once.
+        const priorApprovedReturns = await db.sales_return.findAll({
+          where: { order: ret.order, status: 'approved', id: { [Op.ne]: ret.id } },
+          attributes: ['id'],
+          transaction
+        })
+        let priorApprovedRawBase = 0
+        if (priorApprovedReturns.length) {
+          const priorItems = await db.sales_return_item.findAll({
+            where: { salesReturn: { [Op.in]: priorApprovedReturns.map((r) => r.id) } },
+            transaction
+          })
+          priorApprovedRawBase = priorItems.reduce(
+            (sum, item) => sum + returnItemRawBase(item),
+            0
+          )
+        }
+        await restoreRedeemedPoints({
+          orderId: ret.order,
+          orderNumber: order.orderNumber,
+          memberId: order.customerId,
+          redeemed: order.redeemedPoints,
+          returnedRawBase: priorApprovedRawBase + thisReturnRawBase,
+          orderRawBase: Number(order.subTotal) || 0,
           userId: req.user?.id || null,
           transaction,
           reason: `sales return ${ret.returnNumber}`
