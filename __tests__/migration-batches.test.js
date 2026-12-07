@@ -70,7 +70,8 @@ const B26 = batches.E2_BATCHES.B26.migrations
 const B27 = batches.E2_BATCHES.B27.migrations
 const B28 = batches.E2_BATCHES.B28.migrations
 const B29 = batches.E2_BATCHES.B29.migrations
-const ALL_E2 = [...B1, ...B2, ...B3, ...B4, ...B5, ...B6, ...B7, ...B8, ...B9, ...B10, ...B11, ...B12, ...B13, ...B14, ...B15, ...B16, ...B17, ...B18, ...B19, ...B20, ...B21, ...B22, ...B23, ...B24, ...B25, ...B26, ...B27, ...B28, ...B29]
+const B30 = batches.E2_BATCHES.B30.migrations
+const ALL_E2 = [...B1, ...B2, ...B3, ...B4, ...B5, ...B6, ...B7, ...B8, ...B9, ...B10, ...B11, ...B12, ...B13, ...B14, ...B15, ...B16, ...B17, ...B18, ...B19, ...B20, ...B21, ...B22, ...B23, ...B24, ...B25, ...B26, ...B27, ...B28, ...B29, ...B30]
 
 // Production-like ledger after stamping: every non-E2 file recorded, plus
 // whichever batches the scenario says have already run.
@@ -82,9 +83,9 @@ const gatesCleared = () =>
 const withBatch = (id, patch) => ({ ...gatesCleared(), [id]: { ...gatesCleared()[id], ...patch } })
 
 describe('D-08 E2 batch contract (Option C)', () => {
-  test('exactly twenty-nine batches, B1 → … → B28 → B29', () => {
-    expect(batches.BATCH_ORDER).toEqual(['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'B16', 'B17', 'B18', 'B19', 'B20', 'B21', 'B22', 'B23', 'B24', 'B25', 'B26', 'B27', 'B28', 'B29'])
-    expect(Object.keys(batches.E2_BATCHES).sort()).toEqual(['B1', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'B16', 'B17', 'B18', 'B19', 'B2', 'B20', 'B21', 'B22', 'B23', 'B24', 'B25', 'B26', 'B27', 'B28', 'B29', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9'])
+  test('exactly thirty batches, B1 → … → B29 → B30', () => {
+    expect(batches.BATCH_ORDER).toEqual(['B1', 'B2', 'B3', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'B16', 'B17', 'B18', 'B19', 'B20', 'B21', 'B22', 'B23', 'B24', 'B25', 'B26', 'B27', 'B28', 'B29', 'B30'])
+    expect(Object.keys(batches.E2_BATCHES).sort()).toEqual(['B1', 'B10', 'B11', 'B12', 'B13', 'B14', 'B15', 'B16', 'B17', 'B18', 'B19', 'B2', 'B20', 'B21', 'B22', 'B23', 'B24', 'B25', 'B26', 'B27', 'B28', 'B29', 'B3', 'B30', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9'])
     expect(Object.isFrozen(batches.E2_BATCHES)).toBe(true)
     for (const id of batches.BATCH_ORDER) {
       expect(Object.isFrozen(batches.E2_BATCHES[id])).toBe(true)
@@ -271,15 +272,21 @@ describe('D-08 E2 batch contract (Option C)', () => {
     expect(batches.E2_BATCHES.B29.openGates).toEqual([])
   })
 
-  test('ordering: M1 < M2 < M5 < M3 < B4 < B5 < B6 < B7 < B8 < B9 < B10 < B11 < B12 < B13 < B14 < B15 < B16 < B17 < B18 < B19 < B20 < B21 < B22 < B23 < B24 < B25 < B26 < B27 < B28 < B29 in filename (runner) order', () => {
-    const order = [M1, M2, M5, M3, ...B4, ...B5, ...B6, ...B7, ...B8, ...B9, ...B10, ...B11, ...B12, ...B13, ...B14, ...B15, ...B16, ...B17, ...B18, ...B19, ...B20, ...B21, ...B22, ...B23, ...B24, ...B25, ...B26, ...B27, ...B28, ...B29]
+  test('B30 is the stock_history adjustment idempotency key', () => {
+    expect(B30).toEqual(['20261207000001-stock-history-idempotency.js'])
+    expect(batches.E2_BATCHES.B30.expectedCount).toBe(1)
+    expect(batches.E2_BATCHES.B30.openGates).toEqual([])
+  })
+
+  test('ordering: M1 < M2 < M5 < M3 < B4 < B5 < B6 < B7 < B8 < B9 < B10 < B11 < B12 < B13 < B14 < B15 < B16 < B17 < B18 < B19 < B20 < B21 < B22 < B23 < B24 < B25 < B26 < B27 < B28 < B29 < B30 in filename (runner) order', () => {
+    const order = [M1, M2, M5, M3, ...B4, ...B5, ...B6, ...B7, ...B8, ...B9, ...B10, ...B11, ...B12, ...B13, ...B14, ...B15, ...B16, ...B17, ...B18, ...B19, ...B20, ...B21, ...B22, ...B23, ...B24, ...B25, ...B26, ...B27, ...B28, ...B29, ...B30]
     expect([...order].sort()).toEqual(order)
     const idx = order.map((m) => FILES.indexOf(m))
     expect(idx.every((i) => i >= 0)).toBe(true)
     expect([...idx].sort((a, b) => a - b)).toEqual(idx)
   })
 
-  test('B1 … B29 cover the derived E2 inventory exactly, in runner order', () => {
+  test('B1 … B30 cover the derived E2 inventory exactly, in runner order', () => {
     const staging = rules.readDispositionManifest(rules.STAGING_DISPOSITIONS_PATH).manifest
     const { e2 } = harness.deriveRehearsalSets({
       files: FILES,
@@ -287,7 +294,7 @@ describe('D-08 E2 batch contract (Option C)', () => {
       fixtureLedgerNames: harness.fixtureLedgerNames(FILES)
     })
     expect(e2).toEqual(ALL_E2)
-    expect(e2).toHaveLength(45)
+    expect(e2).toHaveLength(46)
   })
 
   test('M3 rename changed ordering only: old name gone, CHECK semantics intact', () => {
@@ -437,9 +444,9 @@ describe('D-08 E2 batch evaluation (runner safety)', () => {
 
   test('pendingBatchMembers lists every pending E2 member by batch', () => {
     const pending = batches.pendingBatchMembers({ files: FILES, metaNames: ledgerWith(B1) })
-    expect(pending.map((p) => p.migration)).toEqual([M1, M2, M5, M3, ...B4, ...B5, ...B6, ...B7, ...B8, ...B9, ...B10, ...B11, ...B12, ...B13, ...B14, ...B15, ...B16, ...B17, ...B18, ...B19, ...B20, ...B21, ...B22, ...B23, ...B24, ...B25, ...B26, ...B27, ...B28, ...B29])
-    expect(pending.map((p) => p.batch)).toEqual(['B2', 'B2', 'B2', 'B3', 'B4', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B12', 'B13', 'B13', 'B14', 'B15', 'B16', 'B17', 'B18', 'B19', 'B20', 'B21', 'B22', 'B23', 'B24', 'B25', 'B26', 'B27', 'B28', 'B29'])
-    expect(batches.pendingBatchMembers({ files: FILES, metaNames: ledgerWith(B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15, B16, B17, B18, B19, B20, B21, B22, B23, B24, B25, B26, B27, B28, B29) })).toEqual([])
+    expect(pending.map((p) => p.migration)).toEqual([M1, M2, M5, M3, ...B4, ...B5, ...B6, ...B7, ...B8, ...B9, ...B10, ...B11, ...B12, ...B13, ...B14, ...B15, ...B16, ...B17, ...B18, ...B19, ...B20, ...B21, ...B22, ...B23, ...B24, ...B25, ...B26, ...B27, ...B28, ...B29, ...B30])
+    expect(pending.map((p) => p.batch)).toEqual(['B2', 'B2', 'B2', 'B3', 'B4', 'B4', 'B5', 'B6', 'B7', 'B8', 'B9', 'B10', 'B11', 'B12', 'B13', 'B13', 'B14', 'B15', 'B16', 'B17', 'B18', 'B19', 'B20', 'B21', 'B22', 'B23', 'B24', 'B25', 'B26', 'B27', 'B28', 'B29', 'B30'])
+    expect(batches.pendingBatchMembers({ files: FILES, metaNames: ledgerWith(B1, B2, B3, B4, B5, B6, B7, B8, B9, B10, B11, B12, B13, B14, B15, B16, B17, B18, B19, B20, B21, B22, B23, B24, B25, B26, B27, B28, B29, B30) })).toEqual([])
   })
 
   test('post-run verification accepts exactly the batch and flags anything else', () => {

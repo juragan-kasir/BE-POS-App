@@ -399,6 +399,12 @@ module.exports = async () => {
     // Wave 4 per-tenant master data (migration 20261106000001, batch B12).
     ['department', 'store', 'INTEGER REFERENCES "location"(id) ON UPDATE CASCADE ON DELETE SET NULL'],
     ['ingredient_category', 'store', 'INTEGER REFERENCES "location"(id) ON UPDATE CASCADE ON DELETE SET NULL'],
+    // G-13 (migration 20261207000001): manual stock adjustments carry a
+    // client retry key on their stock_history row. Same precedent as the
+    // goods_receipt / stock_transfer keys above — the committed
+    // dev-schema.sql snapshot predates the migration, so provision it
+    // idempotently here and enroll it in the catalog contract below.
+    ['stock_history', 'idempotencyKey', 'VARCHAR(255)'],
     // Owner/tenant hierarchy Phase 1 (migration 20261116000001): tenant
     // ownership + vertical profile. Both nullable by contract; no-op on a
     // migrated DB, converges snapshot-built test DBs.
@@ -455,6 +461,10 @@ module.exports = async () => {
     // transfer + double deduction). Provisioned here exactly as the
     // migration does so CI converges with migrated dev databases.
     `CREATE UNIQUE INDEX IF NOT EXISTS stock_transfer_fromstore_idempotency_unique ON "stock_transfer" ("fromStore", "idempotencyKey") WHERE "idempotencyKey" IS NOT NULL`,
+    // G-13: manual-adjustment idempotency backstop (migration 20261207000001).
+    // The fast path alone cannot serialise two concurrent same-key
+    // adjustments — without this index both insert and stock moves twice.
+    `CREATE UNIQUE INDEX IF NOT EXISTS stock_history_store_idempotency_unique ON "stock_history" ("store", "idempotencyKey") WHERE "idempotencyKey" IS NOT NULL`,
     // AUD-1 (DR-20 audit foundation, migration 20261007000001): the
     // auditlog_tenant_createdat partial/composite index backing the
     // tenant-scoped audit-list reads. Same retired-runtime-patch precedent as
@@ -798,6 +808,16 @@ module.exports = async () => {
     `SELECT count(*) FROM pg_indexes WHERE indexname = 'stock_transfer_fromstore_idempotency_unique'`
   ]).trim()
   if (trIdxCount !== '1') missingIndexes.push('stock_transfer_fromstore_idempotency_unique')
+  const shIdxCount = run('psql', [
+    '-h', DB_HOST,
+    '-p', DB_PORT,
+    '-U', DB_USER,
+    '-d', TEST_DB,
+    '-t', '-A',
+    '-c',
+    `SELECT count(*) FROM pg_indexes WHERE indexname = 'stock_history_store_idempotency_unique'`
+  ]).trim()
+  if (shIdxCount !== '1') missingIndexes.push('stock_history_store_idempotency_unique')
   const audIdxCount = run('psql', [
     '-h', DB_HOST, '-p', DB_PORT, '-U', DB_USER, '-d', TEST_DB,
     '-t', '-A', '-c',

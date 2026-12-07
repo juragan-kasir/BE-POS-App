@@ -441,6 +441,7 @@ async function adjustIngredientStock({
   referenceType = 'adjustment',
   notes = null,
   createdBy = null,
+  idempotencyKey = null,
   transaction
 }) {
   if (!transaction) {
@@ -506,6 +507,7 @@ async function adjustIngredientStock({
       quantityAfter,
       unit: ingredient.baseUnit || ingredient.unit || 'pcs',
       notes,
+      idempotencyKey,
       createdBy
     },
     { transaction }
