@@ -67,6 +67,12 @@ module.exports = (sequelize, DataTypes) => {
       notes: {
         type: DataTypes.TEXT
       },
+      // G-13: client retry key for a manual adjustment (nullable; unique per
+      // store via a partial index). Not set by sales/receipt flows.
+      idempotencyKey: {
+        type: DataTypes.STRING,
+        allowNull: true
+      },
       createdBy: {
         type: DataTypes.INTEGER
       }

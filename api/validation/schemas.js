@@ -1102,7 +1102,10 @@ exports.updateIngredientSchema = z.object({
 exports.adjustIngredientStockSchema = z.object({
   type: z.enum(['add', 'subtract', 'set']),
   quantity: z.coerce.number().finite().nonnegative(),
-  notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable()
+  notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
+  // G-13: same-key retries replay the persisted adjustment instead of
+  // moving stock twice; a different payload under the same key is a 409.
+  idempotencyKey: z.string().max(255).optional().nullable()
 })
 
 // ===================== User =====================
@@ -2094,7 +2097,10 @@ exports.createPosAdjustSchema = z.object({
   sign: z.enum(['+', '-']).optional(),
   value: strToNum().optional(),
   reason: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
-  storeId: strToNum().optional()
+  storeId: strToNum().optional(),
+  // G-13: same-key retries replay the persisted adjustment instead of
+  // moving stock twice; a different payload under the same key is a 409.
+  idempotencyKey: z.string().max(255).optional().nullable()
 })
 
 exports.createPosReturnSchema = z.object({

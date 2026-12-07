@@ -49,6 +49,39 @@ const annotateStockRecording = async (ingredients) => {
   }
 }
 
+// G-13 — ingredient adjustment idempotency (same convention as
+// posController.adjust and the goods-receipt/transfer keys): same key + same
+// intent replays the recorded stock_history row, a different intent is a
+// 409. The lookup is by ingredient + key because the service files the
+// history row under the ingredient's own store (a global caller may pass no
+// store), and the partial unique index on (store, idempotencyKey) is the
+// concurrency backstop.
+const INGREDIENT_ADJUSTMENT_IDEMPOTENCY_MISMATCH_MESSAGE =
+  'idempotencyKey already used with a different payload'
+
+const ingredientAdjustmentMatches = (existing, { ingredientId, mode, quantity }) => {
+  if (Number(existing.ingredient) !== Number(ingredientId)) return false
+  const qty = Number(quantity)
+  const change = Number(existing.quantityChange)
+  if (mode === 'add') return change === qty
+  if (mode === 'subtract') return change === -qty
+  if (mode === 'set') return Number(existing.quantityAfter) === qty
+  return false
+}
+
+const replayIngredientAdjustment = async ({ existing, ingredientId, store }) => ({
+  success: true,
+  message: 'Stock adjustment already exists for this idempotency key',
+  data: {
+    ingredient: await db.ingredient.findOne({
+      where: { id: ingredientId, ...(store != null ? { store } : {}) }
+    }),
+    quantityBefore: Number(existing.quantityBefore),
+    quantityChange: Number(existing.quantityChange),
+    quantityAfter: Number(existing.quantityAfter)
+  }
+})
+
 const ingredientController = {
   async getAll(req, res) {
     try {
@@ -417,10 +450,44 @@ const ingredientController = {
   // Opening stock / correction / count for one ingredient. type 'set'
   // records an absolute count (also a counted 0); 'add'/'subtract' move it.
   async adjustStock(req, res) {
+    let adjustKey = null
+    let store = null
     try {
       const { id } = req.params
-      const store = resolveStoreId(req)
-      const { quantity, type, notes } = req.body
+      store = resolveStoreId(req)
+      const { quantity, type, notes, idempotencyKey } = req.body
+      adjustKey =
+        idempotencyKey === '' || idempotencyKey == null
+          ? null
+          : String(idempotencyKey)
+
+      // G-13 fast path: a same-key retry replays the recorded adjustment
+      // without moving stock again; a different intent under the same key
+      // is rejected before any write.
+      if (adjustKey) {
+        const existing = await db.stock_history.findOne({
+          where: { ingredient: id, idempotencyKey: adjustKey }
+        })
+        if (existing) {
+          if (
+            !ingredientAdjustmentMatches(existing, {
+              ingredientId: id,
+              mode: type,
+              quantity
+            })
+          ) {
+            return res.status(409).json({
+              success: false,
+              message: INGREDIENT_ADJUSTMENT_IDEMPOTENCY_MISMATCH_MESSAGE
+            })
+          }
+          return res
+            .status(200)
+            .json(
+              await replayIngredientAdjustment({ existing, ingredientId: id, store })
+            )
+        }
+      }
 
       const outcome = await db.sequelize.transaction((t) =>
         adjustIngredientStock({
@@ -430,6 +497,7 @@ const ingredientController = {
           quantity,
           notes: notes || null,
           createdBy: req.user?.id || null,
+          idempotencyKey: adjustKey,
           transaction: t
         })
       )
@@ -464,6 +532,35 @@ const ingredientController = {
         }
       })
     } catch (error) {
+      // G-13: a concurrent same-key request lost the race at the partial
+      // unique index (the fast path saw nothing yet); replay the winner
+      // instead of surfacing a 500.
+      if (error.name === 'SequelizeUniqueConstraintError' && adjustKey) {
+        const existing = await db.stock_history.findOne({
+          where: { ingredient: req.params.id, idempotencyKey: adjustKey }
+        })
+        if (existing) {
+          if (
+            !ingredientAdjustmentMatches(existing, {
+              ingredientId: req.params.id,
+              mode: req.body.type,
+              quantity: req.body.quantity
+            })
+          ) {
+            return res.status(409).json({
+              success: false,
+              message: INGREDIENT_ADJUSTMENT_IDEMPOTENCY_MISMATCH_MESSAGE
+            })
+          }
+          return res.status(200).json(
+            await replayIngredientAdjustment({
+              existing,
+              ingredientId: req.params.id,
+              store
+            })
+          )
+        }
+      }
       if (error.statusCode && error.statusCode < 500) {
         return res
           .status(error.statusCode)

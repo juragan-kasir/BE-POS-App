@@ -97,7 +97,9 @@ const KNOWN_E2 = [
   // Bakery domain (B28).
   '20261125000001-bakery-domain.js',
   // waiter_request.requestNumber widen (B29).
-  '20261129000001-waiter-request-number-length.js'
+  '20261129000001-waiter-request-number-length.js',
+  // stock_history adjustment idempotency key (B30).
+  '20261207000001-stock-history-idempotency.js'
 ]
 
 // Locked intentional staging/production divergence (D-06 manifest
@@ -286,7 +288,7 @@ describe('W-02R.4 staging manifest (locked rehearsal contract)', () => {
     expect(r.approved).toBe(false)
   })
 
-  test('derived E2 set equals the locked 45 and partitions 268 = 197 + 26 + 45', () => {
+  test('derived E2 set equals the locked 46 and partitions 269 = 197 + 26 + 46', () => {
     const staging = STAGING_MANIFEST()
     const ledger = harness.fixtureLedgerNames(FILES)
     expect(ledger).toHaveLength(26)
@@ -841,9 +843,9 @@ describe('W-02R.4 full rehearsal integration (disposable database)', () => {
     expect(ev.result).toBe('rehearsal-pass-blocked')
     expect(ev.target).toBe('staging')
     expect(ev.stagingDb).toBe(DB)
-    expect(ev.steps.plan.e2Candidates).toHaveLength(45)
+    expect(ev.steps.plan.e2Candidates).toHaveLength(46)
     expect(ev.steps.stamp.inserted).toHaveLength(197)
-    expect(ev.steps.e2.executed).toHaveLength(45)
+    expect(ev.steps.e2.executed).toHaveLength(46)
     expect(ev.steps.e2.missingAfterRun).toEqual([])
     // D-05: the snapshot's target indexes are dropped before E2 (production
     // has member_pkey only), so the D-05 migration genuinely creates them.
@@ -864,7 +866,7 @@ describe('W-02R.4 full rehearsal integration (disposable database)', () => {
     }
     expect(ev.steps.d05Indexes.present.sort()).toEqual([...harness.MEMBER_INDEXES_AFTER_E2].sort())
     expect(ev.steps.d05Indexes.missing).toEqual([])
-    expect(ev.steps.verify.metaCount).toBe(268)
+    expect(ev.steps.verify.metaCount).toBe(269)
     expect(ev.steps.verify.failures).toEqual([])
     expect(ev.steps.verify.status).toBe('BLOCKED')
     expect(ev.steps.verify.blocked).toHaveLength(3)

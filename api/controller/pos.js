@@ -183,6 +183,34 @@ const findTransferByIdempotencyKey = (fromStore, idempotencyKey, transaction) =>
     ...(transaction ? { transaction } : {})
   })
 
+// G-13 — manual stock-adjustment idempotency (goods-receipt convention):
+// a same-key retry with the same product/delta replays the persisted
+// stock_history row, while a different intent under the same key is a 409.
+// Scope (store) lives in the lookup WHERE and the partial unique index on
+// (store, idempotencyKey), so a key can never replay another outlet's
+// adjustment.
+const ADJUSTMENT_IDEMPOTENCY_MISMATCH_MESSAGE =
+  'idempotencyKey already used with a different payload'
+
+const stockAdjustmentMatches = (existing, productId, delta) =>
+  Number(existing.product) === Number(productId) &&
+  Number(existing.quantityChange) === Number(delta)
+
+const replayStockAdjustment = async ({ existing, productId, adjStore }) => ({
+  success: true,
+  message: 'Stock adjustment already exists for this idempotency key',
+  data: {
+    product: await db.product.findByPk(productId),
+    adjustment: {
+      oldStock: Number(existing.quantityBefore),
+      newStock: Number(existing.quantityAfter),
+      qty: Number(existing.quantityChange),
+      reason: existing.notes,
+      ...(adjStore ? { store: adjStore } : {})
+    }
+  }
+})
+
 // GAP-2: tenant/existence/terminal boundary for stock transfers, shared by
 // send and receive. Both stores are loaded from persistence —
 // Location.tenantId is authoritative; tenant is never inferred from JWT,
@@ -1258,6 +1286,10 @@ const posController = {
 
   // Stock adjustment
   async adjust(req, res) {
+    let adjustKey = null
+    let adjStore = null
+    let adjustProductId = null
+    let adjustDelta = 0
     try {
       const store = resolveStoreId(req)
       let {
@@ -1267,7 +1299,8 @@ const posController = {
         value,
         reason,
         referenceType = 'adjustment',
-        storeId
+        storeId,
+        idempotencyKey
       } = req.body
 
       if (qty === undefined && value === undefined) {
@@ -1293,7 +1326,37 @@ const posController = {
         })
       }
 
-      const adjStore = Number(storeId || store || req.storeId) || null
+      adjStore = Number(storeId || store || req.storeId) || null
+      adjustProductId = Number(productId)
+      adjustKey =
+        idempotencyKey === '' || idempotencyKey == null
+          ? null
+          : String(idempotencyKey)
+      adjustDelta = Math.floor(Number(qty)) || 0
+
+      // G-13 fast path: a same-key retry replays the recorded adjustment
+      // without moving stock again; a different intent under the same key
+      // is rejected before any write.
+      if (adjustKey && adjStore) {
+        const existing = await db.stock_history.findOne({
+          where: { store: adjStore, idempotencyKey: adjustKey }
+        })
+        if (existing) {
+          if (!stockAdjustmentMatches(existing, adjustProductId, adjustDelta)) {
+            return res.status(409).json({
+              success: false,
+              message: ADJUSTMENT_IDEMPOTENCY_MISMATCH_MESSAGE
+            })
+          }
+          return res.status(200).json(
+            await replayStockAdjustment({
+              existing,
+              productId: adjustProductId,
+              adjStore
+            })
+          )
+        }
+      }
 
       // KF-NEW-07: read and write under one row lock so the recorded
       // before/after chain can never be built from a stale pre-transaction
@@ -1326,7 +1389,7 @@ const posController = {
         }
 
         const oldStock = Number(product.stock) || 0
-        const delta = Math.floor(Number(qty)) || 0
+        const delta = adjustDelta
         const newStock = oldStock + delta
 
         // PGA-07: the guard used to check only the global product.stock and
@@ -1383,6 +1446,7 @@ const posController = {
             quantityAfter: newStock,
             unit: product.unit || 'pcs',
             notes: reason || 'Stock adjustment',
+            idempotencyKey: adjustKey,
             createdBy: req.user?.id || null
           },
           { transaction: t }
@@ -1441,6 +1505,33 @@ const posController = {
         data: result
       })
     } catch (error) {
+      // G-13: a concurrent same-key request lost the race at the partial
+      // unique index (the fast path saw nothing yet); replay the winner
+      // instead of surfacing a 500.
+      if (
+        error.name === 'SequelizeUniqueConstraintError' &&
+        adjustKey &&
+        adjStore
+      ) {
+        const existing = await db.stock_history.findOne({
+          where: { store: adjStore, idempotencyKey: adjustKey }
+        })
+        if (existing) {
+          if (!stockAdjustmentMatches(existing, adjustProductId, adjustDelta)) {
+            return res.status(409).json({
+              success: false,
+              message: ADJUSTMENT_IDEMPOTENCY_MISMATCH_MESSAGE
+            })
+          }
+          return res.status(200).json(
+            await replayStockAdjustment({
+              existing,
+              productId: adjustProductId,
+              adjStore
+            })
+          )
+        }
+      }
       console.error('Error =>', error)
       return res.status(500).json({
         success: false,

@@ -415,6 +415,18 @@ const E2_BATCHES = Object.freeze({
     // does not enforce lengths, so B29 may run before or after the deploy;
     // run it BEFORE the merge like every batch.
     openGates: []
+  }),
+  B30: deepFreeze({
+    id: 'B30',
+    title: 'stock_history.idempotencyKey (manual adjustment retry safety)',
+    expectedCount: 1,
+    migrations: ['20261207000001-stock-history-idempotency.js'],
+    // G-13: POST /pos/adjust and PUT /ingredient/adjust-stock/:id carry a
+    // client idempotencyKey so a retry replays instead of moving stock twice.
+    // Nullable column + partial unique index (store, key); additive and
+    // replay-safe (down() drops both). The model reads the column on every
+    // stock_history query, so run B30 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -447,7 +459,8 @@ const BATCH_ORDER = Object.freeze([
   'B26',
   'B27',
   'B28',
-  'B29'
+  'B29',
+  'B30'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members
