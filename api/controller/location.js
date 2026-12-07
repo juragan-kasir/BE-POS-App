@@ -845,6 +845,18 @@ const getLocationDeleteUpdates = () => [
   { model: User, update: { store: null, status: 'inactive' } }
 ]
 
+// G-17 (DR-05): HTTP hard delete is disabled. Archive is the only closure
+// path; old clients get a stable 410 instead of a cascade that rewrites
+// financial history.
+exports.legacyDeleteDisabled = (req, res) =>
+  res.status(410).json({
+    success: false,
+    code: 'OUTLET_HARD_DELETE_DISABLED',
+    message: 'Hard delete is disabled; archive the outlet instead (POST /location/archive-location)'
+  })
+
+// G-17: no longer routed (see legacyDeleteDisabled). The cascade is retained
+// only for a future, explicit controlled purge — never expose it as a route.
 exports.deleteLocationById = async (req, res) => {
   const { id } = req.body
 
@@ -1460,8 +1472,8 @@ exports.storeConfigurationListScope = storeConfigurationListScope
 
 // DR-24 C-04 / DR-05 (§35.7): outlet closure is an archive — reversible,
 // audited, and fail-closed while the outlet still carries live operations.
-// Financial/history rows are never rewritten; the destructive legacy
-// /delete-location remains for purge scenarios and is untouched.
+// Financial/history rows are never rewritten. G-17 disables the destructive
+// legacy /delete-location at the route; archive is the only closure path.
 const REACTIVATABLE_STORE_STATUSES = Object.freeze(['archived', 'inactive', 'closed'])
 
 const resolveArchiveTarget = async (req) => {
