@@ -92,6 +92,12 @@ const closeRegister = (registerId, token = adminToken, closingBalance = 0) =>
 const openRegister = (token = adminToken, shift = 1) =>
   request(app).post('/cash-register/open').set(auth(token)).send({ store: store.id, openingBalance: 0, shift })
 
+async function ensureOpenRegister(token = adminToken, shift = 1) {
+  if (await db.cashRegister.findOne({ where: { store: store.id, status: 'open' } })) return
+  const reopened = await openRegister(token, shift)
+  expect([200, 201]).toContain(reopened.status)
+}
+
 async function ledgerRows(orderId) {
   return db.transaction.findAll({ where: { order: orderId }, order: [['id', 'ASC']] })
 }
@@ -507,17 +513,18 @@ describe('RACE — register-close determinism', () => {
     } else {
       // The close may have won, leaving no open register — reopen so the
       // pending split can still collect; attribution follows the new register.
-      if (!(await db.cashRegister.findOne({ where: { store: store.id, status: 'open' } }))) {
-        const reopened = await openRegister(adminToken, 3)
-        expect([200, 201]).toContain(reopened.status)
-      }
+      await ensureOpenRegister(adminToken, 3)
       expect((await paySplit(split.id, { paymentMethod: 'cash' })).status).toBe(200)
       expect((await ledgerRows(order.id)).filter((r) => Number(r.amount) > 0).reduce((s, r) => s + Number(r.amount), 0)).toBe(G)
     }
+    // RACE-04 settles another order, so leave a register open even when the
+    // settle won this pass (the successful close above leaves the store closed).
+    await ensureOpenRegister(adminToken, 4)
   })
 
   test('RACE-04: void refund racing a close keeps exactly one consistent outcome', async () => {
     const order = await makeQrOrder()
+    await ensureOpenRegister(adminToken, 5)
     expect((await updateStatus(adminToken, { id: order.id, store: store.id, status: 'paid', paymentMethod: 'cash' })).status).toBe(200)
     const register = await db.cashRegister.findOne({ where: { store: store.id, status: 'open' } })
     const [voided, closed] = await Promise.all([
