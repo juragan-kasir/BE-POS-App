@@ -19,23 +19,25 @@ class BomAuthoringError extends Error {
 // a refused request leaves the previous, still-valid BOM untouched. Mirrors
 // the deduction-time checks (stockMutationService.resolveBomIngredientRequirements)
 // so a recipe that would refuse every sale is caught here instead:
-//   - at least one line, each qty a positive whole number (bom_line.qty is
-//     INTEGER; a fraction would silently truncate),
+//   - at least one line, each qty a positive number (fractions allowed — the
+//     column is DECIMAL(10,4) and the value is rounded to that precision),
 //   - every ingredient exists and belongs to the BOM's own store,
 //   - BASE-UNIT-ONLY: bom_line.unit === ingredient.baseUnit.
+const round4 = (value) => Math.round(value * 10000) / 10000
+
 const validateBomLines = async (lines, store, transaction) => {
   if (!Array.isArray(lines) || lines.length === 0) {
     throw new BomAuthoringError('At least one ingredient is required')
   }
   const bomLines = lines.map((l) => ({
     ingredientId: Number(l.ingredientId),
-    qty: Number(l.qty),
+    qty: round4(Number(l.qty)),
     unit: l.unit || 'pcs',
     notes: l.notes
   }))
   for (const line of bomLines) {
-    if (!Number.isInteger(line.qty) || line.qty <= 0) {
-      throw new BomAuthoringError('Ingredient quantity must be a positive whole number')
+    if (!Number.isFinite(line.qty) || line.qty <= 0) {
+      throw new BomAuthoringError('Ingredient quantity must be a positive number')
     }
   }
   const ingredientIds = [...new Set(bomLines.map((l) => l.ingredientId))]

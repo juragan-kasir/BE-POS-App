@@ -5,7 +5,8 @@ process.env.VERCEL = 'true'
 // kept per ingredient type, each sale deducts what the menu's recipe uses.
 //   - a global super_admin must name the BOM's store (a storeless BOM is never
 //     found at sale time);
-//   - every line: positive whole qty, same-store ingredient, base unit;
+//   - every line: positive qty (fractions allowed since G-12), same-store
+//     ingredient, base unit;
 //   - create/update are atomic — a refused request writes nothing;
 //   - an update only changes what it carries (no silent re-activation).
 const request = require('supertest')
@@ -171,7 +172,7 @@ describe('BOM create — store and line validation', () => {
     expect(await bomOf(product.id)).toBeNull()
   })
 
-  test.each([0, -2, 1.5])('qty %p is refused; nothing written', async (qty) => {
+  test.each([0, -2])('non-positive qty %p is refused; nothing written', async (qty) => {
     const ing = await makeIngredient(storeA.id)
     const product = await makeProduct()
     const res = await http('post', '/bom/add', adminToken).send({

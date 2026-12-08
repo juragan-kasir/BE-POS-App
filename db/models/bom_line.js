@@ -17,9 +17,16 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
         type: DataTypes.INTEGER
       },
+      // G-12: fractional recipe quantities (0.5 g, 1.25 ml). DECIMAL keeps
+      // exact precision; the getter keeps the JSON value a number so existing
+      // FE consumers and tests see 1.25, not the driver's "1.2500" string.
       qty: {
-        type: DataTypes.INTEGER,
-        defaultValue: 0
+        type: DataTypes.DECIMAL(10, 4),
+        defaultValue: 0,
+        get() {
+          const value = this.getDataValue('qty')
+          return value == null ? value : Number(value)
+        }
       },
       unit: {
         type: DataTypes.STRING,
