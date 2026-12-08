@@ -342,18 +342,4 @@ describe('F22-B10-02 — Purchase Order fulfillment status is return-aware', () 
     // both items now fully received, no returns -> PO must become 'received'
     expect(await poStatus(po.id)).toBe('received')
   })
-
-  test('Additional: purchase-order/receive also recalculates return-aware fulfillment', async () => {
-    const po = await createPO([{ product: product.id, quantity: 100, price: 5000 }])
-    const receiveRes1 = await request(app)
-      .put(`/purchase-order/receive/${po.id}`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ items: [{ id: po.items[0].id, product: product.id, receivedQuantity: 100 }] })
-    expect(receiveRes1.status).toBe(200)
-    expect(await poStatus(po.id)).toBe('received')
-
-    const returnRes = await createReturn(po.id, product, 25, 'Return before second receive')
-    await approveReturn(returnRes.body.data.id)
-    expect(await poStatus(po.id)).toBe('ordered')
-  })
 })

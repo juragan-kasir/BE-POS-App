@@ -45,10 +45,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.user.destroy({ where: { id: [7301] }, force: true })
+  await db.accounting_outbox.destroy({ where: { store: location.id }, force: true })
+  await db.journal_entry_line.destroy({ where: {}, force: true })
+  await db.journal_entry.destroy({ where: { store: location.id } })
   await db.product_batch_stock.destroy({ where: {}, force: true })
   await db.product_batch.destroy({ where: { product: product?.id }, force: true })
   await db.stock_history.destroy({ where: { product: product?.id }, force: true })
   await db.product_store_stock.destroy({ where: { product: product?.id }, force: true })
+  await db.goodsReceiptItem.destroy({ where: {}, force: true })
+  await db.goodsReceipt.destroy({ where: { store: location.id }, force: true })
   await db.purchase_order_item.destroy({ where: {}, force: true })
   await db.purchase_order.destroy({ where: { store: location.id }, force: true })
   await db.product.destroy({ where: { id: product?.id }, force: true })
@@ -56,7 +61,7 @@ afterAll(async () => {
   await db.location.destroy({ where: { id: location?.id }, force: true })
 })
 
-describe('POST /purchase-order/create + PUT /purchase-order/receive/:id — core purchasing flow', () => {
+describe('POST /purchase-order/create + POST /goods-receipt/create — core purchasing flow', () => {
   test('creates a purchase order with items', async () => {
     const res = await request(app)
       .post('/purchase-order/create')
@@ -89,13 +94,23 @@ describe('POST /purchase-order/create + PUT /purchase-order/receive/:id — core
     const beforeStock = await db.product.findByPk(product.id)
 
     const receiveRes = await request(app)
-      .put(`/purchase-order/receive/${createRes.body.data.id}`)
+      .post('/goods-receipt/create')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        items: [{ id: poItemId, product: product.id, receivedQuantity: 7 }]
+        store: location.id,
+        purchaseOrderId: createRes.body.data.id,
+        status: 'completed',
+        items: [
+          {
+            purchaseOrderItem: poItemId,
+            product: product.id,
+            qtyReceived: 7,
+            price: 5000
+          }
+        ]
       })
 
-    expect(receiveRes.status).toBe(200)
+    expect(receiveRes.status).toBe(201)
 
     const afterStock = await db.product.findByPk(product.id)
     expect(Number(afterStock.stock)).toBe(Number(beforeStock.stock) + 7)
@@ -127,13 +142,23 @@ describe('POST /purchase-order/create + PUT /purchase-order/receive/:id — core
     const poItemId = createRes.body.data.items[0].id
 
     const receiveRes = await request(app)
-      .put(`/purchase-order/receive/${createRes.body.data.id}`)
+      .post('/goods-receipt/create')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        items: [{ id: poItemId, product: product.id, receivedQuantity: 4 }]
+        store: location.id,
+        purchaseOrderId: createRes.body.data.id,
+        status: 'completed',
+        items: [
+          {
+            purchaseOrderItem: poItemId,
+            product: product.id,
+            qtyReceived: 4,
+            price: 5000
+          }
+        ]
       })
 
-    expect(receiveRes.status).toBe(200)
+    expect(receiveRes.status).toBe(201)
 
     const order = await db.purchase_order.findByPk(createRes.body.data.id)
     expect(order.status).toBe('ordered')

@@ -27,9 +27,21 @@ const receivedPO = async (qty) => {
   const poItemId = poRes.body.data.items[0].id
 
   await request(app)
-    .put(`/purchase-order/receive/${poRes.body.data.id}`)
+    .post('/goods-receipt/create')
     .set('Authorization', `Bearer ${adminToken}`)
-    .send({ items: [{ id: poItemId, product: product.id, receivedQuantity: qty }] })
+    .send({
+      store: location.id,
+      purchaseOrderId: poRes.body.data.id,
+      status: 'completed',
+      items: [
+        {
+          purchaseOrderItem: poItemId,
+          product: product.id,
+          qtyReceived: qty,
+          price: 5000
+        }
+      ]
+    })
 
   return poRes.body.data
 }
@@ -87,6 +99,11 @@ afterAll(async () => {
   await db.product_store_stock.destroy({ where: { product: product?.id }, force: true })
   await db.purchase_return_item.destroy({ where: {}, force: true })
   await db.purchase_return.destroy({ where: { store: location.id }, force: true })
+  await db.accounting_outbox.destroy({ where: { store: location.id }, force: true })
+  await db.journal_entry_line.destroy({ where: {} })
+  await db.journal_entry.destroy({ where: { store: location.id } })
+  await db.goodsReceiptItem.destroy({ where: {}, force: true })
+  await db.goodsReceipt.destroy({ where: { store: location.id }, force: true })
   await db.purchase_order_item.destroy({ where: {}, force: true })
   await db.purchase_order.destroy({ where: { store: location.id }, force: true })
   await db.product.destroy({ where: { id: product?.id }, force: true })

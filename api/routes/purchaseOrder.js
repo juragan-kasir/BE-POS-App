@@ -62,15 +62,6 @@ router.delete(
   purchaseOrderController.delete
 )
 
-// Receive - Admin & Super Admin only
-router.put(
-  '/receive/:id',
-  authorization,
-  validateStoreAccess,
-  requireRole('super_admin', 'admin'),
-  purchaseOrderController.receive
-)
-
 // Send to Supplier - Admin & Super Admin only
 router.put(
   '/send-to-supplier/:id',

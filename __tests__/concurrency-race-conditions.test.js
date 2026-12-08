@@ -259,7 +259,7 @@ describe('Concurrent status update — double stock deduction (order.js updateOr
   })
 })
 
-describe('Concurrent PO receiving — lost update on product.stock (purchaseOrder.js receive)', () => {
+describe('Concurrent PO receiving — lost update on product.stock (goodsReceipt create)', () => {
   let location, category, product, poA, poB, poItemA, poItemB, token
 
   beforeAll(async () => {
@@ -309,6 +309,11 @@ describe('Concurrent PO receiving — lost update on product.stock (purchaseOrde
     await db.product_batch.destroy({ where: { product: product.id }, force: true })
     await db.stock_history.destroy({ where: { product: product.id }, force: true })
     await db.product_store_stock.destroy({ where: { product: product.id }, force: true })
+    await db.goodsReceiptItem.destroy({ where: {}, force: true })
+    await db.goodsReceipt.destroy({ where: { store: location.id }, force: true })
+    await db.accounting_outbox.destroy({ where: { store: location.id }, force: true })
+    await db.journal_entry_line.destroy({ where: {} })
+    await db.journal_entry.destroy({ where: { store: location.id } })
     await db.purchase_order_item.destroy({ where: {}, force: true })
     await db.purchase_order.destroy({ where: { store: location.id }, force: true })
     await db.product.destroy({ where: { id: product.id }, force: true })
@@ -322,17 +327,29 @@ describe('Concurrent PO receiving — lost update on product.stock (purchaseOrde
   test('two purchase orders for the same product received at the same time — both increments land, none lost', async () => {
     const receive = (poId, itemId, product_id, qty) =>
       request(app)
-        .put(`/purchase-order/receive/${poId}`)
+        .post('/goods-receipt/create')
         .set('Authorization', `Bearer ${token}`)
-        .send({ items: [{ id: itemId, product: product_id, receivedQuantity: qty }] })
+        .send({
+          store: location.id,
+          purchaseOrderId: poId,
+          status: 'completed',
+          items: [
+            {
+              purchaseOrderItem: itemId,
+              product: product_id,
+              qtyReceived: qty,
+              price: 4000
+            }
+          ]
+        })
 
     const [resA, resB] = await Promise.all([
       receive(poA.id, poItemA.id, product.id, 5),
       receive(poB.id, poItemB.id, product.id, 3)
     ])
 
-    expect(resA.status).toBe(200)
-    expect(resB.status).toBe(200)
+    expect(resA.status).toBe(201)
+    expect(resB.status).toBe(201)
 
     const finalProduct = await db.product.findByPk(product.id)
     // Started at 0; both receipts (+5 and +3) must both land — 8, not 5 or 3
