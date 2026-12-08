@@ -13,6 +13,11 @@ const CAPABILITY_ROLES = Object.freeze({
   'split.manage': Object.freeze(['super_admin', 'admin', 'kasir']),
   'order.cancel': Object.freeze(['super_admin', 'admin', 'kasir']),
   'order.void': Object.freeze(['super_admin', 'admin']),
+  // G-19 (BA §35.10 I / finding P-5): resolving a legacy cached-paid the
+  // ledger cannot explain is an elevated, audited action — owner/admin only,
+  // with a reason. It decides which record is true, so it is never granted
+  // to a cashier.
+  'order.reconcile': Object.freeze(['super_admin', 'admin']),
   'refund.request': Object.freeze(['super_admin', 'admin', 'kasir']),
   'refund.approve': Object.freeze(['super_admin', 'admin'])
 })
