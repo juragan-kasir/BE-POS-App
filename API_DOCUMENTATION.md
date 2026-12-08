@@ -3364,9 +3364,6 @@ Auth required (super_admin/admin). Same fields, all optional.
 ### DELETE `/purchase-order/delete/:id`
 Auth required (super_admin/admin).
 
-### PUT `/purchase-order/receive/:id`
-Auth required (super_admin/admin). Marks PO as received, updates stock.
-
 ### PUT `/purchase-order/cancel/:id`
 Auth required (super_admin/admin).
 

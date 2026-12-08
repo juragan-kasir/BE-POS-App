@@ -37,9 +37,21 @@ const receivedPO = async (qty, price) => {
   const poItemId = poRes.body.data.items[0].id
 
   await request(app)
-    .put(`/purchase-order/receive/${poRes.body.data.id}`)
+    .post('/goods-receipt/create')
     .set('Authorization', `Bearer ${adminToken}`)
-    .send({ items: [{ id: poItemId, product: product.id, receivedQuantity: qty }] })
+    .send({
+      store: location.id,
+      purchaseOrderId: poRes.body.data.id,
+      status: 'completed',
+      items: [
+        {
+          purchaseOrderItem: poItemId,
+          product: product.id,
+          qtyReceived: qty,
+          price
+        }
+      ]
+    })
 
   return poRes.body.data
 }
@@ -78,6 +90,8 @@ afterAll(async () => {
   await db.product_store_stock.destroy({ where: { product: product?.id }, force: true })
   await db.purchase_return_item.destroy({ where: {}, force: true })
   await db.purchase_return.destroy({ where: { store: location.id }, force: true })
+  await db.goodsReceiptItem.destroy({ where: {}, force: true })
+  await db.goodsReceipt.destroy({ where: { store: location.id }, force: true })
   await db.purchase_order_item.destroy({ where: {}, force: true })
   await db.purchase_order.destroy({ where: { store: location.id }, force: true })
   await db.product.destroy({ where: { id: product?.id }, force: true })
@@ -304,9 +318,21 @@ describe('Purchase return journal posting — durable outbox parity with Order/S
         })
       const poItemIdB = poResB.body.data.items[0].id
       await request(app)
-        .put(`/purchase-order/receive/${poResB.body.data.id}`)
+        .post('/goods-receipt/create')
         .set('Authorization', `Bearer ${tokenB}`)
-        .send({ items: [{ id: poItemIdB, product: productB.id, receivedQuantity: 5 }] })
+        .send({
+          store: storeB.id,
+          purchaseOrderId: poResB.body.data.id,
+          status: 'completed',
+          items: [
+            {
+              purchaseOrderItem: poItemIdB,
+              product: productB.id,
+              qtyReceived: 5,
+              price: 7000
+            }
+          ]
+        })
 
       const returnResB = await request(app)
         .post('/purchase-return/create')
@@ -351,6 +377,8 @@ describe('Purchase return journal posting — durable outbox parity with Order/S
       await db.product_store_stock.destroy({ where: { product: productB.id }, force: true })
       await db.purchase_return_item.destroy({ where: {}, force: true })
       await db.purchase_return.destroy({ where: { store: storeB.id }, force: true })
+      await db.goodsReceiptItem.destroy({ where: {}, force: true })
+      await db.goodsReceipt.destroy({ where: { store: storeB.id }, force: true })
       await db.purchase_order_item.destroy({ where: {}, force: true })
       await db.purchase_order.destroy({ where: { store: storeB.id }, force: true })
       await db.product.destroy({ where: { id: productB.id }, force: true })
