@@ -24,7 +24,7 @@ let store1 = null
 let store2 = null
 let superAdminToken = null
 let adminStore1Token = null
-let adminStore2Token = null
+let _adminStore2Token = null
 let kasirStore1Token = null
 
 // purchasePayment fixtures
@@ -142,7 +142,7 @@ let supplierScore1 = null
 let supplierScore2 = null
 
 // invoice_setting fixture
-let invoiceSetting2 = null
+let _invoiceSetting2 = null
 
 // driver fixtures (reviewer-report P1 fixes)
 let driver1 = null
@@ -376,7 +376,7 @@ beforeAll(async () => {
     { id: 70002, userName: 'idor_admin1', roleType: 'admin', store: store1.id },
     JWT_SECRET
   )
-  adminStore2Token = await signSessionToken(
+  _adminStore2Token = await signSessionToken(
     { id: 70003, userName: 'idor_admin2', roleType: 'admin', store: store2.id },
     JWT_SECRET
   )
@@ -527,7 +527,7 @@ beforeAll(async () => {
 
   // ---- invoice_setting fixture (store 2 only — the malicious-update test
   // asserts fail-closed behavior, so no store-1 setting is ever created) ----
-  invoiceSetting2 = await db.invoice_setting.create({ store: store2.id, footer: 'IDOR_INVOICE_2' })
+  _invoiceSetting2 = await db.invoice_setting.create({ store: store2.id, footer: 'IDOR_INVOICE_2' })
 
   // ---- driver fixtures ----
   driver1 = await db.driver.create({ store: [store1.id], name: 'IDOR_DRIVER_1' })
@@ -1309,8 +1309,10 @@ describe('DELETE /split-bill/cancel/:id — tenant isolation', () => {
       .set('Authorization', `Bearer ${adminStore1Token}`)
 
     expect(res.status).toBe(200)
-    const deleted = await db.split_bill.findByPk(ownSplit.id)
-    expect(deleted).toBeNull()
+    // G-10 (MC-1): cancellation is a durable status, not a soft delete.
+    const cancelled = await db.split_bill.findByPk(ownSplit.id)
+    expect(cancelled.status).toBe('cancelled')
+    expect(cancelled.deletedAt).toBeNull()
   })
 })
 

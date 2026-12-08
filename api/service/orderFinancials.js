@@ -105,15 +105,21 @@ const financialError = (statusCode, code, message, extra = {}) => {
   return err
 }
 
-// Pending splits must never survive as collection opportunities once the
-// order is fully settled (SUPERSEDED), cancelled (CANCELLED) or voided
-// (VOIDED). Interim representation until the split status enum is extended
-// (migration contract MC-1): the same soft delete the existing split
-// cancel() already uses, with the terminal reason recorded in the audit
-// log AFTER commit by the caller (in-transaction audit writes are avoided:
-// a failed audit INSERT would abort the financial transaction). Caller must
-// hold the order lock; split rows are locked in id order.
-async function retirePendingSplits(orderId, transaction) {
+// G-10 (migration contract MC-1; DR-23 §E): a retired split keeps a durable
+// terminal status — 'superseded' after a full/remainder settlement,
+// 'voided'/'cancelled' when the order itself is voided/cancelled. Pending
+// splits must never survive as collection opportunities, and the reason now
+// lives on the row instead of only in the audit log (which the caller still
+// writes AFTER commit: an in-transaction audit INSERT failure would abort the
+// financial transaction). Caller must hold the order lock; split rows are
+// locked in id order.
+const TERMINAL_SPLIT_STATUSES = Object.freeze(['cancelled', 'superseded', 'voided'])
+
+async function retirePendingSplits(orderId, terminalStatus, transaction) {
+  const status = String(terminalStatus || '').toLowerCase()
+  if (!TERMINAL_SPLIT_STATUSES.includes(status)) {
+    throw new Error(`retirePendingSplits: invalid terminal status "${terminalStatus}"`)
+  }
   const pending = await db.split_bill.findAll({
     where: { order: orderId, status: 'pending' },
     order: [['id', 'ASC']],
@@ -121,7 +127,7 @@ async function retirePendingSplits(orderId, transaction) {
     transaction
   })
   for (const split of pending) {
-    await split.destroy({ transaction })
+    await split.update({ status }, { transaction })
   }
   return pending.map((s) => ({ id: s.id, splitNumber: s.splitNumber, amount: Number(s.amount) }))
 }
@@ -129,6 +135,7 @@ async function retirePendingSplits(orderId, transaction) {
 module.exports = {
   FINANCIAL_STATES,
   TERMINAL_FULFILMENT,
+  TERMINAL_SPLIT_STATUSES,
   deriveFinancialState,
   computeOrderFinancials,
   legacyPaymentStatusFor,

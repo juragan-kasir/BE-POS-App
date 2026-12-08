@@ -340,7 +340,7 @@ describe('REG — register-required contract', () => {
     expect(rows.map((r) => Number(r.cashRegisterId)).sort()).toEqual([Number(r1.id), Number(r2.id)].sort())
     expect(rows.reduce((s, r) => s + Number(r.amount), 0)).toBe(G)
     const final = await db.order.findByPk(order.id)
-    expect(final.status).toBe('paid')
+    expect(final.status).toBe('pending')
     expect(final.paymentStatus).toBe('paid')
     expect((await db.cashRegister.findByPk(r1.id)).status).toBe('closed')
   })

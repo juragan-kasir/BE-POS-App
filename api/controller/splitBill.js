@@ -37,11 +37,14 @@ const { awardEarnedPointsOnce } = require('../service/loyaltyService')
 // invariant below against any concurrent create/cancel/pay/merge on the
 // same order; no split_bill-level lock is ever acquired first.
 //
-// "Active" split amount is SUM(amount) with no status filter — cancelled
-// splits are soft-deleted (paranoid: true) and the model has no
-// 'cancelled' status value at all, so Sequelize's default scope already
-// excludes them from every ORM query below. Raw SQL would need an
-// explicit `AND "deletedAt" IS NULL`; none is used here.
+// G-10 (MC-1): a retired split is NOT soft-deleted — it keeps a durable
+// terminal status ('cancelled', 'superseded', 'voided'). Every read that
+// used to rely on the paranoid default scope to hide retired rows now
+// filters to the live statuses explicitly (LIVE_STATUSES). Only merged-away
+// splits are still soft-deleted, because 'merged' is not a terminal split
+// state in DR-23 §E.
+
+const LIVE_STATUSES = Object.freeze(['pending', 'paid'])
 
 const generateSplitNumber = () => {
   const date = new Date()
@@ -123,7 +126,7 @@ const splitBillController = {
             // unique index on (order, idempotencyKey) cannot express).
             if (idempotencyKey) {
               const existing = await db.split_bill.findAll({
-                where: { order, idempotencyKey },
+                where: { order, idempotencyKey, status: { [Op.in]: LIVE_STATUSES } },
                 order: [['id', 'ASC']],
                 transaction: t
               })
@@ -238,7 +241,7 @@ const splitBillController = {
       }
 
       const splits = await db.split_bill.findAll({
-        where: { order: orderId },
+        where: { order: orderId, status: { [Op.in]: LIVE_STATUSES } },
         order: [['createdAt', 'DESC']]
       })
 
@@ -326,7 +329,7 @@ const splitBillController = {
           // Lock every live split row for this order, sorted (deterministic
           // lock order), then the target itself (it may already be retired).
           const allSplits = await db.split_bill.findAll({
-            where: { order: order.id },
+            where: { order: order.id, status: { [Op.in]: LIVE_STATUSES } },
             order: [['id', 'ASC']],
             lock: t.LOCK.UPDATE,
             transaction: t
@@ -493,7 +496,10 @@ const splitBillController = {
                 transaction: t
               })
             }
-            await order.update({ status: 'paid', paymentStatus: 'paid' }, { transaction: t })
+            // DR-23 §C: 'paid' is a payment state, not a fulfilment state.
+            // Settlement only fixes the money side; the order keeps its
+            // fulfilment status (kitchen/waiter lifecycle untouched).
+            await order.update({ paymentStatus: 'paid' }, { transaction: t })
             if (order.tableId) {
               await db.table.update(
                 { status: 'available' },
@@ -501,7 +507,7 @@ const splitBillController = {
               )
             }
             // No pending split may outlive full settlement.
-            retired = await retirePendingSplits(order.id, t)
+            retired = await retirePendingSplits(order.id, 'superseded', t)
             orderComplete = true
 
             // F5-3: durable accounting posting via order.js's outbox
@@ -631,30 +637,34 @@ const splitBillController = {
             throw e
           }
 
-          // A paid split is a completed payment with its own ledger
-          // entry — deleting it would silently erase that from
-          // getByOrder's totals with no reversal of the order's
-          // paymentStatus. Only a still-pending split can be cancelled.
-          // Cancellation is allowed even if it leaves the active split
-          // total below order.totalPrice — that temporary undercoverage
-          // is intentional; a replacement split may be created later.
-          if (split.status === 'paid') {
-            const e = new Error('Cannot cancel a split bill that has already been paid')
+          // DR-23 §E: cancel applies to PENDING splits only. A paid split is
+          // completed money with its own ledger entry; a retired split is
+          // already terminal. Neither may be cancelled again, and neither is
+          // deleted — the terminal status is the durable record. Cancellation
+          // is allowed even if it leaves the active split total below
+          // order.totalPrice — that temporary undercoverage is intentional; a
+          // replacement split may be created later.
+          if (split.status !== 'pending') {
+            const e = new Error(
+              split.status === 'paid'
+                ? 'Cannot cancel a split bill that has already been paid'
+                : `Cannot cancel a split bill that is already ${split.status}`
+            )
             e.statusCode = 409
             throw e
           }
 
-          await split.destroy({ transaction: t })
+          await split.update({ status: 'cancelled' }, { transaction: t })
           return split
         })
       )
 
       await createAudit(
         req,
-        'delete',
+        'update',
         'split_bill',
         cancelledSplit.id,
-        'Deleted split_bill: ' + cancelledSplit.id
+        `Split ${cancelledSplit.splitNumber} CANCELLED: ${cancelledSplit.id}`
       )
 
       return res.status(200).json({

@@ -59,7 +59,12 @@ const expireOne = async (orderId, cutoff, minutes, actorType) =>
       where: { order: order.id, amount: { [Op.gt]: 0 } },
       transaction: t
     })
-    const splits = await db.split_bill.count({ where: { order: order.id }, transaction: t })
+    // G-10 (MC-1): a retired split (cancelled/superseded/voided) keeps its
+    // row now, so judge by status — only a live plan blocks expiry.
+    const splits = await db.split_bill.count({
+      where: { order: order.id, status: { [Op.in]: ['pending', 'paid'] } },
+      transaction: t
+    })
     if (collected > 0 || splits > 0) return null
 
     await order.update({ status: 'cancelled' }, { transaction: t })

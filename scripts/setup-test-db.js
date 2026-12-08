@@ -189,6 +189,13 @@ module.exports = async () => {
     psqlTest(`ALTER TYPE "enum_order_paymentStatus" ADD VALUE IF NOT EXISTS '${value}'`)
   }
 
+  // G-10 (migration 20261208000001, batch B31 / MC-1): retired splits keep a
+  // durable terminal status. The committed dev-schema.sql snapshot only knows
+  // 'pending'/'paid', so provision the labels idempotently here.
+  for (const value of ['cancelled', 'superseded', 'voided']) {
+    psqlTest(`ALTER TYPE "enum_split_bill_status" ADD VALUE IF NOT EXISTS '${value}'`)
+  }
+
   const R4_TABLE_DDL = [
     `CREATE TABLE IF NOT EXISTS attendance (
       id SERIAL PRIMARY KEY,

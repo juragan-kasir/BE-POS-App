@@ -427,6 +427,18 @@ const E2_BATCHES = Object.freeze({
     // replay-safe (down() drops both). The model reads the column on every
     // stock_history query, so run B30 BEFORE the merge.
     openGates: []
+  }),
+  B31: deepFreeze({
+    id: 'B31',
+    title: 'split_bill.status terminal labels (cancelled/superseded/voided)',
+    expectedCount: 1,
+    migrations: ['20261208000001-split-bill-status-mc1.js'],
+    // G-10 (migration contract MC-1, DR-23 §C/§E): retired splits keep a
+    // durable terminal status instead of a soft delete. Enum-only growth
+    // (ALTER TYPE ADD VALUE IF NOT EXISTS); existing rows untouched and
+    // replay-safe (down() no-op). The model declares the new labels and the
+    // controller writes them, so run B31 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -460,7 +472,8 @@ const BATCH_ORDER = Object.freeze([
   'B27',
   'B28',
   'B29',
-  'B30'
+  'B30',
+  'B31'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members
