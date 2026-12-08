@@ -4168,6 +4168,158 @@ exports.updateOrderStatus = async (req, res) => {
   }
 }
 
+// G-19 (BA §35.10 part I / DR-23, finding P-5). A legacy order can carry a
+// cached `paymentStatus = 'paid'` that the ledger cannot explain (fewer
+// settlement rows than the payable). Cancel/void is refused 409
+// ORDER_UNRECONCILED, but BA §35.10 also forbids backfilling it
+// automatically. This elevated, audited endpoint is the missing manual path:
+// an owner/admin states which record is true, with a required reason.
+//
+//   accept_ledger      the ledger is right — re-derive paymentStatus from it
+//                      (never invents money; the order can then be settled or
+//                      cancelled normally)
+//   record_settlement  the money was really collected — backfill one
+//                      settlement for the CURRENT outstanding amount, with a
+//                      complete tender, attributed to the open register
+//
+// Only an order the ledger cannot support is accepted; a normal paid order is
+// refused 409 ORDER_NOT_UNRECONCILED so this never becomes a general
+// settlement back door. All financial work runs under the order row lock.
+exports.reconcileOrder = async (req, res) => {
+  const { id, resolution } = req.body
+  const store =
+    req.user?.roleType === 'super_admin'
+      ? req.storeId || req.body.store || null
+      : req.storeId || req.user?.store || null
+  const reason = typeof req.body.reason === 'string' ? req.body.reason.trim() : ''
+
+  try {
+    if (!reason) {
+      return res.status(422).json({
+        error: 'A reason is required to reconcile an order',
+        code: 'REASON_REQUIRED'
+      })
+    }
+
+    let result = null
+    await withDeadlockRetry(() =>
+      db.sequelize.transaction(async (t) => {
+        const lockedOrder = await Order.findOne({
+          where: { id, ...(store ? { store } : {}) },
+          transaction: t,
+          lock: t.LOCK.UPDATE
+        })
+        if (!lockedOrder) {
+          const err = new Error('Order not found')
+          err.statusCode = 404
+          throw err
+        }
+
+        const fin = await computeOrderFinancials(lockedOrder, t)
+        if (!fin.unreconciled) {
+          throw financialError(
+            409,
+            'ORDER_NOT_UNRECONCILED',
+            'This order does not need reconciliation: the ledger already supports its payment state',
+            { financialState: fin.state, outstanding: fin.O, collected: fin.C }
+          )
+        }
+
+        const effectiveStore = store || lockedOrder.store || null
+        if (resolution === 'record_settlement') {
+          if (fin.O <= 0) {
+            throw financialError(
+              409,
+              'NOTHING_TO_SETTLE',
+              'There is no outstanding amount to record for this order'
+            )
+          }
+          const tender = await resolvePaidSettlement({
+            bodyMethod: req.body.paymentMethod,
+            typePaymentId: req.body.typePaymentId,
+            cashAmount: req.body.cashAmount,
+            changeAmount: req.body.changeAmount,
+            referenceNumber: req.body.referenceNumber,
+            effectiveStore,
+            amountDue: fin.O,
+            t
+          })
+          await assertSettlementReferenceUnused({
+            store: lockedOrder.store,
+            method: tender.method,
+            reference: tender.referenceNumber,
+            transaction: t
+          })
+          await recordOrderPayment(
+            lockedOrder,
+            tender.method,
+            fin.O,
+            req.user?.id,
+            t,
+            tender.cashReceived,
+            tender.changeGiven,
+            {
+              cashRegisterId: tender.registerId,
+              referenceNumber: tender.referenceNumber,
+              paymentMethodName: tender.paymentMethodName
+            }
+          )
+        }
+
+        // Re-derive from the ledger (never the stale cache) and persist the
+        // cache to match, exactly like updateOrderStatus does after a
+        // financial mutation. The synthetic object deliberately omits
+        // paymentStatus so the "cached paid the ledger cannot explain"
+        // branch does not fire on the fresh ledger.
+        const finalFin = await computeOrderFinancials(
+          { id, totalPrice: lockedOrder.totalPrice, status: lockedOrder.status },
+          t
+        )
+        if (finalFin.state === FINANCIAL_STATES.INVALID || finalFin.C > finalFin.G) {
+          throw financialError(
+            409,
+            'FINANCIAL_INVARIANT_VIOLATION',
+            'This reconciliation would leave the order in an invalid financial state'
+          )
+        }
+        const paymentStatus = legacyPaymentStatusFor(finalFin.state)
+        await lockedOrder.update({ paymentStatus }, { transaction: t })
+
+        result = {
+          id,
+          resolution,
+          paymentStatus,
+          financialState: finalFin.state,
+          collected: finalFin.C,
+          refunded: finalFin.R,
+          outstanding: finalFin.O
+        }
+      })
+    )
+
+    await redactAndAudit(req, {
+      action: AUDIT_ACTIONS.UPDATE,
+      entity: 'order',
+      entityId: id,
+      description: `Order ${id} reconciled via ${resolution}. Reason: ${reason}`,
+      newValues: {
+        resolution,
+        reason,
+        paymentStatus: result.paymentStatus,
+        financialState: result.financialState
+      }
+    })
+
+    return res.status(200).json({ message: 'Order reconciled', data: result })
+  } catch (error) {
+    console.error('Error:', error)
+    return res.status(error.statusCode || 500).json({
+      error: error.message || 'Internal Server Error',
+      ...(error.statusCode && error.code ? { code: error.code, ...(error.extra || {}) } : {})
+    })
+  }
+}
+
 exports.updateOrderItemStatus = async (req, res) => {
   const { id, itemId, itemStatus } = req.body
 

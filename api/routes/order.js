@@ -10,6 +10,7 @@ const { validate } = require('../middleware/validate')
 const {
   createOrderSchema,
   updateOrderStatusSchema,
+  reconcileOrderSchema,
   updateOrderItemStatusSchema,
   openBillSchema,
   addOrderItemsSchema,
@@ -140,6 +141,20 @@ router.put(
   validateStoreAccess,
   validate(updateOrderStatusSchema),
   orderController.updateOrderStatus
+)
+// G-19 (BA §35.10 I / finding P-5): manual reconciliation of a legacy order
+// whose cached paid the ledger cannot explain. Elevated (owner/admin), reason
+// required, audited; it does not settle ordinary orders.
+router.put(
+  '/reconcile',
+  authorization,
+  validateStoreAccess,
+  requireCapability('order.reconcile', {
+    entity: 'order',
+    entityIdFrom: (req) => req.body.id
+  }),
+  validate(reconcileOrderSchema),
+  orderController.reconcileOrder
 )
 router.put(
   '/update-item-status',

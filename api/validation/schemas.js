@@ -517,6 +517,43 @@ exports.updateOrderStatusSchema = z.object({
     .nullable()
 })
 
+// G-19 (BA §35.10 I / finding P-5): an owner/admin manually resolves an order
+// whose cached `paymentStatus = 'paid'` the ledger cannot explain.
+//   accept_ledger     → trust the ledger, re-derive the cached paymentStatus
+//   record_settlement → backfill the missing settlement (tender fields below)
+// `reason` is required (enforced in the controller with 422 REASON_REQUIRED,
+// like the void reason) and is written to the audit trail.
+exports.reconcileOrderSchema = z.object({
+  id: strToNum(),
+  store: z
+    .any()
+    .optional()
+    .nullable()
+    .transform((v) =>
+      v === '' || v === null || v === undefined ? null : Number(v)
+    )
+    .refine((v) => v === null || !isNaN(v), { message: 'must be a number' })
+    .refine((v) => v === null || v >= 0, { message: 'must not be negative' }),
+  resolution: z.enum(['accept_ledger', 'record_settlement']),
+  reason: z
+    .string()
+    .max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT))
+    .optional()
+    .nullable(),
+  // Tender fields for record_settlement, same shapes as update-status. The
+  // controller requires a complete tender (method, cash detail when cash) and
+  // resolves register attribution server-side.
+  paymentMethod: z.string().max(50).optional(),
+  typePaymentId: strToNumNullable().optional(),
+  cashAmount: z.any().transform((v) =>
+    v === '' || v === null || v === undefined ? null : Number(v)
+  ).optional(),
+  changeAmount: z.any().transform((v) =>
+    v === '' || v === null || v === undefined ? null : Number(v)
+  ).optional(),
+  referenceNumber: z.string().max(255).optional().nullable()
+})
+
 exports.updateOrderItemStatusSchema = z.object({
   id: strToNum(),
   itemId: strToNum(),
