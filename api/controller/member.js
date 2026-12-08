@@ -213,6 +213,7 @@ exports.getMemberById = async (req, res) => {
         'orderNumber',
         'totalPrice',
         'status',
+        'paymentStatus',
         'createdAt',
         'store'
       ],
@@ -238,7 +239,15 @@ exports.getMemberById = async (req, res) => {
       storeName: o.storeData?.name || `Store #${o.store}`,
       amount: Number(o.totalPrice) || 0,
       total: Number(o.totalPrice) || 0,
-      status: o.status === 'paid' ? 'completed' : o.status
+      // G-20 (DR-08): a settled sale is a payment fact, not the fulfilment
+      // status. The kitchen cascade moves a paid order's `status` to served,
+      // so mapping only `status === 'paid'` made a served-and-paid purchase
+      // read as "served" instead of "completed" in the member history.
+      status: ['cancelled', 'void'].includes(o.status)
+        ? o.status
+        : ['paid', 'refunded', 'partially_refunded'].includes(o.paymentStatus)
+          ? 'completed'
+          : o.status
     }))
 
     return res.status(200).json({
