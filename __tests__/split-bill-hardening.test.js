@@ -158,7 +158,7 @@ describe('Split bill — amount conservation', () => {
     }
 
     const finalOrder = await db.order.findByPk(order.id)
-    expect(finalOrder.status).toBe('paid')
+    expect(finalOrder.status).toBe('pending')
     expect(finalOrder.paymentStatus).toBe('paid')
 
     const ledgerRows = await db.transaction.findAll({ where: { order: order.id } })
@@ -294,7 +294,7 @@ describe('Split bill — replacement split scenario', () => {
     expect(payReplacement.body.data.orderComplete).toBe(true)
 
     const finalOrder = await db.order.findByPk(order.id)
-    expect(finalOrder.status).toBe('paid')
+    expect(finalOrder.status).toBe('pending')
     expect(finalOrder.paymentStatus).toBe('paid')
 
     const ledgerRows = await db.transaction.findAll({ where: { order: order.id } })
@@ -418,12 +418,15 @@ describe('Split bill — pay() and cancel() P0 race regression (named)', () => {
 
     if (payBRes.status === 200 && payBRes.body.data.orderComplete) {
       // pay() won: both splits paid, order legitimately completed, stock deducted once.
-      expect(finalOrder.status).toBe('paid')
+      // G-10: completion is a money state (paymentStatus), never fulfilment.
+      expect(finalOrder.status).toBe('pending')
+      expect(finalOrder.paymentStatus).toBe('paid')
       expect(Number(finalStock.stock)).toBe(beforeStock.stock - 5)
     } else {
       // cancel() won: splitB no longer exists, order must NOT be marked
       // complete/paid off of splitA alone, stock must remain untouched.
-      expect(finalOrder.status).not.toBe('paid')
+      expect(finalOrder.paymentStatus).not.toBe('paid')
+      expect(finalOrder.status).toBe('pending')
       expect(Number(finalStock.stock)).toBe(Number(beforeStock.stock))
     }
   })

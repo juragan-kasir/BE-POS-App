@@ -21,8 +21,11 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
         type: DataTypes.INTEGER
       },
+      // G-10 (MC-1, DR-23 §E): pending → paid | cancelled | superseded |
+      // voided. A retired split keeps its terminal status instead of being
+      // soft-deleted; only PAID was ever collectable money.
       status: {
-        type: DataTypes.ENUM('pending', 'paid'),
+        type: DataTypes.ENUM('pending', 'paid', 'cancelled', 'superseded', 'voided'),
         allowNull: false,
         defaultValue: 'pending'
       },

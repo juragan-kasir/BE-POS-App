@@ -132,7 +132,7 @@ describe('Split bill — transactions, ledger, and stock deduction on completion
     expect(Number(afterStock.stock)).toBe(beforeStock.stock - 5)
 
     const finalOrder = await db.order.findByPk(order.id)
-    expect(finalOrder.status).toBe('paid')
+    expect(finalOrder.status).toBe('pending')
     expect(finalOrder.paymentStatus).toBe('paid')
 
     const ledgerRows = await db.transaction.findAll({ where: { order: order.id } })
@@ -246,8 +246,10 @@ describe('Split bill — transactions, ledger, and stock deduction on completion
       .set('Authorization', `Bearer ${adminToken}`)
     expect(cancelRes.status).toBe(200)
 
+    // G-10 (MC-1): cancellation is a durable status, not a soft delete.
     const gone = await db.split_bill.findByPk(split.id)
-    expect(gone).toBeNull()
+    expect(gone.status).toBe('cancelled')
+    expect(gone.deletedAt).toBeNull()
   })
 
   // F5: the old "any pending split blocks a new create()" gate is gone —
@@ -357,7 +359,7 @@ describe('Split bill — transactions, ledger, and stock deduction on completion
     expect(finalPayRes.body.data.orderComplete).toBe(true)
 
     const paidOrder = await db.order.findByPk(order.id)
-    expect(paidOrder.status).toBe('paid')
+    expect(paidOrder.status).toBe('pending')
     expect(paidOrder.paymentStatus).toBe('paid')
     expect(Number((await db.product.findByPk(product.id)).stock)).toBe(Number(baseline.stock) - 5)
     const ledger = await db.transaction.findAll({ where: { order: order.id } })

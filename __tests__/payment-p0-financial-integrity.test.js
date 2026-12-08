@@ -311,11 +311,11 @@ describe('P0-1 — no under-settlement / stale outstanding', () => {
     expect(o).toMatchObject({ G, V: 0, P: G, C: G, R: 0, N: G, O: 0, state: 'PAID' })
     expect(o.order.paymentStatus).toBe('paid')
 
-    // Pending split atomically retired (interim representation: soft
-    // delete + SUPERSEDED audit; explicit status needs migration MC-1).
+    // Pending split atomically retired as a durable SUPERSEDED status (G-10 /
+    // migration MC-1) with the reason also recorded in the audit log.
     const split = await db.split_bill.findByPk(pendingSplit.id, { paranoid: false })
-    expect(split.deletedAt).not.toBeNull()
-    expect(split.status).toBe('pending')
+    expect(split.deletedAt).toBeNull()
+    expect(split.status).toBe('superseded')
     const audits = await auditFor('split_bill', pendingSplit.id)
     expect(audits.some((a) => a.newValues?.status === 'SUPERSEDED')).toBe(true)
 
@@ -338,7 +338,8 @@ describe('P0-2 — no duplicate collection through a pending split', () => {
     const settle = await updateStatus(adminToken, { id: order.id, store: store.id, status: 'paid', paymentMethod: 'cash' })
     expect(settle.status).toBe(200)
     const retired = await db.split_bill.findByPk(split.id, { paranoid: false })
-    expect(retired.deletedAt).not.toBeNull()
+    expect(retired.deletedAt).toBeNull()
+    expect(retired.status).toBe('superseded')
     expect((await auditFor('split_bill', split.id)).some((a) => a.newValues?.status === 'SUPERSEDED')).toBe(true)
 
     const before = await snapshot(order.id, member.id)
@@ -372,7 +373,8 @@ describe('P0-2 — no duplicate collection through a pending split', () => {
     const cancel = await updateStatus(adminToken, { id: order.id, store: store.id, status: 'cancelled' })
     expect(cancel.status).toBe(200)
     const retired = await db.split_bill.findByPk(split.id, { paranoid: false })
-    expect(retired.deletedAt).not.toBeNull()
+    expect(retired.deletedAt).toBeNull()
+    expect(retired.status).toBe('cancelled')
     expect((await auditFor('split_bill', split.id)).some((a) => a.newValues?.status === 'CANCELLED')).toBe(true)
 
     const stray = await db.split_bill.create({ order: order.id, splitNumber: unique('STRAY'), amount: G, status: 'pending' })
@@ -467,7 +469,8 @@ describe('P0-3 — money never disappears on cancel; void refunds exactly what w
     expect(o.order.cashRegisterId).toBe(registerId)
 
     const split = await db.split_bill.findByPk(pendingSplit.id, { paranoid: false })
-    expect(split.deletedAt).not.toBeNull()
+    expect(split.deletedAt).toBeNull()
+    expect(split.status).toBe('voided')
     expect((await auditFor('split_bill', pendingSplit.id)).some((a) => a.newValues?.status === 'VOIDED')).toBe(true)
     // Never reached PAID → no stock was deducted → nothing to restore.
     expect(await stockNow()).toBe(stockBefore)

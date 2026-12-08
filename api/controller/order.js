@@ -3906,7 +3906,7 @@ exports.updateOrderStatus = async (req, res) => {
             }
           )
         }
-        retiredSplits = await retirePendingSplits(id, t)
+        retiredSplits = await retirePendingSplits(id, 'superseded', t)
         retiredSplitReason = 'SUPERSEDED'
 
         // Stock is deducted only when the order first reaches PAID
@@ -4018,7 +4018,7 @@ exports.updateOrderStatus = async (req, res) => {
           reason: isVoiding ? 'void' : 'cancel'
         })
 
-        retiredSplits = await retirePendingSplits(id, t)
+        retiredSplits = await retirePendingSplits(id, isVoiding ? 'voided' : 'cancelled', t)
         retiredSplitReason = isVoiding ? 'VOIDED' : 'CANCELLED'
       }
 
