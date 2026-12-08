@@ -562,6 +562,20 @@ module.exports = async () => {
     )
   }
 
+  // G-12 (migration 20261208000002, batch B32): a recipe line may use a
+  // fractional quantity. Snapshot-built test DBs cloned before the migration
+  // keep qty as INTEGER, so converge it to DECIMAL(10,4) exactly as the
+  // migration does (widening is a no-op once numeric).
+  try {
+    psqlTest(
+      'ALTER TABLE "bom_line" ALTER COLUMN "qty" TYPE NUMERIC(10,4) USING "qty"::numeric(10,4)'
+    )
+  } catch (error) {
+    throw new Error(
+      `[setup-test-db] failed to provision fractional recipe quantities: ${error.message}`
+    )
+  }
+
   // BA DR-28 step 4 (migration 20261024000001, batch B5): widen the columns
   // narrower than the field-length standard, for snapshot-built test DBs.
   // Widen only — a no-op once a column is as wide.

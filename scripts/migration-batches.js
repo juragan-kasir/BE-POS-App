@@ -439,6 +439,18 @@ const E2_BATCHES = Object.freeze({
     // replay-safe (down() no-op). The model declares the new labels and the
     // controller writes them, so run B31 BEFORE the merge.
     openGates: []
+  }),
+  B32: deepFreeze({
+    id: 'B32',
+    title: 'bom_line.qty INTEGER -> DECIMAL(10,4) (fractional recipe quantities)',
+    expectedCount: 1,
+    migrations: ['20261208000002-bom-line-qty-decimal.js'],
+    // G-12 (audit P-2, BRD HPP): a recipe line may use a fraction (0.5 g,
+    // 1.25 ml). The column widens to the same DECIMAL(10,4) convention as
+    // stock/goods receipt; down() refuses if a fractional value would be
+    // lost. Widening is a no-op once numeric and the model reads DECIMAL, so
+    // run B32 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -473,7 +485,8 @@ const BATCH_ORDER = Object.freeze([
   'B28',
   'B29',
   'B30',
-  'B31'
+  'B31',
+  'B32'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

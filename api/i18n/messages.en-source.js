@@ -117,7 +117,7 @@ module.exports = {
   'IP address required for network printer': 'Alamat IP wajib diisi untuk printer jaringan',
   'Ingredient category not found': 'Kategori bahan baku tidak ditemukan',
   'Ingredient not found': 'Bahan baku tidak ditemukan',
-  'Ingredient quantity must be a positive whole number': 'Jumlah bahan baku harus bilangan bulat positif',
+  'Ingredient quantity must be a positive number': 'Jumlah bahan baku harus bilangan positif',
   'Insufficient point balance': 'Saldo poin tidak cukup',
   'Insufficient stock for adjustment': 'Stok tidak cukup untuk penyesuaian',
   'Internal Server Error': 'Terjadi kesalahan di server',
