@@ -1,0 +1,67 @@
+'use strict'
+
+const { z } = require('zod')
+
+// VC-01 G1 — POST /platform/tenants/provision payload.
+// Required: businessType, tenant{code,name}, outlet{name,timezone,openTime,closeTime},
+// owner{fullName,userName}. Laundry needs outlet.laundry.serviceModel; salon
+// needs outlet.salon.salonProfile. Everything else is optional.
+const BUSINESS_TYPES = ['fnb', 'retail', 'laundry', 'salon', 'bakery']
+const SERVICE_MODELS = ['full', 'self', 'hybrid']
+const SALON_PROFILES = ['salon', 'barbershop', 'spa']
+
+const provisionTenantSchema = z
+  .object({
+    businessType: z.enum(BUSINESS_TYPES),
+    tenant: z.object({
+      code: z
+        .string()
+        .trim()
+        .min(1)
+        .max(50)
+        .regex(/^[a-z0-9][a-z0-9-]*$/, 'code must be lowercase letters, digits or dashes'),
+      name: z.string().trim().min(1).max(150),
+      city: z.string().trim().max(100).nullable().optional(),
+      phone: z.string().trim().max(30).nullable().optional(),
+      isDemo: z.boolean().optional()
+    }),
+    outlet: z.object({
+      name: z.string().trim().min(1).max(150),
+      address: z.string().trim().max(255).nullable().optional(),
+      timezone: z.string().trim().min(1).max(50),
+      openTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'openTime must be HH:mm'),
+      closeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'closeTime must be HH:mm'),
+      laundry: z
+        .object({
+          serviceModel: z.enum([...SERVICE_MODELS, 'pickup', 'onsite'])
+        })
+        .optional(),
+      salon: z
+        .object({
+          salonProfile: z.enum(SALON_PROFILES)
+        })
+        .optional()
+    }),
+    owner: z.object({
+      fullName: z.string().trim().min(1).max(100),
+      userName: z
+        .string()
+        .trim()
+        .min(3)
+        .max(50)
+        .regex(/^[a-zA-Z0-9._-]+$/, 'userName may contain letters, digits, dot, underscore or dash'),
+      phone: z.string().trim().max(30).nullable().optional(),
+      email: z.string().trim().email().max(100).nullable().optional(),
+      withOwnerPin: z.boolean().optional()
+    })
+  })
+  .superRefine((value, ctx) => {
+    if (value.businessType === 'laundry' && !value.outlet.laundry) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'laundry'], message: 'laundry.serviceModel is required for laundry' })
+    }
+    if (value.businessType === 'salon' && !value.outlet.salon) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'salon'], message: 'salon.salonProfile is required for salon' })
+    }
+  })
+
+module.exports = { provisionTenantSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES }

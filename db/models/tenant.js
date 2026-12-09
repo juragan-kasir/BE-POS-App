@@ -33,6 +33,13 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
         defaultValue: 'active'
       },
+      // VC-01 G1: demo tenants are flagged at provisioning so the platform
+      // console can tell them apart from live tenants.
+      isDemo: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false
+      },
       // Owner/tenant hierarchy Phase 1: the tenant's owning user. Nullable
       // so pre-hierarchy tenants stay valid; onboarding assigns it in a
       // later task. SET NULL on user delete — a retired owner never blocks

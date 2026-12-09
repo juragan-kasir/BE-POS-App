@@ -463,6 +463,16 @@ const E2_BATCHES = Object.freeze({
     // replays safely. Additive column read by the model, so run B33 BEFORE the
     // merge.
     openGates: []
+  }),
+  B34: deepFreeze({
+    id: 'B34',
+    title: 'tenant.isDemo + provisioning_idempotency (VC-01 G1 provisioning)',
+    expectedCount: 1,
+    migrations: ['20261210000001-provisioning-foundation.js'],
+    // VC-01 G1 (V1 vertical gap register §4): atomic tenant provisioning.
+    // Adds the demo flag and the replay table the provision endpoint writes;
+    // the model reads both, so run B34 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -499,7 +509,8 @@ const BATCH_ORDER = Object.freeze([
   'B30',
   'B31',
   'B32',
-  'B33'
+  'B33',
+  'B34'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members
