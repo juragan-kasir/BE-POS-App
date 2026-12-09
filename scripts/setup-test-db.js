@@ -416,7 +416,12 @@ module.exports = async () => {
     // ownership + vertical profile. Both nullable by contract; no-op on a
     // migrated DB, converges snapshot-built test DBs.
     ['tenant', 'ownerId', 'INTEGER'],
-    ['tenant', 'businessType', 'VARCHAR(20)']
+    ['tenant', 'businessType', 'VARCHAR(20)'],
+    // VB-03 (migration 20261209000001): bakery pre-orders record who
+    // cancelled them (DR-BKY-11). Same precedent as above — the committed
+    // dev-schema.sql snapshot predates the migration, so provision it
+    // idempotently here and enroll it in the catalog contract below.
+    ['bakery_order', 'cancelActor', 'VARCHAR(10)']
   ]
 
   // Phase 34: stock_opname_item's quantity columns are migration-owned

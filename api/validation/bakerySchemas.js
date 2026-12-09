@@ -12,6 +12,7 @@ const HHmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Format jam HH:mm')
 const BAKERY_STATUSES = ['PENDING_CONFIRMATION', 'CONFIRMED', 'IN_PRODUCTION', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED']
 const BakeryStatus = z.enum(BAKERY_STATUSES)
 const PaymentMethod = z.enum(['cash', 'qris', 'transfer', 'card', 'other'])
+const CancelActor = z.enum(['customer', 'store'])
 const optionalText = (max) => z.string().trim().max(max).nullable().optional()
 
 const TenantSettings = z.object({
@@ -61,6 +62,7 @@ const CreateOrderInput = z.object({
 const UpdateStatusInput = z.object({
   status: BakeryStatus,
   reason: optionalText(300),
+  actor: CancelActor.optional(),
   idempotencyKey: z.string().min(8).max(100)
 })
 
@@ -73,6 +75,7 @@ const AddPaymentInput = z.object({
 
 const CancelOrderInput = z.object({
   reason: z.string().trim().min(1).max(300),
+  actor: CancelActor.optional(),
   idempotencyKey: z.string().min(8).max(100)
 })
 
