@@ -1,8 +1,9 @@
 'use strict'
 
 // Production origins that must reach the API from a browser. The laundry
-// cashier (FE-LAUNDRY-App), the salon app (FE-SALON-App) and the retail
-// cashier (FE-RETAIL-App) log real accounts in against this API.
+// cashier (FE-LAUNDRY-App), the salon app (FE-SALON-App), the retail cashier
+// (FE-RETAIL-App), the bakery app (FE-BAKERY-App) and the platform admin
+// console (FE-PLATFORM-ADMIN-App) log real accounts in against this API.
 const loadCheck = () => {
   jest.resetModules()
   return require('../api/utils/corsOptions').corsOriginCheck
@@ -30,7 +31,9 @@ describe('CORS allowed origins', () => {
     'https://order-app-dun.vercel.app',
     'https://fe-laundry-app-dusky.vercel.app',
     'https://fe-salon-app.vercel.app',
-    'https://fe-retail-app.vercel.app'
+    'https://fe-retail-app.vercel.app',
+    'https://fe-bakery-app.vercel.app',
+    'https://fe-platform-admin-app.vercel.app'
   ])('allows the production frontend %s', async (origin) => {
     expect(await decide(loadCheck(), origin)).toBe(true)
   })

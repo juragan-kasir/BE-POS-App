@@ -15,6 +15,9 @@ const allowedOrigins = (
     // Salon & barbershop app (FE-SALON-App) and retail cashier (FE-RETAIL-App)
     'https://fe-salon-app.vercel.app',
     'https://fe-retail-app.vercel.app',
+    // Bakery app (FE-BAKERY-App) and Platform Admin console (FE-PLATFORM-ADMIN-App)
+    'https://fe-bakery-app.vercel.app',
+    'https://fe-platform-admin-app.vercel.app',
     // Local Development Admin Website
     'http://localhost:3000',
     'http://localhost:3001',
