@@ -18,6 +18,8 @@ module.exports = (sequelize, DataTypes) => {
       customerNote: { type: DataTypes.STRING(500) },
       adminNote: { type: DataTypes.STRING(500) },
       processStatus: { allowNull: false, type: DataTypes.STRING(25), defaultValue: 'PENDING_CONFIRMATION' },
+      // DR-BKY-11: who cancelled — 'customer' keeps the DP, 'store' refunds it.
+      cancelActor: { type: DataTypes.STRING(10) },
       idempotencyKey: { allowNull: false, type: DataTypes.STRING(100) },
       requestHash: { allowNull: false, type: DataTypes.STRING(64) },
       createdBy: { type: DataTypes.INTEGER },

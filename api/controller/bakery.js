@@ -263,6 +263,13 @@ const serializeOrders = async (rows, transaction) => {
     const refunded = refundRows.reduce((s, p) => s - Number(p.amount), 0)
     const total = Number(o?.totalPrice) || 0
     const paidAmount = Math.max(0, collected - refunded)
+    const firstPaid = own.find((p) => Number(p.amount) > 0)
+    const cancelActor = r.cancelActor || null
+    // DR-BKY-11: a store cancellation leaves the customer's DP to be returned.
+    // Once staff refunds it through the POS return path, paidAmount drops to 0
+    // and the obligation disappears on its own.
+    const dpRefundDue = r.processStatus === 'CANCELLED' && cancelActor === 'store' ? paidAmount : 0
+    const dpRefundMethod = dpRefundDue > 0 ? CONTRACT_METHOD[firstPaid?.typePayment] || 'cash' : null
     return {
       id: String(r.id),
       orderId: String(r.orderId),
@@ -278,6 +285,9 @@ const serializeOrders = async (rows, transaction) => {
       customerNote: r.customerNote || null,
       adminNote: r.adminNote || null,
       processStatus: r.processStatus,
+      cancelActor,
+      dpRefundDue,
+      dpRefundMethod,
       paymentStatus:
         refunded > 0 && paidAmount <= 0
           ? 'refunded'
@@ -543,8 +553,12 @@ exports.createOrder = bakeryRoute({ perm: 'bakery.order.manage', store: true }, 
 const appliedWithKey = (row, idempotencyKey, transaction) =>
   db.bakery_status_history.findOne({ where: { bakeryOrderId: row.id, idempotencyKey }, attributes: ['id'], transaction })
 
-const cancelInTransaction = async ({ bakery, row, user, reason, idempotencyKey, t }) => {
+const cancelInTransaction = async ({ bakery, row, user, reason, actor, idempotencyKey, t }) => {
   if (DONE.includes(row.processStatus)) throw invalidTransition(row.processStatus, 'CANCELLED', 'Pesanan sudah selesai')
+  // DR-BKY-11: a customer cancellation keeps the DP (hangus); a store
+  // cancellation must return it. Record the actor so the outstanding DP
+  // refund stays visible after the order leaves the sales lists.
+  const cancelActor = actor || 'customer'
   const order = await db.order.findByPk(row.orderId, { transaction: t, lock: t.LOCK.UPDATE })
   // A fully paid pre-order is a recognized sale (stock + journals). Undoing it
   // needs a refund, which this MVP does not offer: refuse instead of leaving
@@ -556,13 +570,14 @@ const cancelInTransaction = async ({ bakery, row, user, reason, idempotencyKey, 
   const collected = rows.reduce((s, r) => s + Number(r.amount), 0)
   // A kept DP stays in the drawer it was paid into; the order leaves the
   // sales lists either way (same convention as laundry: 'void' when money
-  // was collected, else 'cancelled').
+  // was collected, else 'cancelled'). For a store cancellation the DP is not
+  // kept: it becomes a refund-due and serializeOrders exposes it.
   await order.update({ status: collected > 0 ? 'void' : 'cancelled', modifiedBy: user.id }, { transaction: t })
   await db.bakery_status_history.create(
     { tenantId: bakery.tenant.id, bakeryOrderId: row.id, fromStatus: row.processStatus, toStatus: 'CANCELLED', reason, idempotencyKey, createdBy: user.id },
     { transaction: t }
   )
-  await row.update({ processStatus: 'CANCELLED', modifiedBy: user.id }, { transaction: t })
+  await row.update({ processStatus: 'CANCELLED', cancelActor, modifiedBy: user.id }, { transaction: t })
 }
 
 exports.updateStatus = bakeryRoute({ perm: 'bakery.order.manage', store: true }, async ({ bakery, store, user, body, params }) => {
@@ -575,7 +590,7 @@ exports.updateStatus = bakeryRoute({ perm: 'bakery.order.manage', store: true },
     if (!NEXT_STATUSES[from].includes(input.status)) throw invalidTransition(from, input.status)
     if (input.status === 'CANCELLED') {
       if (!input.reason) throw new BakeryError('VALIDATION_FAILED', 'Alasan pembatalan wajib diisi', 400, { field: 'reason' })
-      await cancelInTransaction({ bakery, row, user, reason: input.reason, idempotencyKey: input.idempotencyKey, t })
+      await cancelInTransaction({ bakery, row, user, reason: input.reason, actor: input.actor, idempotencyKey: input.idempotencyKey, t })
       return row.id
     }
     if (input.status === 'PICKED_UP' && row.fulfillmentType !== 'pickup') throw invalidTransition(from, input.status, 'Pesanan ini dikirim, bukan diambil')
@@ -604,7 +619,7 @@ exports.cancelOrder = bakeryRoute({ perm: 'bakery.order.manage', store: true }, 
   const id = await db.sequelize.transaction(async (t) => {
     const row = await loadOrder(bakery, store, params.id, t, true)
     if (row.processStatus === 'CANCELLED' || (await appliedWithKey(row, input.idempotencyKey, t))) return row.id
-    await cancelInTransaction({ bakery, row, user, reason: input.reason, idempotencyKey: input.idempotencyKey, t })
+    await cancelInTransaction({ bakery, row, user, reason: input.reason, actor: input.actor, idempotencyKey: input.idempotencyKey, t })
     return row.id
   })
   return publicOrder(id)

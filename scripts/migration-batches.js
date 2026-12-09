@@ -451,6 +451,18 @@ const E2_BATCHES = Object.freeze({
     // lost. Widening is a no-op once numeric and the model reads DECIMAL, so
     // run B32 BEFORE the merge.
     openGates: []
+  }),
+  B33: deepFreeze({
+    id: 'B33',
+    title: 'bakery_order.cancelActor (who cancelled a pre-order, DR-BKY-11)',
+    expectedCount: 1,
+    migrations: ['20261209000001-bakery-cancel-actor.js'],
+    // VB-03 (V1 vertical gap register §4, DR-BKY-11): a customer cancellation
+    // keeps the DP; a store cancellation must return it. Additive, nullable
+    // column so existing rows and the POS order are untouched; the migration
+    // replays safely. Additive column read by the model, so run B33 BEFORE the
+    // merge.
+    openGates: []
   })
 })
 
@@ -486,7 +498,8 @@ const BATCH_ORDER = Object.freeze([
   'B29',
   'B30',
   'B31',
-  'B32'
+  'B32',
+  'B33'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

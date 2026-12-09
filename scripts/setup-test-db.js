@@ -416,7 +416,12 @@ module.exports = async () => {
     // ownership + vertical profile. Both nullable by contract; no-op on a
     // migrated DB, converges snapshot-built test DBs.
     ['tenant', 'ownerId', 'INTEGER'],
-    ['tenant', 'businessType', 'VARCHAR(20)']
+    ['tenant', 'businessType', 'VARCHAR(20)'],
+    // VB-03 (migration 20261209000001): bakery pre-orders record who
+    // cancelled them (DR-BKY-11). Same precedent as above — the committed
+    // dev-schema.sql snapshot predates the migration, so provision it
+    // idempotently here and enroll it in the catalog contract below.
+    ['bakery_order', 'cancelActor', 'VARCHAR(10)']
   ]
 
   // Phase 34: stock_opname_item's quantity columns are migration-owned
@@ -715,7 +720,11 @@ module.exports = async () => {
     '20261121000001-salon-domain', // batch B26
     '20261124000001-store-tenant-check', // batch B27
     '20261125000001-bakery-domain', // batch B28
-    '20261129000001-waiter-request-number-length' // batch B29
+    '20261129000001-waiter-request-number-length', // batch B29
+    // VB-03: adds bakery_order.cancelActor. Must run after bakery-domain
+    // creates bakery_order (absent from dev-schema.sql), else the R4_COLUMNS
+    // ALTER below silently no-ops and step 3c fails the schema contract.
+    '20261209000001-bakery-cancel-actor'
   ]
   try {
     const { Sequelize } = require('sequelize')
