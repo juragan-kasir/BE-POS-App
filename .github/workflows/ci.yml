@@ -151,19 +151,44 @@ jobs:
       UAT_URL: https://api-bisa-nota.vercel.app
 
     steps:
-      - name: Check VERCEL_TOKEN
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Deploy only when it is safe without a human:
+      # - VERCEL_TOKEN must be set;
+      # - the push must not add or change a migration. The ORM selects every
+      #   model column, so code that expects a column the UAT DB lacks 500s.
+      #   Batches are run on the UAT DB by the owner; until that is confirmed,
+      #   deploy by hand with `/deploy-uat be` (POS-APP skill).
+      - name: Check deploy gate
         id: gate
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
+          ready=true
           if [ -z "$VERCEL_TOKEN" ]; then
             echo "::warning::secret VERCEL_TOKEN belum di-set: deploy UAT dilewati"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
+            ready=false
+          elif [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "::warning::commit sebelumnya ($BEFORE) tidak ada: tidak bisa cek migrasi, deploy UAT dilewati (deploy manual: /deploy-uat be)"
+            ready=false
           else
-            echo "ready=true" >> "$GITHUB_OUTPUT"
+            migrations=$(git diff --name-only "$BEFORE" "$GITHUB_SHA" -- db/migrations)
+            if [ -n "$migrations" ]; then
+              echo "::warning::push ini membawa migrasi: deploy UAT otomatis dilewati. Pastikan batch sudah jalan di DB UAT, lalu deploy manual: /deploy-uat be"
+              {
+                echo "### Deploy UAT dilewati: ada migrasi"
+                echo "Jalankan batch-nya di DB UAT dulu (owner), lalu deploy manual dengan \`/deploy-uat be\`."
+                echo '```'
+                echo "$migrations"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              ready=false
+            fi
           fi
-
-      - name: Checkout repository
-        if: steps.gate.outputs.ready == 'true'
-        uses: actions/checkout@v4
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
 
       - name: Deploy to Vercel (UAT)
         if: steps.gate.outputs.ready == 'true'
