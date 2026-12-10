@@ -130,7 +130,52 @@ jobs:
           DB_DEV_USERNAME: postgres
           DB_DEV_PASSWORD: postgres
 
-# Deploy is NOT performed by GitHub Actions: this backend is shipped via the
-# Vercel Git integration on merge to development. CI here only validates the
-# changes (tests against a real Postgres + lint); see the release runbook in
-# RELEASING.md.
+  # Vercel Git auto-deploy does not fire for this project, so a push to
+  # `development` (= UAT) deploys api-bisa-nota here, only after tests and the
+  # migration chain pass. Production (master → Railway) is NOT touched.
+  # Needs repo secret VERCEL_TOKEN; without it the job is skipped with a warning
+  # (manual fallback: POS-APP .claude/skills/deploy-uat). Migration batches must
+  # already be run on the UAT DB before merge (receipt probe 500 = missing).
+  deploy-uat:
+    name: Deploy UAT (Vercel api-bisa-nota)
+    needs: [test, validate-migrations]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/development'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-uat
+      cancel-in-progress: false
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: team_cCGejI4zGu54dyYCVB8Y47fz
+      VERCEL_PROJECT_ID: prj_6iFa5oetf1DJ4YOb64Lw29iAgRzU
+      UAT_URL: https://api-bisa-nota.vercel.app
+
+    steps:
+      - name: Check VERCEL_TOKEN
+        id: gate
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::warning::secret VERCEL_TOKEN belum di-set: deploy UAT dilewati"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout repository
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/checkout@v4
+
+      - name: Deploy to Vercel (UAT)
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          url=$(npx --yes vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN")
+          echo "deployment: $url" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Probe UAT
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          sleep 15
+          h=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$UAT_URL/health")
+          r=$(curl -s -o /dev/null -m 20 -w '%{http_code}' "$UAT_URL/order/receipt-html/0000")
+          echo "/health $h (harus 200) · /order/receipt-html/0000 $r (harus 404; 500 = migrasi belum jalan di UAT)" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$h" = 200 ] && [ "$r" = 404 ]
