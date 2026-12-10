@@ -1,6 +1,8 @@
 'use strict'
 
+const db = require('../../db/models')
 const { provisionTenantSchema } = require('../validation/platformSchemas')
+const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision } = require('../service/tenantProvisioningService')
 
 const IDEMPOTENCY_KEY_MAX = 255
@@ -50,4 +52,20 @@ async function provisionTenant(req, res) {
   }
 }
 
-module.exports = { provisionTenant }
+// GET /platform/availability?tenantCode=&userName=  (vc01-g3)
+// true = free. Normalized the same way provisioning stores code/userName.
+async function availability(req, res) {
+  const rawCode = typeof req.query.tenantCode === 'string' ? req.query.tenantCode : ''
+  const rawName = typeof req.query.userName === 'string' ? req.query.userName : ''
+  const code = normalizeTenantCode(rawCode)
+  const userName = rawName.trim().toLowerCase()
+
+  const [tenant, user] = await Promise.all([
+    code ? db.tenant.findOne({ where: { code }, paranoid: false }) : null,
+    userName ? db.user.findOne({ where: { userName }, paranoid: false }) : null
+  ])
+
+  return res.status(200).json({ tenantCode: !tenant, userName: !user })
+}
+
+module.exports = { provisionTenant, availability }
