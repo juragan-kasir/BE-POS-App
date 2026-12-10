@@ -28,12 +28,13 @@ let adminToken = null
 let adminUser = null
 const productIds = []
 
-async function makeProduct({ stock = 50, batchQty = null, unitCost = 5000 } = {}) {
+async function makeProduct({ stock = 50, batchQty = null, unitCost = 5000, costPrice = null } = {}) {
   const p = await db.product.create({
     nameProduct: unique('G11_PROD'),
     category: category.id,
     price: 12000,
-    stock
+    stock,
+    ...(costPrice != null ? { costPrice } : {})
   })
   await db.product_store_stock.create({ product: p.id, store: store.id, stock })
   if (batchQty) {
@@ -125,6 +126,15 @@ async function batchTotal(productId) {
 }
 
 const isUnbatchedRestock = (lot) => /unbatched restock/i.test(String(lot.notes || ''))
+
+// The restock lot's cost as both the batch and its per-store stock row carry it.
+async function restockCost(productId) {
+  const [lot] = (await batchLots(productId)).filter(isUnbatchedRestock)
+  const stockRow = await db.product_batch_stock.findOne({
+    where: { batch: lot.id, store: store.id }
+  })
+  return { lot: Number(lot.cost_per_unit), stock: Number(stockRow.unit_cost) }
+}
 
 beforeAll(async () => {
   store = await db.location.create(
@@ -279,5 +289,38 @@ describe('G-11 FIFO batch restoration on return/void', () => {
     expect(await storeStock(product.id)).toBe(50)
     expect(await batchTotal(product.id)).toBe(0)
     expect((await batchLots(product.id)).filter(isUnbatchedRestock)).toHaveLength(0)
+  })
+
+  // Review 2026-12-10: the restock lot used to carry cost 0, so inventory
+  // valuation (inventoryService.calculateValuation) and the average cost
+  // dropped after every return/void. A stocked product's sale is costed at
+  // product.costPrice (itemCostService.resolveProductUnitCosts), so the
+  // units come back at that same cost.
+  test('the restock lot carries the product cost price, not zero (return)', async () => {
+    const product = await makeProduct({ stock: 50, batchQty: 50, unitCost: 5000, costPrice: 4200 })
+    const order = await sell(product.id, 3)
+    const { approved } = await returnAndApprove(order, [
+      { productId: product.id, orderItemId: order.items[0].id, qty: 3 }
+    ])
+    expect(approved.status).toBe(200)
+    expect(await restockCost(product.id)).toEqual({ lot: 4200, stock: 4200 })
+  })
+
+  test('the restock lot carries the product cost price, not zero (void)', async () => {
+    const product = await makeProduct({ stock: 50, batchQty: 50, unitCost: 5000, costPrice: 4200 })
+    const order = await sell(product.id, 2)
+    const voided = await voidOrder(order)
+    expect(voided.status).toBe(200)
+    expect(await restockCost(product.id)).toEqual({ lot: 4200, stock: 4200 })
+  })
+
+  test('without a cost price the restock lot takes the latest received lot cost', async () => {
+    const product = await makeProduct({ stock: 50, batchQty: 50, unitCost: 5000 })
+    const order = await sell(product.id, 2)
+    const { approved } = await returnAndApprove(order, [
+      { productId: product.id, orderItemId: order.items[0].id, qty: 2 }
+    ])
+    expect(approved.status).toBe(200)
+    expect(await restockCost(product.id)).toEqual({ lot: 5000, stock: 5000 })
   })
 })

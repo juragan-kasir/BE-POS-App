@@ -142,6 +142,7 @@ async function restoreUnbatchedStock({
   })
   if (!tracked) return null
 
+  const unitCost = await restockUnitCost({ productId, store, transaction })
   const today = toDateOnly(new Date())
   const ref = referenceType || 'restock'
   const refId = referenceId != null ? referenceId : 'na'
@@ -156,7 +157,7 @@ async function restoreUnbatchedStock({
       status: 'active',
       received_date: today,
       received_quantity: qtyInt,
-      cost_per_unit: 0,
+      cost_per_unit: Math.round(unitCost),
       createdBy: createdBy || null,
       notes:
         `Unbatched restock from ${ref} #${refId}` +
@@ -172,12 +173,42 @@ async function restoreUnbatchedStock({
       quantity: qtyInt,
       reserved_quantity: 0,
       allocated_quantity: 0,
-      unit_cost: 0
+      unit_cost: unitCost
     },
     { transaction }
   )
 
   return batch
+}
+
+// Cost of the units an unbatched restock brings back. A stocked product's
+// sale is costed at product.costPrice (itemCostService.resolveProductUnitCosts),
+// so the units return at that same cost; a cost of 0 would drag inventory
+// valuation and the average cost down after every return/void. Without a cost
+// price, fall back to the latest received (real) lot of this product at this
+// outlet, then 0.
+async function restockUnitCost({ productId, store, transaction }) {
+  const product = await db.product.findByPk(productId, {
+    attributes: ['id', 'costPrice'],
+    transaction
+  })
+  const costPrice = Number(product?.costPrice) || 0
+  if (costPrice > 0) return costPrice
+
+  const lastLot = await db.product_batch.findOne({
+    where: {
+      product: productId,
+      store,
+      batchCode: { [Op.notLike]: 'UNBATCHED-RESTOCK-%' }
+    },
+    attributes: ['id', 'cost_per_unit'],
+    order: [
+      ['received_date', 'DESC'],
+      ['id', 'DESC']
+    ],
+    transaction
+  })
+  return Number(lastLot?.cost_per_unit) || 0
 }
 
 // Mark expired batches (expiryDate < today) as 'expired' and write off their
