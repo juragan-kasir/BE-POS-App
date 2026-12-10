@@ -93,6 +93,30 @@ const STATUS_CAPABILITY = Object.freeze({
 // including 'qr' — so source alone cannot identify the channel.
 const isQrChannelOrder = (order) => order?.source === 'qr' && order?.createdBy == null
 
+// QA F-1 (DR-24 C-04): the pre-transaction "is this outlet archived?" check
+// in each order path is a friendly fast path only. Inside the order
+// transaction take a FOR SHARE lock on the outlet row and re-read its status
+// from that locked row. Archive takes FOR UPDATE on the same row, so either
+// the order commits first (archive then sees it) or the archive commits
+// first and this transaction waits, re-reads `archived` and refuses. Without
+// this the two unlocked check-then-write sequences could interleave and
+// leave an archived outlet holding a brand-new unpaid order.
+const assertStoreAcceptsNewOrders = async (store, transaction) => {
+  if (store === undefined || store === null) return
+  const location = await db.location.findOne({
+    where: { id: store },
+    attributes: ['id', 'status'],
+    transaction,
+    lock: transaction.LOCK.SHARE
+  })
+  if (location && location.status === 'archived') {
+    const err = new Error('This outlet is archived and cannot take new orders')
+    err.statusCode = 409
+    err.code = 'STORE_ARCHIVED'
+    throw err
+  }
+}
+
 // FND-001 (security): escape every untrusted string that is interpolated into
 // the raw-HTML receipt template at the output boundary. The receipt endpoint
 // returns text/html (not React-rendered), so browser-side escaping never
@@ -1728,6 +1752,10 @@ exports.createOrder = async (req, res) => {
     // nothing, so re-running this whole callback from scratch is safe.
     const order = await withDeadlockRetry(() =>
       db.sequelize.transaction(async (t) => {
+      // QA F-1: authoritative archived-outlet check under FOR SHARE before any
+      // write in this order transaction (the check above is a fast path).
+      await assertStoreAcceptsNewOrders(authorizedStore, t)
+
       // Phase 39 — POS dine-in table claim. Authoritative (the pre-check
       // above is a fast path only): lock the table row first, re-check it,
       // and occupy it in this same transaction so the claim commits or
@@ -5271,6 +5299,10 @@ exports.createCustomerOrder = async (req, res) => {
     // or all roll back together, and retry cannot duplicate anything.
     const order = await withDeadlockRetry(() =>
       db.sequelize.transaction(async (t) => {
+      // QA F-1: authoritative archived-outlet check under FOR SHARE before
+      // the order insert (the pre-check above is a fast path only).
+      await assertStoreAcceptsNewOrders(store, t)
+
       // F-05: re-read the table row UNDER A ROW LOCK inside the same
       // transaction that creates the booking, and re-check its status from
       // that fresh, locked value. The earlier status check above is a fast,
@@ -6217,6 +6249,7 @@ exports.createOpenBill = async (req, res) => {
 
     const order = await withDeadlockRetry(() =>
       db.sequelize.transaction(async (t) => {
+        await assertStoreAcceptsNewOrders(store, t)
         await claimTableForOrder({ tableId, store, idempotencyKey, t })
         const created = await Order.create(
           {
@@ -6343,6 +6376,9 @@ const addOrderRound = async ({ req, res, findOrder, present, source, user }) => 
     await withDeadlockRetry(() =>
       db.sequelize.transaction(async (t) => {
         const locked = await Order.findByPk(order.id, { transaction: t, lock: t.LOCK.UPDATE })
+        // QA F-1: adding a round to an order of an outlet archived mid-flight
+        // must be refused, same as creating a new order there.
+        await assertStoreAcceptsNewOrders(locked.store, t)
         assertOpenForRounds(locked)
         const financials = await computeOrderFinancials(locked, t)
         assertNothingCollected({
