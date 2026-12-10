@@ -724,7 +724,10 @@ module.exports = async () => {
     // VB-03: adds bakery_order.cancelActor. Must run after bakery-domain
     // creates bakery_order (absent from dev-schema.sql), else the R4_COLUMNS
     // ALTER below silently no-ops and step 3c fails the schema contract.
-    '20261209000001-bakery-cancel-actor'
+    '20261209000001-bakery-cancel-actor',
+    // VC-01 G1: adds tenant.isDemo and the provisioning_idempotency table.
+    // Both absent from dev-schema.sql, so the guarded up() must run here.
+    '20261210000001-provisioning-foundation'
   ]
   try {
     const { Sequelize } = require('sequelize')

@@ -407,7 +407,7 @@ const publicResult = ({ revocation, ...outcome }, requestId) => ({
 // Membership
 // ---------------------------------------------------------------------------
 
-async function createMembership({ actor, targetUserId, tenantId, role, reason = null, requestId = null } = {}) {
+async function createMembership({ actor, targetUserId, tenantId, role, reason = null, requestId = null, transaction = null } = {}) {
   const act = requireActor(actor)
   assertCapability(act, MEMBERSHIP_ADMIN_ROLES, 'actor may not mutate membership')
   const uid = toId(targetUserId, 'RESOURCE_NOT_FOUND', 'userId', 'target user')
@@ -437,7 +437,7 @@ async function createMembership({ actor, targetUserId, tenantId, role, reason = 
       transaction: t
     })
 
-  const outcome = await inTransaction(async (t) => {
+  const work = async (t) => {
     const row = await lockMembership(uid, tid, t)
     if (!row) {
       // D16: only platform_admin may introduce a previously unrelated user
@@ -468,7 +468,8 @@ async function createMembership({ actor, targetUserId, tenantId, role, reason = 
     await markReactivated(row, t)
     const auditRow = await auditIn(t, 'reactivate', before, snapshot(row), row.id)
     return { membership: snapshot(row), created: false, reactivated: true, noOp: false, auditId: auditRow.id }
-  }, 'userId')
+  }
+  const outcome = transaction ? await work(transaction) : await inTransaction(work, 'userId')
 
   // Grants rely on per-request re-resolution: no session revocation.
   return publicResult(outcome, rid)
