@@ -1518,8 +1518,11 @@ const resolveArchiveTarget = async (req) => {
 
 const readArchiveReason = (req) => (typeof req.body.reason === 'string' ? req.body.reason.trim() : '')
 
-const archivePreconditionFailure = async (storeId) => {
-  const openRegisters = await db.cashRegister.count({ where: { store: storeId, status: 'open' } })
+const archivePreconditionFailure = async (storeId, transaction = null) => {
+  const openRegisters = await db.cashRegister.count({
+    where: { store: storeId, status: 'open' },
+    transaction
+  })
   if (openRegisters > 0) {
     return {
       status: 409,
@@ -1542,7 +1545,7 @@ const archivePreconditionFailure = async (storeId) => {
         AND o."deletedAt" IS NULL
         AND ${unsettledSaleSql('o.')}
         AND o."status" NOT IN ('cancelled', 'void')`,
-    { replacements: { storeId } }
+    { replacements: { storeId }, transaction }
   )
   const unsettledOrders = Number(unsettledRows[0]?.count) || 0
   if (unsettledOrders > 0) {
@@ -1559,7 +1562,8 @@ const archivePreconditionFailure = async (storeId) => {
     where: {
       [Op.or]: [{ fromStore: storeId }, { toStore: storeId }],
       status: { [Op.notIn]: ['received', 'cancelled', 'rejected'] }
-    }
+    },
+    transaction
   })
   if (inTransit > 0) {
     return {
@@ -1589,33 +1593,63 @@ exports.archiveLocationById = async (req, res) => {
       })
     }
 
-    if (location.status === 'archived') {
+    // QA F-1 (DR-24 C-04): the archive precondition and the status change
+    // must be one unit serialized against order creation, otherwise a
+    // concurrent order slips past the "no unsettled orders" check and is
+    // created after the outlet is archived. Locking the location row
+    // FOR UPDATE here makes every order transaction (which takes FOR SHARE
+    // on the same row) wait for this archive to commit, and the precondition
+    // sees an in-flight order that already committed. The audit row is part
+    // of the same transaction so a failed audit rolls the archive back.
+    const outcome = await sequelize.transaction(async (t) => {
+      const locked = await Location.findByPk(location.id, {
+        transaction: t,
+        lock: t.LOCK.UPDATE
+      })
+      if (!locked) return { notFound: true }
+      if (locked.status === 'archived') return { alreadyArchived: true }
+
+      const precondition = await archivePreconditionFailure(locked.id, t)
+      if (precondition) return { precondition }
+
+      const previousStatus = locked.status
+      await locked.update({ status: 'archived', modifiedBy: req.user.id }, { transaction: t })
+
+      await recordAudit({
+        actor: { id: req.user.id, name: req.user.userName },
+        req,
+        action: AUDIT_ACTIONS.STATUS_CHANGE,
+        entity: 'location',
+        entityId: locked.id,
+        storeId: locked.id,
+        result: 'SUCCESS',
+        reason,
+        previousState: { status: previousStatus },
+        newState: { status: 'archived' },
+        metadata: { channel: 'location-management' },
+        transaction: t
+      })
+
+      return { archived: true }
+    })
+
+    if (outcome.notFound) {
+      return res.status(404).json({
+        success: false,
+        code: 'LOCATION_NOT_FOUND',
+        message: 'Location not found'
+      })
+    }
+    if (outcome.alreadyArchived) {
       return res.status(400).json({
         success: false,
         code: 'STORE_ALREADY_ARCHIVED',
         message: 'This outlet is already archived'
       })
     }
-
-    const precondition = await archivePreconditionFailure(location.id)
-    if (precondition) return res.status(precondition.status).json(precondition.body)
-
-    const previousStatus = location.status
-    await location.update({ status: 'archived', modifiedBy: req.user.id })
-
-    await recordAudit({
-      actor: { id: req.user.id, name: req.user.userName },
-      req,
-      action: AUDIT_ACTIONS.STATUS_CHANGE,
-      entity: 'location',
-      entityId: location.id,
-      storeId: location.id,
-      result: 'SUCCESS',
-      reason,
-      previousState: { status: previousStatus },
-      newState: { status: 'archived' },
-      metadata: { channel: 'location-management' }
-    })
+    if (outcome.precondition) {
+      return res.status(outcome.precondition.status).json(outcome.precondition.body)
+    }
 
     return res.status(200).json({
       success: true,
