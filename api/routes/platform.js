@@ -8,11 +8,12 @@ const controller = require('../controller/platform')
 
 const router = express.Router()
 
-// Platform console namespace (VC-01). Identity → resolved context → platform
-// admin gate. Never reachable with a tenant/store scope, so a store-bound
-// super_admin is refused here.
-const gate = [authorization, authorizationContextMiddleware, requirePlatformAdmin]
+// Platform console namespace (VC-01). Every route, current and future, sits
+// behind this router-level gate: identity → resolved context → platform admin
+// gate. A tenant/store scope (including a store-bound super_admin) is refused,
+// so a new platform route cannot be added without the check.
+router.use(authorization, authorizationContextMiddleware, requirePlatformAdmin)
 
-router.post('/tenants/provision', ...gate, controller.provisionTenant)
+router.post('/tenants/provision', controller.provisionTenant)
 
 module.exports = router
