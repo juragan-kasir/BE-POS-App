@@ -101,18 +101,49 @@ async function presentReplay(row) {
   return body
 }
 
+const PROVISION_CONFLICT_CODES = new Set(['TENANT_CODE_TAKEN', 'USERNAME_TAKEN', 'EMAIL_TAKEN'])
+
+function isUniqueViolation(err) {
+  return (
+    err?.name === 'SequelizeUniqueConstraintError' ||
+    (Array.isArray(err?.errors) &&
+      err.errors.some((e) => e?.type === 'unique violation' || e?.validatorKey === 'not_unique'))
+  )
+}
+
+// Sequelize reports the offending column in err.errors[].path, but Postgres
+// puts the index name (e.g. tenant_code_key) in err.parent.constraint while the
+// path may be just 'code'. Collect both so the mapping no longer depends on the
+// field path containing the table name.
+function uniqueTokens(err) {
+  const tokens = []
+  const push = (v) => {
+    if (v) tokens.push(String(v))
+  }
+  push(err?.parent?.constraint)
+  push(err?.original?.constraint)
+  push(err?.constraint)
+  if (Array.isArray(err?.errors)) {
+    for (const e of err.errors) {
+      push(e?.path)
+      push(e?.constraint)
+    }
+  }
+  if (err?.fields && typeof err.fields === 'object') {
+    for (const key of Object.keys(err.fields)) push(key)
+  }
+  return tokens.join(',').toLowerCase()
+}
+
 function mapUniqueError(err) {
-  const fields = []
-  if (Array.isArray(err?.errors)) for (const e of err.errors) if (e?.path) fields.push(String(e.path))
-  if (err?.fields && typeof err.fields === 'object') fields.push(...Object.keys(err.fields))
-  const joined = fields.join(',')
-  if (joined.includes('tenant') && joined.includes('code')) {
+  const joined = uniqueTokens(err)
+  if (joined.includes('tenant_code_key') || (joined.includes('tenant') && joined.includes('code'))) {
     return fail(409, 'TENANT_CODE_TAKEN', { field: 'tenant.code', message: 'Tenant code is already used' })
   }
-  if (joined.includes('userName')) {
+  if (joined.includes('user_username_key') || joined.includes('username')) {
     return fail(409, 'USERNAME_TAKEN', { field: 'owner.userName', message: 'Username is already used' })
   }
-  if (joined.includes('email')) {
+  if (joined.includes('user_email_key') || joined.includes('email')) {
     return fail(409, 'EMAIL_TAKEN', { field: 'owner.email', message: 'Email is already used' })
   }
   return null
@@ -293,6 +324,22 @@ async function provision({ req, actor, idempotencyKey, input }) {
       return { tenant, outlet, owner }
     })
   } catch (err) {
+    // A concurrent request may have committed the same Idempotency-Key while
+    // this one was still running. Any unique violation (or a conflict surfaced
+    // by the in-transaction re-check) must first re-read the key so the loser
+    // replays the winner's result instead of leaking a 500 or a false 409.
+    const conflict = err?.status === 409 && PROVISION_CONFLICT_CODES.has(err?.body?.code)
+    if (isUniqueViolation(err) || conflict) {
+      const raced = await db.provisioningIdempotency.findOne({ where: { idempotencyKey } })
+      if (raced) {
+        if (raced.requestHash !== requestHash) {
+          throw fail(409, 'IDEMPOTENCY_MISMATCH', {
+            message: 'Idempotency-Key was already used with a different payload'
+          })
+        }
+        return { status: 200, body: await presentReplay(raced) }
+      }
+    }
     if (err?.status) throw err
     const mapped = mapUniqueError(err)
     if (mapped) throw mapped
