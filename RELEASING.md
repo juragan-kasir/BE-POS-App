@@ -5,6 +5,12 @@ job removed a fake release gate; the real release flow is the Vercel Git
 integration below (`vercel.json` routes everything to the `@vercel/node`
 serverless entry `api/index.js`).
 
+> **Hosting split.** Vercel (above) is the **UAT** target: `development` →
+> `api-bisa-nota.vercel.app`, serverless. **Production** is a long-lived Node
+> process on **Railway** (`be.juragankasir.com`), released from `master` — not a
+> Vercel Git build. In-process schedulers only run on Railway; the Vercel UAT
+> deployment has none (cron endpoints / lazy paths only).
+
 ## Production schema verification gate (W-01 / W-01.1 — mandatory)
 
 Every production release MUST pass the read-only production-schema verifier

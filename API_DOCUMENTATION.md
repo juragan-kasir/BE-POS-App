@@ -727,6 +727,21 @@ No auth. Returns active locations (for registration dropdown).
 
 ---
 
+### GET `/location/get-location-mine`
+Auth required. Outlets the caller may see, scoped from the session (a store-bound `super_admin` sees their tenant's outlets, staff/kasir only their own, a global `super_admin` sees all). `timezone`/`openingHours` are hidden; `isOpen` and `nextOpenAt` are computed from the store hours.
+
+**Query:** `status` — only the literal `all` includes non-active outlets; anything else (or omitted) returns `active` only.
+
+**Response:**
+```json
+{ "success": true, "message": "Success", "data": [
+  { "id": 1, "store": 1, "name": "Outlet A", "city": "…", "province": "…", "detailLocation": "…", "latitude": "…", "longitude": "…", "status": "active", "isOpen": true, "nextOpenAt": null }
+] }
+```
+Key errors: 401 when the session is missing/invalid; 500 `Internal Server Error` (unexpected).
+
+---
+
 ### GET `/location/get-location-all`
 Auth required (`super_admin` sees all; `admin` is scoped to its own store by the controller).
 
@@ -1702,6 +1717,39 @@ No auth. Returns a printable HTML receipt (invoice settings applied: logo, store
 Key errors: 404 sends HTML `<h1>Order not found</h1>`; 500 sends HTML `<h1>Internal Server Error</h1>`.
 
 ---
+
+### GET `/order/customer-table`
+No auth (customer-facing, QR menu). Looks up a table that belongs to the given store.
+
+**Query:** `store` (integer > 0), `tableId` (integer > 0) — both required.
+
+**Response:**
+```json
+{ "success": true, "message": "Success", "data": { "id": 4, "name": "K3-4" } }
+```
+Key errors: 400 `VALIDATION_ERROR` (missing/non-numeric `store`/`tableId`); 404 `TABLE_NOT_FOUND` (also when the table belongs to another store — not leaked).
+
+---
+
+### POST `/order/:id/payments`
+Generic partial/full payment collection (laundry DP/settlement, open-bill settlement, any outstanding order). Auth `authorization` + `validateStoreAccess` + capability `payment.collect` (`super_admin`/`admin`/`kasir`).
+
+**Path:** `id` — order id (resolved within the caller's store; a foreign order is `404`).
+
+**Body:**
+| Field | Type | Description |
+|-------|------|-------------|
+| `paymentMethod` | string | Required; canonicalized to `CASH\|CARD\|BANK_TRANSFER\|E_WALLET\|QRIS\|POINTS\|OTHER` (aliases like `tunai`, `transfer`, `ewallet` accepted) |
+| `amount` | number | Required; `> 0` and `≤ outstanding`, else `422 INVALID_AMOUNT` |
+| `cashAmount` / `changeAmount` | number | Cash only; if either is supplied both are required (`cashReceived ≥ amountDue`, `cashReceived − changeGiven === amountDue`) |
+| `referenceNumber` | string \| null | Required for non-cash methods; unique per store+method for card/transfer/e-wallet/QRIS |
+| `idempotencyKey` | string | Required (1–255); a replay on `(order, idempotencyKey)` returns the current order without a new ledger row |
+| `expectedOutstanding` | integer | Optional guard: must equal the ledger outstanding, else `409 OUTSTANDING_CHANGED` |
+| `store` | number | Optional for a global `super_admin`; must match the caller's store otherwise |
+
+**Response (200):** `{ "success": true, "data": <full order> }` (`items`, `transactions`, `table`).
+
+Key errors: 404 `NOT_FOUND`; 409 `ALREADY_PAID` / `OUTSTANDING_CHANGED` / `DUPLICATE_REFERENCE` / `REGISTER_STATE_CHANGED`; 422 `INVALID_AMOUNT` / `PAYMENT_METHOD_REQUIRED` / `INVALID_PAYMENT_METHOD` / `REFERENCE_REQUIRED` / `REGISTER_REQUIRED`; 403 capability / store scope.
 
 ---
 
@@ -6874,6 +6922,27 @@ Key errors: 404 `RESOURCE_NOT_FOUND`; 409 `TENANT_HAS_STORES` (move or delete it
 
 ---
 
+## Onboarding
+
+Self-service tenant onboarding for an owner (distinct from the platform `## Tenants` routes, which use `tenant.manage`). Mounted at `/onboarding`; the route is `404` while the owner-V2 authorization flag is off.
+
+### POST `/onboarding/tenants`
+Auth required (`authorization` + canonical context). Admission is decided by the onboarding service: an eligible owner account (not a platform actor, no existing business, at most 3 tenants per 24 hours). Creates the tenant, an `owner` membership and selects it in the session, all in one transaction.
+
+**Body:**
+| Field | Type | Description |
+|-------|------|-------------|
+| `code` | string | Required; normalized to lowercase, `^[a-z0-9](?:[a-z0-9-]{0,48}[a-z0-9])?$` |
+| `name` | string | Required (1–150); trimmed, inner whitespace collapsed |
+| `businessType` | string | Optional, default `fnb`; `fnb\|retail\|laundry\|salon\|bakery` |
+
+**Response (201):**
+```json
+{ "success": true, "message": "Tenant created",
+  "data": { "id": 1, "code": "toko-baru", "name": "Toko Baru", "businessType": "fnb", "ownerId": 7 } }
+```
+Key errors: 400 `INVALID_CODE` / `INVALID_NAME` / `INVALID_BUSINESS_TYPE`; 401 `UNAUTHENTICATED` / `INELIGIBLE_ACCOUNT`; 403 `FORBIDDEN`; 404 `NOT_FOUND` (flag off); 409 `TENANT_CODE_TAKEN`; 429 `TENANT_CREATE_RATE_LIMITED`.
+
 ---
 
 ## Assignments
@@ -8773,6 +8842,79 @@ Disconnects the store's Telegram assistant. **Response:** `{ "success": true, "m
 
 ---
 
+## Laundry
+
+Laundry vertical for FE-LAUNDRY-App. Every route is under `/laundry` and chains `authorization` + `validateStoreAccess`: the caller must hold a live session (Bearer header or cookie; a cookie-authenticated write needs an allowed Origin, else `403 CSRF_ORIGIN_REJECTED`) and is pinned to its outlet (`super_admin` may pass `?store=`/`body.store`; a mismatch is `400`/`401`). Handlers that touch outlet pricing/config also call `ensureLaundryStore`, refusing `404 STORE_NOT_FOUND` or `400 NOT_LAUNDRY_STORE` unless `location.businessType === 'laundry'`. The order lifecycle is `RECEIVED → WASHING → IRONING → READY → PICKED_UP`, cancellable from `RECEIVED`/`WASHING`/`IRONING`/`READY`; `PICKED_UP` and `CANCELLED` are terminal and only reachable through the dedicated `/pickup` and `/cancel` routes. `POST /laundry/order` and `POST /laundry/order/:id/cancel` are idempotent by `idempotencyKey` (replay → `200`); a remaining balance can be settled through the shared `POST /order/:id/payments` (also keyed). Money is integer rupiah, order numbers are `ORD-<storeId>-<YYMMDD>-<seq4>`, ids are numeric, and responses wrap the payload as `{ success, data }`.
+
+### Turnaround
+| Route | Request | Success | Notes / errors |
+|-------|---------|---------|----------------|
+| GET `/laundry/turnaround` | — | `200 { success, data: Turnaround[] }` (default first, then shortest) | Outlet from the session / `?store=`. |
+| POST `/laundry/turnaround` | `name` (1–150), `durationHours` (default 72), `surchargeType` `none\|percent\|fixed`, `surchargeValue`, `isDefault`, `status` `active\|inactive` | `201 { success, data }` | `isDefault:true` clears the other defaults. `404 STORE_NOT_FOUND`, `400 NOT_LAUNDRY_STORE`. |
+| PUT `/laundry/turnaround/:id` | Any create field (partial) | `200 { success, data }` | `404` when the row is not in the outlet. |
+| DELETE `/laundry/turnaround/:id` | — | `200 { success:true }` | `404` when not found. |
+
+### Quote and order
+| Route | Request | Success | Notes / errors |
+|-------|---------|---------|----------------|
+| POST `/laundry/quote` | `items[]` (`product`, `quantity` ≥ 0 up to 3 decimals, `price?`, `expectedPrice?`, `notes?`, `modifiers?`), `orderType` `full\|self` (default `full`), `turnaroundId?`, `customerId?`, `promoCode?`, `manualDiscount?` (`amount`, `reason`) | `200 { success, data:{ lines, subtotal, surcharge, discountAmount, discounts, promoCampaignId, promoCampaignName, promoError, promoErrorCode, total, hppTotal, pieceRequired, dueAt, turnaroundId } }` | `400 PRODUCT_NOT_FOUND` / `NOT_LAUNDRY_SERVICE` / `INVALID_SERVICE_CONFIG`; `409 PRICE_CHANGED` (`mismatches[]`); `422 MANUAL_DISCOUNT_REASON_REQUIRED`. |
+| POST `/laundry/order` | Quote fields plus `customerName?`, `customerPhone?`, `pieceCount?`, `conditionTags?`, `conditionNote?`, `note?`, `paymentMethod?`, `paymentAmount?`, `cashAmount?`, `changeAmount?`, `referenceNumber?`, `expectedTotal?`, **`idempotencyKey` (required)** | `201 { success, data:<full order> }`; same-key replay `200 { success, message:'Duplicate request', data }` | `422 IDEMPOTENCY_KEY_REQUIRED`; `400 PIECE_COUNT_REQUIRED` (kiloan, non-self); `422 SELF_PAYMENT_REQUIRED` / `OVERPAYMENT` / `PAYMENT_METHOD_REQUIRED`; `409 PRICE_CHANGED`. |
+| GET `/laundry/order` | `processStatus?`, `q?` (order number / customer name / phone), `page?`, `limit?` (default 50) | `200 { success, data: Order[], pagination }` | — |
+| GET `/laundry/order/:id` | — | `200 { success, data:<full order> }` | `404 Order not found`. |
+| PATCH `/laundry/order/:id/status` | `toStatus` (`RECEIVED\|WASHING\|IRONING\|READY\|PICKED_UP\|CANCELLED`), `reason?`, `rackCode?` | `200 { success, data:<laundry row> }` | `PICKED_UP`/`CANCELLED` must use their own routes: `409 USE_PICKUP_ENDPOINT` / `USE_CANCEL_ENDPOINT`; terminal order `409 ORDER_CLOSED`; a non-admin skipping a step `403 INVALID_TRANSITION` (admin/super_admin may override with `reason`). |
+| POST `/laundry/order/:id/pickup` | `pickupPieceCount`, `pickupNote?` | `200 { success, data:<laundry row, PICKED_UP> }` | `409 OUTSTANDING_PAYMENT` while there is an unpaid balance and the customer is not credit. |
+| POST `/laundry/order/:id/cancel` | `reason` (required), `refundAmount?`, `refundMethod?`, `referenceNumber?`, `approverPin?`, `idempotencyKey?` | `200 { success, data:<full order> }`; key replay returns the order | `403 INVALID_TRANSITION`; `422 REFUND_EXCEEDS_PAID`; past `RECEIVED`: `422 OWNER_PIN_NOT_SET` / `403 INVALID_OWNER_PIN`; `422 PAYMENT_METHOD_REQUIRED` when a refund needs a method. |
+| GET `/laundry/order/:id/wa-text` | `type?` `receipt\|ready\|reminder` (default `receipt`) | `200 { success, data:{ text, waUrl } }` | Phone normalized to `62…`. |
+
+### Report
+`GET /laundry/report` (no body/query) returns the outlet dashboard in the outlet's `timezone`.
+
+**Response (200):**
+```json
+{ "success": true, "data": {
+  "summary": { "todayOrders": 0, "todayKg": 0, "todayPayments": 0, "todayRefunds": 0, "todaySelf": 0, "todaySelfOmzet": 0, "unpaidCount": 0, "unpaidAmount": 0, "readyCount": 0 },
+  "daily": [{ "date": "2026-01-01", "orders": 0, "kg": 0, "omzet": 0, "refunds": 0 }],
+  "perService": [{ "serviceId": 1, "name": "Cuci Kering", "unit": "kg", "qty": 0, "omzet": 0 }],
+  "notPickedUp": [], "unpaid": []
+} }
+```
+
+---
+
+## Bakery
+
+Bakery and pre-order vertical for FE-BAKERY-App. Every `/bakery/*` route first passes `authorization` and then a bakery guard that resolves a **bakery tenant** (`tenant.businessType === 'bakery'`, else `403 FORBIDDEN`) and the caller's outlet scope (`?store=` or `body.store`; an owner sees every outlet, other roles only their own, and a single-outlet caller is used by default). A pre-order is a POS `order` (+ `order_item`/`transaction`) plus a `bakery_order` row with the schedule and fulfillment (`pickup`/`delivery`). Process status: `PENDING_CONFIRMATION → CONFIRMED → IN_PRODUCTION → READY → PICKED_UP|DELIVERED`, or `CANCELLED`; goods handover (`PICKED_UP`/`DELIVERED`) requires zero outstanding payment. Permissions map from `roleType` (`owner` all; `admin` all except `outlet.manage`/`settings.manage`; `kasir` order/catalog/member/report reads + `pos.sell`, `refund.request`, `bakery.production.read`; `staff` read-only). Responses use ids as strings and order numbers `ORD-<storeId>-<YYMMDD>-<seq4>`. Idempotency keys are JSON fields (never a header): create-order replays on `(store, idempotencyKey)` with a payload hash (`200`, or `409 IDEMPOTENCY_CONFLICT` on a different body); status/cancel replay on `(bakeryOrderId, idempotencyKey)`; **payment replay is keyed by `(order, idempotencyKey)` only, without comparing amount/method**.
+
+### Context, settings and stores
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| GET `/bakery/context` | any bakery actor | — | `200 { tenant{id,name,settings}, user{id,name,email}, canonicalRole, permissions, stores[], onboardingRequired, staffUserId }`; `403 FORBIDDEN` (not a bakery tenant). |
+| PATCH `/bakery/settings` | `settings.manage` | `leadTimeMinutes` (0–43200), `pickupOpen`/`pickupClose` (`HH:mm`), `deliveryEnabled`, `waNoteTemplate`/`waReadyTemplate`/`waReminderTemplate` (≤ 1000) | `200 { id, name, settings }`; `400 VALIDATION_FAILED` (also when `pickupClose ≤ pickupOpen`). |
+| POST `/bakery/stores` | `outlet.manage` (owner) | `name` (2–120), `timezone` (`Asia/Jakarta\|Makassar\|Jayapura`), `address?` (≤255), `phone?` (≤30), `active?` | `201 store`; `409 VALIDATION_FAILED` `details.field=name` on a duplicate outlet name. |
+| PATCH `/bakery/stores/:id` | `outlet.manage` (owner) | Full store body (same required fields as create) | `200 store`; `404 NOT_FOUND`, `409` name clash. |
+
+### Members, products and orders
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| GET `/bakery/members?q=` | `member.read` | `q` (≤60) over name/phone | `200 { data: [{ id, name, phone, email }] }` (active, max 50). |
+| GET `/bakery/products?store=` | `catalog.read` | `store` (required when >1 outlet) | `200 { data: [{ id, name, price, unit, active, hasRecipe }] }` (outlet-assigned, active). |
+| GET `/bakery/orders` | `bakery.order.read` | `from`/`to` (`YYYY-MM-DD`, outlet-local), `status?`, `q?` (≤100) | `200 { data: BakeryOrder[] }` (max 500). |
+| POST `/bakery/orders` | `bakery.order.manage` | `idempotencyKey` (8–100), `customerName` (1–120), `customerPhone?`, `fulfillmentType` (`pickup\|delivery`), `scheduledAt` (ISO with offset), `deliveryAddress?` (required for delivery), `deliveryNote?`, `customerNote?`, `adminNote?`, `items[]` (`productId`, `qty` > 0, `note?`), `memberId?`, `dpAmount?`, `dpMethod?` (`cash\|qris\|transfer\|card\|other`, required when `dpAmount>0`), `dpNote?` | `201 BakeryOrder`; same key+body `200` replay, different body `409 IDEMPOTENCY_CONFLICT`. `400` delivery disabled / missing address / DP method / `dpAmount>subtotal`; `404` product/member. |
+| GET `/bakery/orders/:id` | `bakery.order.read` | — | `200 BakeryOrder`; `404 NOT_FOUND`. |
+| PATCH `/bakery/orders/:id/status` | `bakery.order.manage` | `status`, `reason?` (required when `CANCELLED`), `actor?` (`customer\|store`), `idempotencyKey` (8–100) | `200 BakeryOrder`; `409 INVALID_BAKERY_STATUS_TRANSITION` (also wrong fulfillment, or cancelling a paid order); `400` missing reason; `409 PAYMENT_REQUIRED` (`remainingAmount`) when the order is not fully paid. |
+| POST `/bakery/orders/:id/payments` | `bakery.order.manage` or `pos.sell` | `amount` (int ≥1), `method` (`cash\|qris\|transfer\|card\|other`), `note?` (≤200; **required** as the reference for a non-cash method), `idempotencyKey` (8–100) | `200 BakeryOrder`; `409 ALREADY_PAID`, `422 INVALID_AMOUNT` / `PAYMENT_METHOD_REQUIRED` / `REFERENCE_REQUIRED` / `IDEMPOTENCY_KEY_REQUIRED`, `422 REGISTER_REQUIRED` (cash without an open register). |
+| POST `/bakery/orders/:id/cancel` | `bakery.order.manage` | `reason` (1–300), `actor?` (`customer\|store`), `idempotencyKey` (8–100) | `200 BakeryOrder` (an already-cancelled order or applied key is a `200` no-op); `409 INVALID_BAKERY_STATUS_TRANSITION` (finished/paid); a store cancel marks the DP refund-due and voids/cancels the POS order. |
+| GET `/bakery/orders/:id/wa-text` | `bakery.order.read` | `template?` `note\|ready\|reminder` | `200 { template, text, phone, waUrl }`. |
+
+### Calendar, production and dashboard
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| GET `/bakery/calendar` | `bakery.order.read` | `from`,`to` (`YYYY-MM-DD`, required, ≤62 days) | `200 { data: [{ id, orderNo, customerName, fulfillmentType, scheduledAt, processStatus, paymentStatus, total, remainingAmount, itemCount }] }`. |
+| GET `/bakery/production-plan?date=` | `bakery.production.read` | `date?` (default outlet-local today) | `200 { date, storeId, items:[{ productId, productName, unit, orderedQty, orderCount, hasRecipe, materials:[{ ingredientId, name, qty, unit }] }], generatedAt }`; cancelled orders excluded, BOM exploded by ordered/yield. |
+| GET `/bakery/dashboard?date=` | `bakery.order.read` | `date?` | `200 { date, totalOrders, dueToday, overdue, unpaidOrDp, readyCount }`. |
+
+---
+
 ## Salon
 
 Salon & barbershop vertical for FE-SALON-App (plan `SALON-BARBERSHOP-PLAN.md` §3, rules `docs/product/salon/SALON-BA.md`). Only users of a tenant with `businessType: 'salon'` may call `/salon/*`. Every route resolves the salon tenant and the caller's outlets from the session, never from input (BR-SLN-020). Errors use the contract body `{ "code": "…", "message": "…", "details"?: {…} }` with codes from FE-SALON `ERROR_CODES`, for example `FORBIDDEN`, `VALIDATION_FAILED` (400, `details.issues[]`), `SLOT_TAKEN` and `INVALID_TRANSITION`. An unexpected failure is `500 INTERNAL_ERROR`.
@@ -8853,13 +8995,13 @@ Request bodies are validated with `api/validation/salonSchemas.js`, a port of FE
 | DELETE `/salon/work-shifts/:id?store=` | `shift.manage` | Soft delete. |
 
 ### Customers
-Salon customers are `member` rows, listed per tenant (no `?store=`). Each row is still stored on an outlet: `?store=`, else the actor's only outlet, else the first one. The phone is stored E.164 and returned as `08…`, and it must be unique in the tenant. `tier` comes from `totalSpent` (≥ Rp1 jt silver, ≥ Rp3 jt gold; BR-SLN-019). `visitCount`, `lastVisitAt` and `totalSpent` come from paid salon orders, so they stay 0 until checkout ships (S2-a).
+Salon customers are `member` rows, listed per tenant (no `?store=`). Each row is still stored on an outlet: `?store=`, else the actor's only outlet, else the first one. The phone is stored E.164 and returned as `08…`, and it must be unique in the tenant. `tier` comes from `totalSpent` (≥ Rp1 jt silver, ≥ Rp3 jt gold; BR-SLN-019). `visitCount`, `lastVisitAt` and `totalSpent` come from paid salon orders (S2 checkout writes them).
 
 | Route | Permission | Notes |
 |---|---|---|
 | GET `/salon/customers?q=` | `member.read` | Matches the name (case-insensitive) or ≥ 3 phone digits. At most 100 rows. |
 | POST / PATCH `/salon/customers[/:id]` | `member.manage` | Body `{ name, phone, notes }`. `409 DUPLICATE` for a phone already in the tenant, or a name already used at the same outlet (`details.field`). |
-| GET `/salon/customers/:id/history` | `member.read` | `{ appointments (latest 50), orders }`. `orders` is `[]` until S2-a. |
+| GET `/salon/customers/:id/history` | `member.read` | `{ appointments (latest 50), orders }`. `orders` is `[]` for now (checkout is shipped; this endpoint does not read orders yet). |
 
 ### Schedule (`?store=` required)
 Instants are UTC; dates, weekdays and opening hours use the outlet's `timezone` (BR-SLN-001). A block is the sum of duration + buffer over the services, with the staff skill's `durationOverride` applied. The buffer is blocked time too (BR-SLN-002). The price per line is `priceOverride ?? levelPrices[level] ?? basePrice`. It is locked at booking and re-locked on reschedule (BR-SLN-005).
@@ -8877,6 +9019,76 @@ Instants are UTC; dates, weekdays and opening hours use the outlet's `timezone` 
 **Double booking.** The exclusion constraint `salon_appointment_item_no_double_booking` (staff × time range, only while the status is booked / confirmed / checked_in / in_service) decides races. Of N parallel bookings for one slot, exactly one succeeds; the rest get `409 SLOT_TAKEN`.
 
 **Deposit (BR-SLN-009).** `depositAmount > 0` requires `depositMethod` (`400`). A cash deposit requires an open cash register at the outlet (`409 SHIFT_CLOSED`) and is attributed to it (`depositCashRegisterId`). The deposit is `held` until checkout. A no-show or cancellation marks it `forfeited`.
+
+### Shift (cash drawer)
+`Shift` fields: `id, store, userName, openedAt, openingCash, closedAt, countedCash, expectedCash, variance, cashSales, nonCashSales, refunds, depositCash, orderCount, status ("open"|"closed")`; the closing figures are `null` while open and re-read from the ledger on close.
+
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| GET `/salon/shift/current?store=` | `pos.sell` | — | `200 { shift: Shift\|null }`. |
+| GET `/salon/shifts?store=` | `shift.manage` or `report.read` | — | `200 { data: Shift[] }` (latest 30). |
+| POST `/salon/shift/open?store=` | `shift.manage` | `{ openingCash }` | `201 Shift`; `409 SHIFT_ALREADY_OPEN` (one open drawer per outlet). |
+| POST `/salon/shift/close?store=` | `shift.manage` | `{ countedCash }` | `200 Shift` (blind count sets `expectedCash`, `variance`, `cashSalesReceived`, `cashRefundsTotal`); `409 SHIFT_CLOSED` when none is open. |
+
+### Checkout and orders
+`Order` fields: `id, number, store, appointmentId, memberId, customerName, cashierName, quote, payments[{ method, amount, tendered, reference, change }], status, createdAt, refund { at, reason, by, amount }|null`. The booking deposit is not part of `payments` and is not refunded.
+
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| POST `/salon/checkout/quote?store=` | `pos.sell` | `{ appointmentId (Id\|null), extras[{ productId, qty 1–99, staffId }] (≤30), tip{ amount, staffId }, discount (none\|percent\|amount) }` | `200 Quote { lines[]{ key, kind, refId, name, staffId, qty, unitPrice, gross, discount, net, commission }, subtotal, discountTotal, tipTotal, total, depositPaid, due, pointsEarned }`; `400` (e.g. tip without staff), `404` (booking/staff/product). |
+| POST `/salon/checkout?store=` | `pos.sell` | Quote input plus `payments[{ method cash\|qris\|transfer\|card, amount, tendered, reference }]` (≤4), `customerName`, `memberId`, `idempotencyKey` (8–100) | `201 Order`; same key+payload `200` with `Idempotent-Replay: true`, different payload `409 IDEMPOTENCY_MISMATCH`. `409 SHIFT_CLOSED` / `ALREADY_PAID` / `NOT_COMPLETED` / `INSUFFICIENT_STOCK` / `PAYMENT_MISMATCH`, `422 REFERENCE_REQUIRED`. |
+| GET `/salon/orders?store=&date=` | `pos.sell` or `report.read` | `date?` (default outlet-local today) | `200 { data: Order[] }`. |
+| POST `/salon/orders/:id/refund?store=` | `pos.sell` **and** (`pos.refund` or the outlet owner PIN) | `{ reason (5–200), ownerPin (4–6 digits \| null) }` | `200 Order` (`status:"refunded"`); `409 ALREADY_PAID` / `SHIFT_CLOSED`; `422 OWNER_PIN_NOT_SET`, `429 OWNER_PIN_LOCKED`, `403 OWNER_PIN_INVALID`. |
+
+### Queue
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| GET `/salon/queue?store=` | `appointment.read` | — | `200 Board { businessDate, tickets[], staffFreeAt[] }`. |
+| POST `/salon/queue?store=` | `appointment.manage` | `{ customerName, customerPhone, memberId, serviceIds (1–6), preferredStaffId, idempotencyKey }` | `201 Board`; key replay `200` `Idempotent-Replay`, `409 IDEMPOTENCY_MISMATCH`, `409 STAFF_NOT_SKILLED`. |
+| POST `/salon/queue/:id/call?store=` | `appointment.manage` | `{ staffId? }` | `200 Board`; `409 INVALID_TRANSITION` (not waiting), `409 SLOT_TAKEN` (no free staff / clash). |
+| POST `/salon/queue/:id/skip?store=` | `appointment.manage` | — | `200 Board`; `409 INVALID_TRANSITION`. |
+
+A ticket shows as `done` once its appointment is completed / paid / cancelled / no-show.
+
+### Reports
+Every route takes an optional `?store=` (omitted = every visible outlet) and **required** `from`/`to` ISO dates; a range over 92 days is `400 VALIDATION_FAILED`.
+
+| Route | Permission | Success (200) |
+|-------|-----------|---------------|
+| GET `/salon/reports/revenue?from=&to=&store=` | `report.read` | `{ gross, discount, tips, net, refunds, depositForfeited, orderCount, byService[], byStaff[], byDay[], byMethod[] }`. |
+| GET `/salon/reports/commission?from=&to=&store=` | `report.read` or `commission.read` (a stylist sees only their row) | `{ rows:[{ staffId, name, earned, reversed, tips, net }], total }`. |
+| GET `/salon/reports/occupancy?from=&to=&store=` | `report.read` | `{ rows:[{ staffId, name, availableMin, bookedMin, rate }] }`. |
+| GET `/salon/reports/no-show?from=&to=&store=` | `report.read` | `{ total, noShow, cancelled, rate, newCustomers, returningCustomers }`. |
+
+### Me (stylist app)
+These resolve the caller's own staff profile; a non-staff account gets `404 NOT_FOUND`.
+
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| GET `/salon/me/schedule?date=` | `appointment.read` | `date?` | `200 { staff, appointments[] }`. |
+| GET `/salon/me/commission?from=&to=` | `commission.read` | `from`,`to` (required, ≤62 days) | `200 { rows:[{ id, orderId, orderNumber, lineKey, staffId, kind, name, amount, status, createdAt }], earned, reversed, net }`. |
+| GET `/salon/me/attendance?date=` | `appointment.read` | `date?` | `200 { date, rows:[{ id, store, staffId, shiftId, date, type, at, latitude, longitude, accuracy, note }] }`. |
+| POST `/salon/me/attendance` | `appointment.read` | `{ store, shiftId, type check_in\|check_out, latitude, longitude, accuracy, note?, idempotencyKey }` | `201 Attendance`; key replay `200` `Idempotent-Replay`; `403` (wrong outlet / not on shift), `400` (bad coord / outside radius / shift not today), `409 DUPLICATE` / `INVALID_TRANSITION` / `IDEMPOTENCY_MISMATCH`. |
+| GET `/salon/me/shift-swaps?from=&to=` | `appointment.read` | `from?`,`to?` | `200 { data: ShiftSwap[] }` (max 200). |
+| GET `/salon/me/shift-swaps/candidates?from=&to=` | `appointment.read` | `from?` (default today), `to?` (default `from+7`, ≤62 days) | `200 { shifts: WorkShift[], staff:[{ id, name, position, colorTag }] }`. |
+| POST `/salon/me/shift-swaps` | `appointment.read` | `{ requesterShiftId, targetShiftId, targetId, date, note?, idempotencyKey }` | `201 ShiftSwap`; replay `200`, `409 IDEMPOTENCY_MISMATCH`; `400` (self / same shift / weekly-multi-day / dates differ / past), `409 DUPLICATE` (already on both / pending exists). |
+| POST `/salon/me/shift-swaps/:id/cancel` | `appointment.read` | — | `200 ShiftSwap`; `403` (not the requester), `409 INVALID_TRANSITION`. |
+
+`ShiftSwap` fields: `id, store, date, requesterId, requesterName, targetId, targetName, requesterShiftId, targetShiftId, requesterShift, targetShift, note, status (pending\|approved\|rejected\|cancelled), createdAt, decidedAt, decidedBy` (`expired` is surfaced as `cancelled`).
+
+### Shift-swap management
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| GET `/salon/shift-swaps?store=&status=` | `shift.manage` | `status?` | `200 { data: ShiftSwap[] }` (max 200). |
+| PATCH `/salon/shift-swaps/:id?store=` | `shift.manage` | `{ decision: approved\|rejected }` | `200 ShiftSwap` (approving swaps the two employees in the shift); `409 INVALID_TRANSITION` (not pending / shift changed / employee moved), `409 SLOT_TAKEN` (clash at the target time). |
+
+### Owner PIN
+The owner PIN is per outlet and approves a cashier refund (BR-SLN-015).
+
+| Route | Permission | Request | Success / errors |
+|-------|-----------|---------|------------------|
+| PUT `/salon/stores/:id/owner-pin` | `outlet.manage` (owner) | `{ pin }` (4–6 digits, not all-same, not a straight run) | `200 Store` with `hasOwnerPin:true` (only the hash is stored); `400 VALIDATION_FAILED` (bad/guessable PIN), `404`. |
+| DELETE `/salon/stores/:id/owner-pin` | `outlet.manage` (owner) | — | `200 Store` with `hasOwnerPin:false`. Five wrong attempts lock the PIN for 15 minutes (`429 OWNER_PIN_LOCKED`). |
 
 ---
 
@@ -8906,4 +9118,4 @@ Auth required (`super_admin`, `admin`, `kasir`) + private-network guard + rate l
 
 ---
 
-**Total: 544 route handlers across 77 route modules, plus 3 inline routes in `api/index.js` (547 HTTP routes total).**
+**Total: 650 route registrations across 82 route modules, plus 4 inline routes in `api/index.js` (654 HTTP routes). A registration inside a loop (e.g. the six `/salon/appointments/:id/{transition}` routes) expands to several HTTP routes, so the live count is slightly higher.**
