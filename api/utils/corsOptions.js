@@ -67,6 +67,7 @@ const corsOptions = {
   allowedHeaders: [
     'Content-Type',
     'Authorization',
+    'Idempotency-Key',
     'X-Requested-With',
     'Accept',
     'Accept-Language',
