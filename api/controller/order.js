@@ -4594,7 +4594,7 @@ exports.getCustomerMenu = async (req, res) => {
     // A QR pointing at an outlet that does not exist, was deleted or was
     // deactivated is "not recognised" (BISA maps 404 → its QR screen), not an
     // empty menu. Draft outlets keep serving, as before.
-    const outlet = await db.location.findByPk(storeId, { attributes: ['id', 'status'] })
+    const outlet = await db.location.findByPk(storeId, { attributes: ['id', 'status', 'tenantId'] })
     if (!outlet || outlet.status === 'inactive') {
       return res.status(404).json({ message: 'Store not found', code: 'STORE_NOT_FOUND' })
     }
@@ -4616,9 +4616,14 @@ exports.getCustomerMenu = async (req, res) => {
       const categoryStoreSub = db.sequelize.literal(
         `EXISTS (SELECT 1 FROM category_store WHERE category = "category".id AND store = ${storeId} AND "deletedAt" IS NULL)`
       )
-      const categoryUnassignedSub = db.sequelize.literal(
-        `NOT EXISTS (SELECT 1 FROM category_store WHERE category = "category".id AND "deletedAt" IS NULL)`
-      )
+      // E-29: an unassigned category belongs to the outlet's tenant, so the
+      // public menu of outlet A never shows tenant B's unassigned category.
+      // A tenant-less outlet keeps seeing tenant-less unassigned categories.
+      const unassigned = `NOT EXISTS (SELECT 1 FROM category_store WHERE category = "category".id AND "deletedAt" IS NULL)`
+      const tenantCondition = outlet.tenantId == null
+        ? `"category"."tenantId" IS NULL`
+        : `"category"."tenantId" = ${Number(outlet.tenantId)}`
+      const categoryUnassignedSub = db.sequelize.literal(`(${unassigned} AND ${tenantCondition})`)
       categoryWhere[Op.or] = [categoryStoreSub, categoryUnassignedSub]
     }
 
