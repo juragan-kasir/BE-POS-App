@@ -10,7 +10,7 @@ const {
 } = require('../../utils/cloudinaryStorage')
 const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
-const { relatedStoreInclude } = require('../../utils/tenantScope')
+const { relatedStoreInclude, storesTenantIds } = require('../../utils/tenantScope')
 const { authorizedStoreIds } = require('../../utils/storeValidation')
 const { findScopedNameConflict } = require('../service/scopedNameConflict')
 
@@ -134,10 +134,22 @@ const getCategoryStoreSubQuery = (storeIds) => {
   )
 }
 
-const getUnassignedCategorySubQuery = () => {
-  return db.sequelize.literal(
-    `NOT EXISTS (SELECT 1 FROM category_store WHERE category = "category".id AND "deletedAt" IS NULL)`
-  )
+const getUnassignedCategorySubQuery = (tenantIds) => {
+  const notAssigned = `NOT EXISTS (SELECT 1 FROM category_store WHERE category = "category".id AND "deletedAt" IS NULL)`
+  // E-29: an "unassigned" category (no category_store row) still carries an
+  // owning tenant once it was ever assigned (category_store adoptTenant) or
+  // was created by a tenant-scoped path (salon categoryFor). Without this
+  // tenant condition a store-bound owner would see every tenant's unassigned
+  // category. tenantIds === null means a global caller: unrestricted.
+  if (!tenantIds) return db.sequelize.literal(notAssigned)
+  const owned = tenantIds
+    .filter((id) => Number.isInteger(Number(id)) && Number(id) > 0)
+    .map((id) => Number(id))
+  const parts = []
+  if (owned.length > 0) parts.push(`"category"."tenantId" IN (${owned.join(',')})`)
+  if (tenantIds.some((id) => id == null)) parts.push(`"category"."tenantId" IS NULL`)
+  if (parts.length === 0) parts.push('1 = 0')
+  return db.sequelize.literal(`(${notAssigned} AND (${parts.join(' OR ')}))`)
 }
 
 // Get Category By Id
@@ -239,9 +251,10 @@ exports.getAllCategoryInTable = async (req, res) => {
         // unassigned. Global super_admin (empty scope) is unrestricted.
         const isSuperAdmin = req.user?.roleType === 'super_admin'
         if (isSuperAdmin) {
+          const tenantIds = await storesTenantIds(scopeIds)
           const storeOr = [
             getCategoryStoreSubQuery(scopeIds),
-            getUnassignedCategorySubQuery()
+            getUnassignedCategorySubQuery(tenantIds)
           ]
           whereClause[Op.or] = storeOr
           statsWhere = { [Op.or]: storeOr }
@@ -255,7 +268,13 @@ exports.getAllCategoryInTable = async (req, res) => {
     if (search) {
       const searchClause = [
         { name: { [Op.iLike]: `%${search}%` } },
-        { idCategory: { [Op.iLike]: `%${search}%` } }
+        // Search also matches the displayed "#CAT-<id>" code. The previous
+        // `idCategory` column does not exist on `category` (Postgres 42703),
+        // so any search returned 500; match the primary key as text instead.
+        db.sequelize.where(
+          db.sequelize.cast(db.sequelize.col('category.id'), 'text'),
+          { [Op.iLike]: `%${search}%` }
+        )
       ]
       if (whereClause[Op.or]) {
         whereClause[Op.and] = [
