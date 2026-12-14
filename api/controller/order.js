@@ -2859,7 +2859,28 @@ exports.getOrderById = async (req, res) => {
       include: [
         { model: OrderItem, as: 'items' },
         { model: OrderStatus, as: 'statusHistory' },
-        { model: Table, as: 'table' }
+        { model: Table, as: 'table' },
+        {
+          // RV5-1 (E-34): the payment ledger. Retail's Laporan needs the
+          // settled rows (including the negative refund rows) to report
+          // collected − refunded after a partial return. Card fields
+          // (cardNumber/cardType) are deliberately never returned.
+          model: db.transaction,
+          as: 'transactions',
+          separate: true,
+          order: [['id', 'ASC']],
+          attributes: [
+            'id',
+            'typePayment',
+            'paymentMethodName',
+            'amount',
+            'cashReceived',
+            'changeGiven',
+            'referenceNumber',
+            'salesReturnId',
+            'createdAt'
+          ]
+        }
       ],
       ...(orderAttributes ? { attributes: orderAttributes } : {})
     })
