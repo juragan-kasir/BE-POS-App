@@ -14,6 +14,7 @@ const { computeOrderFinancials } = require('../service/orderFinancials')
 const { withDeadlockRetry } = require('../../utils/deadlockRetry')
 const orderController = require('./order')
 const { evaluateLaundryPromos } = require('../service/laundryPromo')
+const { verticalDashboard } = require('../service/verticalDashboard')
 const { enqueueAccountingJob, attemptJob, recordImmediateAttempt } = require('../service/accountingOutboxService')
 
 const LaundryTurnaround = db.laundry_turnaround
@@ -877,5 +878,25 @@ exports.getReport = async (req, res) => {
     } })
   } catch (e) {
     return res.status(e.statusCode || 500).json({ success: false, message: e.message })
+  }
+}
+
+// Owner/admin dashboard over a date range (?from=&to=, outlet days).
+exports.getDashboard = async (req, res) => {
+  try {
+    const scope = resolveCounterStore(req)
+    if (!scope.store) return res.status(scope.status).json(scope.body)
+    const outlet = await ensureLaundryStore(scope.store)
+    const data = await verticalDashboard({
+      vertical: 'laundry',
+      store: scope.store,
+      timezone: outlet.timezone,
+      from: req.query.from,
+      to: req.query.to
+    })
+    return res.json({ success: true, data })
+  } catch (e) {
+    if (!e.statusCode) console.error('[laundry dashboard]', e)
+    return res.status(e.statusCode || 500).json({ success: false, message: e.statusCode ? e.message : 'Internal server error', code: e.code })
   }
 }

@@ -25,6 +25,7 @@ const {
   DateQuery,
   WaTextQuery
 } = require('../validation/bakerySchemas')
+const { verticalDashboard } = require('../service/verticalDashboard')
 const { hasBakeryPermission } = require('../../utils/bakeryCapabilities')
 const { getEffectivePriceMap } = require('../../utils/outletPricing')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
@@ -789,3 +790,7 @@ exports.dashboard = bakeryRoute({ perm: 'bakery.order.read', store: true }, asyn
   )
   return { date, ...row }
 })
+
+// Owner/admin figures over a date range (?from=&to=, outlet days).
+exports.reportSummary = bakeryRoute({ perm: 'report.read', store: true }, async ({ store, query }) =>
+  verticalDashboard({ vertical: 'bakery', store: store.id, timezone: store.timezone, from: query.from, to: query.to }))

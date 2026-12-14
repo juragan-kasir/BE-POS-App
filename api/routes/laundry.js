@@ -3,6 +3,7 @@
 const express = require('express')
 const router = express.Router()
 const authorization = require('../../utils/authorization')
+const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
 const { validate } = require('../middleware/validate')
 const laundry = require('../controller/laundry')
@@ -30,5 +31,6 @@ router.post('/order/:id/pickup', authorization, validateStoreAccess, validate(la
 router.post('/order/:id/cancel', authorization, validateStoreAccess, validate(cancelLaundryOrderSchema), laundry.cancelOrder)
 router.get('/order/:id/wa-text', authorization, validateStoreAccess, laundry.waText)
 router.get('/report', authorization, validateStoreAccess, laundry.getReport)
+router.get('/dashboard', authorization, validateStoreAccess, requireRole('super_admin', 'admin'), laundry.getDashboard)
 
 module.exports = router
