@@ -8879,6 +8879,24 @@ Laundry vertical for FE-LAUNDRY-App. Every route is under `/laundry` and chains 
 } }
 ```
 
+### Dashboard
+`GET /laundry/dashboard?store=&from=&to=` (roles `super_admin`, `admin`). `from`/`to` are outlet-local `YYYY-MM-DD`, both inclusive, at most 92 days; omitted = the last 7 days. `GET /bakery/reports/summary` returns the same object without the `{ success, data }` envelope.
+
+**Response (200):**
+```json
+{ "success": true, "data": {
+  "range": { "from": "2026-01-01", "to": "2026-01-07", "timezone": "Asia/Jakarta" },
+  "summary": { "received": 0, "refunds": 0, "orders": 0, "orderValue": 0, "avgOrder": 0 },
+  "previous": { "from": "2025-12-25", "to": "2025-12-31", "received": 0, "orders": 0 },
+  "outstanding": { "count": 0, "amount": 0 },
+  "daily": [{ "date": "2026-01-01", "received": 0, "orders": 0 }],
+  "byMethod": [{ "method": "CASH", "name": null, "count": 0, "amount": 0 }],
+  "byStatus": [{ "status": "RECEIVED", "count": 0 }],
+  "topItems": [{ "id": "1", "name": "Cuci Kering", "qty": 0, "amount": 0 }]
+} }
+```
+`received` is the payment ledger by payment day, net of refunds. `orders`, `orderValue` and `topItems` count orders taken in the range and not cancelled. `outstanding` is the current open balance and ignores the range. `400 VALIDATION_FAILED` for a bad range.
+
 ---
 
 ## Bakery
@@ -8912,6 +8930,7 @@ Bakery and pre-order vertical for FE-BAKERY-App. Every `/bakery/*` route first p
 | GET `/bakery/calendar` | `bakery.order.read` | `from`,`to` (`YYYY-MM-DD`, required, ≤62 days) | `200 { data: [{ id, orderNo, customerName, fulfillmentType, scheduledAt, processStatus, paymentStatus, total, remainingAmount, itemCount }] }`. |
 | GET `/bakery/production-plan?date=` | `bakery.production.read` | `date?` (default outlet-local today) | `200 { date, storeId, items:[{ productId, productName, unit, orderedQty, orderCount, hasRecipe, materials:[{ ingredientId, name, qty, unit }] }], generatedAt }`; cancelled orders excluded, BOM exploded by ordered/yield. |
 | GET `/bakery/dashboard?date=` | `bakery.order.read` | `date?` | `200 { date, totalOrders, dueToday, overdue, unpaidOrDp, readyCount }`. |
+| GET `/bakery/reports/summary` | `report.read` (owner, admin) | `store`, `from?`, `to?` (`YYYY-MM-DD`, ≤92 days) | `200 { range, summary, previous, outstanding, daily[], byMethod[], byStatus[], topItems[] }`, same object as `GET /laundry/dashboard`; `400 VALIDATION_FAILED`. |
 
 ---
 
@@ -9118,4 +9137,4 @@ Auth required (`super_admin`, `admin`, `kasir`) + private-network guard + rate l
 
 ---
 
-**Total: 650 route registrations across 82 route modules, plus 4 inline routes in `api/index.js` (654 HTTP routes). A registration inside a loop (e.g. the six `/salon/appointments/:id/{transition}` routes) expands to several HTTP routes, so the live count is slightly higher.**
+**Total: 652 route registrations across 82 route modules, plus 4 inline routes in `api/index.js` (656 HTTP routes). A registration inside a loop (e.g. the six `/salon/appointments/:id/{transition}` routes) expands to several HTTP routes, so the live count is slightly higher.**

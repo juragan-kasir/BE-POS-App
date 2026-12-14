@@ -30,5 +30,6 @@ router.get('/orders/:id/wa-text', bakery.waText)
 router.get('/calendar', bakery.calendar)
 router.get('/production-plan', bakery.productionPlan)
 router.get('/dashboard', bakery.dashboard)
+router.get('/reports/summary', bakery.reportSummary)
 
 module.exports = router

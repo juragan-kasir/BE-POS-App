@@ -42,10 +42,7 @@ const {
 } = require('../service/salesFigures')
 
 const DASHBOARD_FILTERS = { daily: 'today', weekly: 'weekly', monthly: 'monthly' }
-const {
-  reportingBucket,
-  CANONICAL_METHOD_ORDER
-} = require('../service/canonicalPayment')
+const { mergeMethodRows, CANONICAL_METHOD_ORDER } = require('../service/canonicalPayment')
 
 // N-3 (security): authoritative store for reads scoped by ?storeId. A
 // client-supplied ?storeId must be an outlet of the caller's tenant roster
@@ -3723,30 +3720,6 @@ order: [['updatedAt', 'DESC']],
     }
   },
 
-}
-
-// PGA-13: one row per canonical method (and per store-defined name for
-// non-cash tenders, e.g. two QRIS providers). Cash has no provider, so the
-// labels the clients send for it ("Cash", "Tunai") collapse into one row.
-const mergeMethodRows = (rows, { amountKey = 'amount', countKey = 'count' } = {}) => {
-  const merged = new Map()
-  for (const r of rows || []) {
-    const method = reportingBucket(r.method)
-    // Cash has no provider; an unmapped legacy value keeps its stored text
-    // so it stays traceable instead of vanishing into one UNRECONCILED row.
-    const name =
-      method === 'CASH' ? null : r.name || (method === 'UNRECONCILED' ? String(r.method ?? '') : null)
-    const key = `${method}|${name ?? ''}`
-    const row = merged.get(key) || { method, name, [countKey]: 0, [amountKey]: 0 }
-    row[countKey] += Number(r[countKey] || 0)
-    row[amountKey] += Number(r[amountKey] || 0)
-    merged.set(key, row)
-  }
-  return [...merged.values()].sort(
-    (a, b) =>
-      b[amountKey] - a[amountKey] ||
-      (CANONICAL_METHOD_ORDER[a.method] ?? 99) - (CANONICAL_METHOD_ORDER[b.method] ?? 99)
-  )
 }
 
 module.exports = posController
