@@ -25,6 +25,7 @@ router.get('/orders/:id', bakery.getOrder)
 router.patch('/orders/:id/status', bakery.updateStatus)
 router.post('/orders/:id/payments', bakery.addPayment)
 router.post('/orders/:id/cancel', bakery.cancelOrder)
+router.post('/orders/:id/refund-dp', bakery.refundDp)
 router.get('/orders/:id/wa-text', bakery.waText)
 
 router.get('/calendar', bakery.calendar)

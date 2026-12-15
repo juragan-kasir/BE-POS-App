@@ -20,12 +20,17 @@ const {
   UpdateStatusInput,
   AddPaymentInput,
   CancelOrderInput,
+  RefundDpInput,
   OrdersQuery,
   DateRange,
   DateQuery,
   WaTextQuery
 } = require('../validation/bakerySchemas')
 const { verticalDashboard } = require('../service/verticalDashboard')
+const { normalizePaymentMethod, requireTenderReference } = require('../service/canonicalPayment')
+const { resolvePaymentMethodName } = require('../service/paymentTypeName')
+const { resolveAttributedRegister } = require('../service/settlementAttribution')
+const { assertSettlementReferenceUnused } = require('../service/settlementReference')
 const { hasBakeryPermission } = require('../../utils/bakeryCapabilities')
 const { getEffectivePriceMap } = require('../../utils/outletPricing')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
@@ -657,6 +662,60 @@ exports.addPayment = bakeryRoute({ perm: ['bakery.order.manage', 'pos.sell'], st
     await orderController.attemptOrderAccountingEntries(done.accountingJobs).catch((err) => console.error('[bakery] journal deferred', err?.message))
   }
   return publicOrder(done.id)
+})
+
+// BA-07 (DR-BKY-11): a store cancellation must give the DP back. The order is
+// void with paymentStatus 'partially_paid', which the POS return path refuses
+// (it only returns paid orders), so the refund is booked here: one negative
+// ledger row on the open register (cash) or with its reference (non-cash),
+// same shape as a laundry cancellation refund. The DP then nets to 0, so
+// dpRefundDue disappears from the order.
+exports.refundDp = bakeryRoute({ perm: 'refund.approve', store: true }, async ({ bakery, store, user, body, params }) => {
+  const { store: _store, ...raw } = body
+  const input = RefundDpInput.parse(raw)
+  const id = await db.sequelize.transaction(async (t) => {
+    const row = await loadOrder(bakery, store, params.id, t, true)
+    const replay = await db.transaction.findOne({ where: { order: row.orderId, idempotencyKey: input.idempotencyKey }, attributes: ['id'], transaction: t })
+    if (replay) return row.id
+    if (row.processStatus !== 'CANCELLED' || row.cancelActor !== 'store') {
+      throw new BakeryError('DP_REFUND_NOT_DUE', 'DP hanya dikembalikan bila pesanan dibatalkan oleh toko', 409)
+    }
+    const order = await db.order.findByPk(row.orderId, { transaction: t, lock: t.LOCK.UPDATE })
+    const ledger = await db.transaction.findAll({ where: { order: order.id }, attributes: ['amount', 'typePayment'], order: [['id', 'ASC']], transaction: t })
+    const due = ledger.reduce((sum, r) => sum + Number(r.amount), 0)
+    if (due <= 0) throw new BakeryError('DP_REFUND_NOT_DUE', 'Tidak ada DP yang perlu dikembalikan', 409)
+    const firstPaid = ledger.find((r) => Number(r.amount) > 0)
+    const method = normalizePaymentMethod(input.method || firstPaid?.typePayment || 'cash')
+    const reference = requireTenderReference(method, input.referenceNumber)
+    let cashRegisterId = null
+    if (method === 'CASH') {
+      cashRegisterId = (await resolveAttributedRegister(store.id, t)).id
+    } else {
+      const open = await db.cashRegister.findOne({ where: { store: store.id, status: 'open' }, lock: t.LOCK.SHARE, transaction: t })
+      if (open) cashRegisterId = open.id
+    }
+    await assertSettlementReferenceUnused({ store: store.id, method, reference, transaction: t })
+    await db.transaction.create(
+      {
+        order: order.id,
+        typePayment: method,
+        amount: -due,
+        cashReceived: null,
+        changeGiven: 0,
+        createdBy: user.id,
+        cashRegisterId,
+        referenceNumber: reference,
+        paymentMethodName: await resolvePaymentMethodName({ method, store: store.id, transaction: t }),
+        idempotencyKey: input.idempotencyKey,
+        notes: `Refund DP pesanan ${order.orderNumber || order.id} (dibatalkan toko)`
+      },
+      { transaction: t }
+    )
+    await order.update({ paymentStatus: 'refunded', modifiedBy: user.id }, { transaction: t })
+    await row.update({ modifiedBy: user.id }, { transaction: t })
+    return row.id
+  })
+  return publicOrder(id)
 })
 
 // ---------- WhatsApp text ----------

@@ -79,6 +79,14 @@ const CancelOrderInput = z.object({
   idempotencyKey: z.string().min(8).max(100)
 })
 
+// BA-07 (DR-BKY-11): return the DP of an order the store cancelled.
+// method defaults to how the DP was paid (DR-13); non-cash needs a reference.
+const RefundDpInput = z.object({
+  method: PaymentMethod.optional(),
+  referenceNumber: optionalText(100),
+  idempotencyKey: z.string().min(8).max(100)
+})
+
 const OrdersQuery = z.object({
   from: IsoDate.optional(),
   to: IsoDate.optional(),
@@ -97,6 +105,7 @@ module.exports = {
   UpdateStatusInput,
   AddPaymentInput,
   CancelOrderInput,
+  RefundDpInput,
   OrdersQuery,
   DateRange,
   DateQuery,
