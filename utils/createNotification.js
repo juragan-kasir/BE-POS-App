@@ -3,133 +3,123 @@ const { emitNotification } = require('../api/service/socket')
 
 const notificationTypes = {
   employee_created: {
-    title: 'New Employee Added',
-    description: (name) => `Employee ${name} has been added.`
+    title: 'Karyawan Baru',
+    description: (name) => `Karyawan ${name} telah ditambahkan.`
   },
   employee_updated: {
-    title: 'Employee Updated',
-    description: (name) => `Employee ${name} has been updated.`
+    title: 'Karyawan Diperbarui',
+    description: (name) => `Karyawan ${name} telah diperbarui.`
   },
   employee_deleted: {
-    title: 'Employee Deleted',
-    description: (name) => `Employee ${name} has been removed.`
+    title: 'Karyawan Dihapus',
+    description: (name) => `Karyawan ${name} telah dihapus.`
   },
   location_created: {
-    title: 'New Store Added',
-    description: (name) => `Store "${name}" has been created.`
+    title: 'Toko Baru Dibuat',
+    description: (name) => `Toko "${name}" telah dibuat.`
   },
   location_updated: {
-    title: 'Store Updated',
-    description: (name) => `Store "${name}" has been updated.`
+    title: 'Toko Diperbarui',
+    description: (name) => `Toko "${name}" telah diperbarui.`
   },
   location_deleted: {
-    title: 'Store Deleted',
-    description: (name) => `Store "${name}" has been removed.`
+    title: 'Toko Dihapus',
+    description: (name) => `Toko "${name}" telah dihapus.`
   },
   product_created: {
-    title: 'New Product Added',
-    description: (name) => `Product "${name}" has been added.`
+    title: 'Produk Baru',
+    description: (name) => `Produk "${name}" telah ditambahkan.`
   },
   product_updated: {
-    title: 'Product Updated',
-    description: (name) => `Product "${name}" has been updated.`
+    title: 'Produk Diperbarui',
+    description: (name) => `Produk "${name}" telah diperbarui.`
   },
   product_deleted: {
-    title: 'Product Deleted',
-    description: (name) => `Product "${name}" has been removed.`
+    title: 'Produk Dihapus',
+    description: (name) => `Produk "${name}" telah dihapus.`
   },
   category_created: {
-    title: 'New Category Added',
-    description: (name) => `Category "${name}" has been added.`
+    title: 'Kategori Baru',
+    description: (name) => `Kategori "${name}" telah ditambahkan.`
   },
   category_updated: {
-    title: 'Category Updated',
-    description: (name) => `Category "${name}" has been updated.`
+    title: 'Kategori Diperbarui',
+    description: (name) => `Kategori "${name}" telah diperbarui.`
   },
   category_deleted: {
-    title: 'Category Deleted',
-    description: (name) => `Category "${name}" has been removed.`
+    title: 'Kategori Dihapus',
+    description: (name) => `Kategori "${name}" telah dihapus.`
   },
   supplier_created: {
-    title: 'New Supplier Added',
-    description: (name) => `Supplier "${name}" has been added.`
+    title: 'Supplier Baru',
+    description: (name) => `Supplier "${name}" telah ditambahkan.`
   },
   supplier_updated: {
-    title: 'Supplier Updated',
-    description: (name) => `Supplier "${name}" has been updated.`
+    title: 'Supplier Diperbarui',
+    description: (name) => `Supplier "${name}" telah diperbarui.`
   },
   supplier_deleted: {
-    title: 'Supplier Deleted',
-    description: (name) => `Supplier "${name}" has been removed.`
+    title: 'Supplier Dihapus',
+    description: (name) => `Supplier "${name}" telah dihapus.`
   },
   order_created: {
-    title: 'New Order',
-    description: (orderNumber) => `Order #${orderNumber} has been created.`
+    title: 'Pesanan Baru',
+    description: (orderNumber) => `Pesanan #${orderNumber} telah dibuat.`
   },
   payment_received: {
-    title: 'Payment Received',
+    title: 'Pembayaran Diterima',
     description: (orderNumber, amount) =>
-      `Payment of ${amount} for order #${orderNumber} has been received.`
+      `Pembayaran sejumlah Rp ${Number(amount).toLocaleString('id-ID')} untuk pesanan #${orderNumber} telah diterima.`
   },
   low_stock: {
-    title: 'Low Stock Alert',
+    title: 'Stok Rendah',
     description: (name, stock) =>
-      `Product "${name}" is running low (${stock} left).`
+      `Produk "${name}" stok rendah (${stock} tersisa).`
   },
   stock_opname_created: {
-    title: 'Stock Opname Created',
-    description: (name) => `Stock opname "${name}" has been created.`
+    title: 'Stock Opname Dibuat',
+    description: (name) => `Stock opname "${name}" telah dibuat.`
   },
   expense_created: {
-    title: 'New Expense',
-    description: (amount) => `Expense of ${amount} has been recorded.`
+    title: 'Pengeluaran Baru',
+    description: (amount) => `Pengeluaran sejumlah ${amount} telah tercatat.`
   },
   member_created: {
-    title: 'New Member',
-    description: (name) => `Member "${name}" has been registered.`
+    title: 'Anggota Baru',
+    description: (name) => `Anggota "${name}" telah terdaftar.`
   },
   shift_created: {
-    title: 'Shift Created',
-    description: (name) => `Shift "${name}" has been created.`
+    title: 'Shift Dibuat',
+    description: (name) => `Shift "${name}" telah dibuat.`
   },
   discount_created: {
-    title: 'New Discount',
-    description: (name) => `Discount "${name}" has been created.`
+    title: 'Diskon Baru',
+    description: (name) => `Diskon "${name}" telah dibuat.`
   },
   shift_swap_requested: {
     title: 'Permintaan Tukar Shift',
     description: (requesterName, targetName, date) =>
-      `${requesterName || 'Seseorang'} ingin bertukar shift dengan ${
-        targetName || 'rekan kerja'
-      }${date ? ` pada ${date}` : ''}.`
+      `${requesterName || 'Seseorang'} ingin bertukar shift dengan ${targetName || 'rekan kerja'}${date ? ` pada ${date}` : ''}.`
   },
   shift_swap_approved: {
     title: 'Pertukaran Shift Disetujui',
     description: (requesterName, targetName) =>
-      `Pertukaran shift antara ${requesterName || 'Kamu'} dan ${
-        targetName || 'rekan kerja'
-      } telah disetujui.`
+      `Pertukaran shift antara ${requesterName || 'Kamu'} dan ${targetName || 'rekan kerja'} telah disetujui.`
   },
   shift_swap_rejected: {
     title: 'Pertukaran Shift Ditolak',
     description: (requesterName, targetName) =>
-      `Permintaan pertukaran shift antara ${requesterName || 'Kamu'} dan ${
-        targetName || 'rekan kerja'
-      } telah ditolak.`
+      `Permintaan pertukaran shift antara ${requesterName || 'Kamu'} dan ${targetName || 'rekan kerja'} telah ditolak.`
   },
   shift_swap_cancelled: {
     title: 'Pertukaran Shift Dibatalkan',
     description: (requesterName, targetName) =>
-      `Permintaan pertukaran shift antara ${requesterName || 'Kamu'} dan ${
-        targetName || 'rekan kerja'
-      } telah dibatalkan.`
+      `Permintaan pertukaran shift antara ${requesterName || 'Kamu'} dan ${targetName || 'rekan kerja'} telah dibatalkan.`
   },
   shift_swap_expired: {
     title: 'Pertukaran Shift Kedaluwarsa',
     description: (requesterName, targetName) =>
-      `Permintaan pertukaran shift antara ${requesterName || 'Kamu'} dan ${
-        targetName || 'rekan kerja'
-      } kedaluwarsa karena tanggal shift sudah lewat.`
+      `Permintaan pertukaran shift antara ${requesterName || 'Kamu'} dan ${targetName || 'rekan kerja'} kedaluwarsa karena tanggal shift sudah lewat.`
   },
   overtime_requested: {
     title: 'Pengajuan Lembur Baru',
