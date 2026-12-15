@@ -48,12 +48,22 @@ const {
 const { getStoreOpenStatus } = require('../../utils/storeHours')
 const { page: pageOf, paginated } = require('../service/scopeVisibilityService')
 const { assertOperationalStoreTenant, resolveRequestedLifecycleStatus } = require('../validation/schemas')
-const { normalizeLaundrySettings, publicLaundrySettings } = require('../service/laundryPricing')
+const { normalizeLaundrySettings, publicLaundrySettings, LAUNDRY_TENANT_SETTING_KEYS } = require('../service/laundryPricing')
 const bcrypt = require('bcrypt')
 const { bindFirstOutlet } = require('../../utils/firstOutletOwner')
 
 const hashOwnerPinIfPresent = async (rawSettings, existingSettings) => {
   if (rawSettings === undefined) return undefined
+  // BA-01: an outlet save omits the tenant-level keys; keep the stored ones.
+  if (rawSettings && typeof rawSettings === 'object' && !Array.isArray(rawSettings)) {
+    const stored = normalizeLaundrySettings(existingSettings)
+    if (stored) {
+      rawSettings = { ...rawSettings }
+      for (const key of LAUNDRY_TENANT_SETTING_KEYS) {
+        if (!(key in rawSettings)) rawSettings[key] = stored[key]
+      }
+    }
+  }
   const normalized = normalizeLaundrySettings(rawSettings) || {}
   const pin = typeof rawSettings === 'object' && rawSettings && rawSettings.ownerPin != null
     ? String(rawSettings.ownerPin).trim()

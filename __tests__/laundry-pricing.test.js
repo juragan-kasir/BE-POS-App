@@ -62,7 +62,10 @@ describe('laundryPricing', () => {
       reminderDays: 0,
       terms: '',
       conditionTags: [],
-      ownerPinHash: null
+      ownerPinHash: null,
+      profile: 'medium',
+      approvalThreshold: 500000,
+      invoiceFooter: ''
     })
     expect(normalizeLaundrySettings({ serviceModel: 'invalid' }).serviceModel).toBe('full')
     expect(normalizeLaundrySettings(null)).toBeNull()

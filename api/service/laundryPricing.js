@@ -270,6 +270,9 @@ const validateServiceConfig = (config) => {
   return { ok: true }
 }
 
+const LAUNDRY_PROFILES = ['small', 'medium', 'large']
+const DEFAULT_APPROVAL_THRESHOLD = 500000
+
 const normalizeLaundrySettings = (value) => {
   if (value === null || value === undefined || value === '') return null
   let parsed = value
@@ -295,9 +298,20 @@ const normalizeLaundrySettings = (value) => {
       ? parsed.conditionTags.filter((tag) => typeof tag === 'string')
       : [],
     ownerPinHash:
-      typeof parsed.ownerPinHash === 'string' && parsed.ownerPinHash ? parsed.ownerPinHash : null
+      typeof parsed.ownerPinHash === 'string' && parsed.ownerPinHash ? parsed.ownerPinHash : null,
+    // BA-01: tenant settings page of FE-LAUNDRY (BR-LDY-023 / DR-LDY-06).
+    profile: LAUNDRY_PROFILES.includes(parsed.profile) ? parsed.profile : 'medium',
+    approvalThreshold:
+      parsed.approvalThreshold === undefined || parsed.approvalThreshold === null || parsed.approvalThreshold === ''
+        ? DEFAULT_APPROVAL_THRESHOLD
+        : Math.max(0, Math.round(Number(parsed.approvalThreshold) || 0)),
+    invoiceFooter: typeof parsed.invoiceFooter === 'string' ? parsed.invoiceFooter.slice(0, 300) : ''
   }
 }
+
+// BA-01: keys owned by the laundry tenant settings page. An outlet save sends
+// only the outlet's own keys; these must survive it (see location.js).
+const LAUNDRY_TENANT_SETTING_KEYS = ['profile', 'approvalThreshold', 'invoiceFooter']
 
 // Cap for a cashier's manual discount, same rule as FE-LAUNDRY
 // setManualDiscount: the configured limit, else 20% of subtotal, never more
@@ -327,6 +341,7 @@ module.exports = {
   dueAtFrom,
   normalizeServiceConfig,
   normalizeLaundrySettings,
+  LAUNDRY_TENANT_SETTING_KEYS,
   publicLaundrySettings,
   manualDiscountCap,
   validateServiceConfig,
