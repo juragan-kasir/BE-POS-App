@@ -44,6 +44,20 @@ const {
 const DASHBOARD_FILTERS = { daily: 'today', weekly: 'weekly', monthly: 'monthly' }
 const { mergeMethodRows, CANONICAL_METHOD_ORDER } = require('../service/canonicalPayment')
 
+// E-46: who may see cost/profit/expense figures on the store dashboard.
+const PROFIT_VIEW_ROLES = ['super_admin', 'admin']
+const PROFIT_FIELDS = [
+  'netSales',
+  'salesExcludingTax',
+  'cogs',
+  'qtyWithoutCost',
+  'grossProfit',
+  'netProfit',
+  'profitMargin',
+  'totalExpense',
+  'recentExpenses'
+]
+
 // N-3 (security): authoritative store for reads scoped by ?storeId. A
 // client-supplied ?storeId must be an outlet of the caller's tenant roster
 // (callerStoreIds: its own store for admin/kasir, every outlet of its tenant
@@ -2292,39 +2306,44 @@ order: [['updatedAt', 'DESC']],
       const salesAfterRefunds = (totalSales || 0) - refunds.total
       const netProfit = profit.grossProfit - (totalExpense || 0)
 
-      return res.status(200).json({
-        success: true,
-        message: 'Success',
-        data: {
-          totalSales: salesAfterRefunds,
-          grossSales: totalSales || 0,
-          refunds: refunds.total,
-          dailyTarget,
-          averageOrderValue:
-            totalOrders > 0
-              ? Math.round(salesAfterRefunds / totalOrders)
-              : 0,
-          netSales: salesAfterRefunds - (totalExpense || 0),
-          salesExcludingTax: profit.netSales,
-          cogs: profit.cogs,
-          qtyWithoutCost: profit.qtyWithoutCost,
-          grossProfit: profit.grossProfit,
-          netProfit,
-          profitMargin: marginPercent(netProfit, profit.netSales),
-          paymentMethods: mergeMethodRows(paymentMethods, { amountKey: 'sales', countKey: 'orders' }),
-          storeInfo,
-          totalOrders: totalOrders || 0,
-          totalProducts: totalProducts || 0,
-          totalMembers: totalMembers || 0,
-          salesChart: salesChart || [],
-          bestSellers: bestSellers || [],
-          recentOrders: recentOrders || [],
-          totalExpense: totalExpense || 0,
-          recentExpenses: recentExpenses || [],
-          lowStock,
-          filter: filter || 'weekly'
-        }
-      })
+      const data = {
+        totalSales: salesAfterRefunds,
+        grossSales: totalSales || 0,
+        refunds: refunds.total,
+        dailyTarget,
+        averageOrderValue:
+          totalOrders > 0
+            ? Math.round(salesAfterRefunds / totalOrders)
+            : 0,
+        netSales: salesAfterRefunds - (totalExpense || 0),
+        salesExcludingTax: profit.netSales,
+        cogs: profit.cogs,
+        qtyWithoutCost: profit.qtyWithoutCost,
+        grossProfit: profit.grossProfit,
+        netProfit,
+        profitMargin: marginPercent(netProfit, profit.netSales),
+        paymentMethods: mergeMethodRows(paymentMethods, { amountKey: 'sales', countKey: 'orders' }),
+        storeInfo,
+        totalOrders: totalOrders || 0,
+        totalProducts: totalProducts || 0,
+        totalMembers: totalMembers || 0,
+        salesChart: salesChart || [],
+        bestSellers: bestSellers || [],
+        recentOrders: recentOrders || [],
+        totalExpense: totalExpense || 0,
+        recentExpenses: recentExpenses || [],
+        lowStock,
+        filter: filter || 'weekly'
+      }
+      // E-46: the cashier dashboard (/dashboard-user) reads sales and best
+      // sellers from this endpoint, but cost, profit and expenses are
+      // owner/admin figures (BA §roles: the cashier sees products, prices,
+      // tables, queue). Strip them for every other role.
+      if (!PROFIT_VIEW_ROLES.includes(req.user?.roleType)) {
+        for (const key of PROFIT_FIELDS) delete data[key]
+      }
+
+      return res.status(200).json({ success: true, message: 'Success', data })
     } catch (error) {
       console.error('Error =>', error)
       return res.status(500).json({
