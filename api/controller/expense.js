@@ -12,6 +12,10 @@ const {
   recordImmediateAttempt
 } = require('../service/accountingOutboxService')
 
+// BA-02: cash_movement.idempotencyKey of a drawer-paid expense payment.
+// Also read by cashRegister.js (CASH_EXPENSE_RULE_EXCLUSIONS).
+const EXPENSE_PAYMENT_KEY = 'expense-payment:'
+
 const toStoreId = (value) => {
   if (value === undefined || value === null || value === '') return null
   const n = Number(value)
@@ -742,15 +746,18 @@ const expenseController = {
         })
       }
 
-      await db.expense_payment.create({
-        expenseId: expense.id,
-        store: store || expense.store,
-        amount: expense.amount || 0,
-        paymentDate: paymentDate || new Date(),
-        paymentMethod: paymentMethod || expense.paymentMethod || 'cash',
-        note: note || null,
-        createdBy
-      })
+      const method = paymentMethod || expense.paymentMethod || 'cash'
+      // BA-02 (BR-LDY-024): paid in cash out of an open drawer → the money
+      // leaves that register now. Recorded as a petty_cash movement in the
+      // same transaction, so "kas seharusnya" drops by the amount.
+      const cashRegisterId = req.body?.cashRegisterId != null ? Number(req.body.cashRegisterId) : null
+      if (cashRegisterId != null && method !== 'cash') {
+        return res.status(422).json({
+          success: false,
+          code: 'CASH_REGISTER_ONLY_FOR_CASH',
+          message: 'cashRegisterId only applies to a cash payment'
+        })
+      }
 
       let isPaid = true
       let nextDueDate = expense.nextDueDate
@@ -770,12 +777,68 @@ const expenseController = {
         }
       }
 
-      await expense.update({
-        isPaid,
-        nextDueDate,
-        paidAt: isPaid ? new Date() : null,
-        modifiedBy: createdBy
-      })
+      try {
+        await db.sequelize.transaction(async (t) => {
+          // Serialize concurrent pays (double click): a one-off expense is
+          // paid once, so a second payment never takes the cash twice.
+          const locked = await db.expense.findByPk(expense.id, { transaction: t, lock: t.LOCK.UPDATE })
+          if (locked.isPaid && !locked.frequency) {
+            const e = new Error('Pengeluaran ini sudah dibayar')
+            e.statusCode = 409
+            e.code = 'EXPENSE_ALREADY_PAID'
+            throw e
+          }
+          const payment = await db.expense_payment.create(
+            {
+              expenseId: expense.id,
+              store: store || expense.store,
+              amount: expense.amount || 0,
+              paymentDate: paymentDate || new Date(),
+              paymentMethod: method,
+              note: note || null,
+              createdBy
+            },
+            { transaction: t }
+          )
+          await expense.update(
+            { isPaid, nextDueDate, paidAt: isPaid ? new Date() : null, modifiedBy: createdBy },
+            { transaction: t }
+          )
+          if (cashRegisterId == null) return
+          const register = await db.cashRegister.findOne({
+            where: { id: cashRegisterId, store: expense.store },
+            transaction: t,
+            lock: t.LOCK.UPDATE
+          })
+          if (!register || register.status !== 'open') {
+            const e = new Error('Shift kas belum dibuka atau sudah ditutup')
+            e.statusCode = 409
+            e.code = 'CASH_REGISTER_CLOSED'
+            throw e
+          }
+          await db.cashMovement.create(
+            {
+              store: register.store,
+              cashRegisterId: register.id,
+              type: 'cash_out',
+              reasonCode: 'petty_cash',
+              amount: Math.round(Number(expense.amount) || 0),
+              notes: `Pengeluaran ${expense.expenseNumber || '#' + expense.id}: ${expense.description || ''}`.trim(),
+              status: 'active',
+              createdBy,
+              approvedBy: createdBy,
+              approvedAt: new Date(),
+              idempotencyKey: `${EXPENSE_PAYMENT_KEY}${payment.id}`
+            },
+            { transaction: t }
+          )
+        })
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, code: err.code, message: err.message })
+        }
+        throw err
+      }
 
       createAudit(req, 'update', 'expense', id, `Marked expense as paid: ${id}`)
 
@@ -811,11 +874,53 @@ const expenseController = {
         })
       }
 
-      await expense.update({
-        isPaid: false,
-        paidAt: null,
-        modifiedBy: createdBy
-      })
+      // BA-02 (BR-LDY-024 "+ void pengeluaran tunai"): money paid out of a
+      // drawer goes back into that drawer. Refused once that shift is closed.
+      try {
+        await db.sequelize.transaction(async (t) => {
+          const payments = await db.expense_payment.findAll({
+            where: { expenseId: expense.id },
+            attributes: ['id'],
+            transaction: t
+          })
+          const keys = payments.map((p) => `${EXPENSE_PAYMENT_KEY}${p.id}`)
+          const movements = keys.length
+            ? await db.cashMovement.findAll({
+                where: { idempotencyKey: keys, status: 'active', type: 'cash_out' },
+                transaction: t,
+                lock: t.LOCK.UPDATE
+              })
+            : []
+          for (const mv of movements) {
+            const register = await db.cashRegister.findByPk(mv.cashRegisterId, {
+              transaction: t,
+              lock: t.LOCK.UPDATE
+            })
+            if (!register || register.status !== 'open') {
+              const e = new Error('Shift kas tempat pengeluaran ini dibayar sudah ditutup')
+              e.statusCode = 409
+              e.code = 'CASH_REGISTER_CLOSED'
+              throw e
+            }
+            // 'reversed' drops it from the drawer totals: the cash is back
+            // where it was before the payment (no extra correction row —
+            // an F2 reversal would add an opposite movement on top).
+            await mv.update(
+              { status: 'reversed', notes: `${mv.notes || ''} (dibatalkan)`.trim() },
+              { transaction: t }
+            )
+          }
+          await expense.update(
+            { isPaid: false, paidAt: null, modifiedBy: createdBy },
+            { transaction: t }
+          )
+        })
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, code: err.code, message: err.message })
+        }
+        throw err
+      }
 
       createAudit(
         req,

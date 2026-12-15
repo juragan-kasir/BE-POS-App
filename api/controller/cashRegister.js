@@ -155,6 +155,19 @@ async function performTableResetCleanup(store) {
 // cashSalesReceived is NET CASH RETAINED IN THE DRAWER (cashReceived minus
 // changeGiven), never gross customer tender — do not sum raw cashReceived
 // alone for any expected-cash purpose.
+// BA-02 (BR-LDY-024): a laundry pays an expense out of the drawer when it is
+// paid; expense.markPaid then books it as a cash_movement (petty_cash) on the
+// open register, which the movement totals below already subtract. The
+// F&B rule (BR-CASH-004: approved cash expenses CREATED during the session)
+// must therefore skip laundry outlets and any expense paid from a drawer, or
+// the same money would count twice (or count while still unpaid).
+const CASH_EXPENSE_RULE_EXCLUSIONS = `
+        AND NOT EXISTS (SELECT 1 FROM location l JOIN tenant tn ON tn.id = l."tenantId"
+                         WHERE l.id = expense."store" AND tn."businessType" = 'laundry')
+        AND NOT EXISTS (SELECT 1 FROM expense_payment ep
+                          JOIN cash_movement cm ON cm."idempotencyKey" = 'expense-payment:' || ep.id
+                         WHERE ep."expenseId" = expense.id)`
+
 async function computeCashLedgerSummary({
   registerId,
   store,
@@ -225,7 +238,7 @@ async function computeCashLedgerSummary({
       WHERE "store" = :store
         AND "paymentMethod" = 'cash'
         AND "status" = 'approved'
-        AND "createdAt" >= :openedAt AND "createdAt" <= :endAt`,
+        AND "createdAt" >= :openedAt AND "createdAt" <= :endAt${CASH_EXPENSE_RULE_EXCLUSIONS}`,
     queryOpts
   )
 
@@ -725,7 +738,7 @@ async function buildRegisterReconciliation({ registerId, store, openedAt, endAt,
     db.sequelize.query(
       `SELECT id, amount FROM expense
         WHERE "store" = :store AND "paymentMethod" = 'cash' AND "status" = 'approved'
-          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt ORDER BY id`,
+          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt${CASH_EXPENSE_RULE_EXCLUSIONS} ORDER BY id`,
       { replacements: base, ...queryOpts }
     ),
     db.sequelize.query(
@@ -751,7 +764,8 @@ async function buildRegisterReconciliation({ registerId, store, openedAt, endAt,
         store,
         paymentMethod: 'cash',
         status: 'approved',
-        createdAt: { [Op.gte]: openedAt, [Op.lte]: endAt }
+        createdAt: { [Op.gte]: openedAt, [Op.lte]: endAt },
+        [Op.and]: [db.sequelize.literal(`TRUE${CASH_EXPENSE_RULE_EXCLUSIONS.replace(/expense\./g, '"expense".')}`)]
       },
       include: [{ model: db.expense_category, as: 'categoryData', attributes: ['id', 'name'] }],
       order: [['id', 'ASC']],
