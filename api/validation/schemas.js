@@ -1524,7 +1524,9 @@ exports.markExpensePaidSchema = z
   .object({
     paymentDate: z.string().optional().nullable(),
     paymentMethod: z.enum(['cash', 'bank', 'e-wallet']).optional().nullable(),
-    note: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable()
+    note: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
+    // BA-02: the open register the cash is taken from (laundry).
+    cashRegisterId: z.coerce.number().int().positive().optional().nullable()
   })
   .passthrough()
 
