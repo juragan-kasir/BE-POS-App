@@ -13,6 +13,7 @@ const { assertIntegerRupiah } = require('../../utils/moneyGuard')
 const {
   FINANCIAL_STATES,
   computeOrderFinancials,
+  toFinancialSummary,
   legacyPaymentStatusFor,
   financialError,
   retirePendingSplits
@@ -253,6 +254,12 @@ const splitBillController = {
         .filter((s) => s.status === 'pending')
         .reduce((sum, s) => sum + s.amount, 0)
 
+      // E-51: "no pending split" is not "paid". After a split is cancelled
+      // the bill can still owe money that no split covers (unallocated);
+      // the cashier must see it and settle or re-split it.
+      const financial = toFinancialSummary(await computeOrderFinancials(orderRow))
+      const unallocated = Math.max(0, financial.outstanding - totalPending)
+
       return res.status(200).json({
         success: true,
         message: 'Success get split bills',
@@ -261,7 +268,9 @@ const splitBillController = {
           summary: {
             totalSplits: splits.length,
             totalPaid,
-            totalPending
+            totalPending,
+            outstanding: financial.outstanding,
+            unallocated
           }
         }
       })

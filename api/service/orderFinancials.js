@@ -132,8 +132,27 @@ async function retirePendingSplits(orderId, terminalStatus, transaction) {
   return pending.map((s) => ({ id: s.id, splitNumber: s.splitNumber, amount: Number(s.amount) }))
 }
 
+/**
+ * E-51: the client-facing view of computeOrderFinancials. The cashier needs
+ * "what is still owed" to settle a partially paid order (the settlement must
+ * equal O, DR-23 §M); totalPrice alone is the gross bill. Ledger rows are not
+ * repeated here (getOrderById already returns them as `transactions`).
+ */
+function toFinancialSummary(fin) {
+  return {
+    grossTotal: fin.G,
+    netPayable: fin.P,
+    collected: fin.C,
+    refunded: fin.R,
+    outstanding: Math.max(0, fin.O),
+    state: fin.state,
+    unreconciled: fin.unreconciled
+  }
+}
+
 module.exports = {
   FINANCIAL_STATES,
+  toFinancialSummary,
   TERMINAL_FULFILMENT,
   TERMINAL_SPLIT_STATUSES,
   deriveFinancialState,
