@@ -47,6 +47,7 @@ const {
   FINANCIAL_STATES,
   TERMINAL_FULFILMENT,
   computeOrderFinancials,
+  toFinancialSummary,
   legacyPaymentStatusFor,
   financialError,
   retirePendingSplits
@@ -2891,9 +2892,13 @@ exports.getOrderById = async (req, res) => {
       })
     }
 
+    const data = await withItemInventoryModes(order)
+    // E-51: what is still owed, from the ledger (DR-23). The FE settles
+    // exactly `financial.outstanding`, never the gross totalPrice.
+    data.financial = toFinancialSummary(await computeOrderFinancials(order))
     return res.status(200).json({
       message: 'Success',
-      data: await withItemInventoryModes(order)
+      data
     })
   } catch (error) {
     console.error('Error:', error)
