@@ -727,7 +727,10 @@ module.exports = async () => {
     '20261209000001-bakery-cancel-actor',
     // VC-01 G1: adds tenant.isDemo and the provisioning_idempotency table.
     // Both absent from dev-schema.sql, so the guarded up() must run here.
-    '20261210000001-provisioning-foundation'
+    '20261210000001-provisioning-foundation',
+    // RV6-7 / BA-05: adds expense_payment.idempotencyKey + its partial unique
+    // index, both absent from the committed snapshot.
+    '20261218000001-expense-payment-idempotency'
   ]
   try {
     const { Sequelize } = require('sequelize')

@@ -18,6 +18,7 @@ module.exports = (sequelize, DataTypes) => {
       paymentDate: { type: DataTypes.DATE },
       paymentMethod: { type: DataTypes.STRING },
       note: { type: DataTypes.TEXT },
+      idempotencyKey: { type: DataTypes.STRING },
       createdBy: { type: DataTypes.INTEGER }
     },
     {

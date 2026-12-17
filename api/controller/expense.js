@@ -11,6 +11,10 @@ const {
   attemptJob,
   recordImmediateAttempt
 } = require('../service/accountingOutboxService')
+const {
+  normalizeLaundrySettings,
+  DEFAULT_APPROVAL_THRESHOLD
+} = require('../service/laundryPricing')
 
 // BA-02: cash_movement.idempotencyKey of a drawer-paid expense payment.
 // Also read by cashRegister.js (CASH_EXPENSE_RULE_EXCLUSIONS).
@@ -66,6 +70,48 @@ const getStore = (req) => {
   const raw = resolveStoreId(req)
   return toStoreId(raw)
 }
+
+const IDEMPOTENCY_KEY_MAX = 255
+
+const readIdempotencyKey = (req) => {
+  const raw = req.get('Idempotency-Key') || req.body?.idempotencyKey
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+}
+
+// BA-05: the store approval threshold comes from the laundry outlet settings,
+// with the shared default when a laundry outlet has no settings yet. Non-laundry
+// outlets keep the pre-BA-05 behaviour (no threshold).
+const resolveApprovalThreshold = async (storeId, options = {}) => {
+  if (!storeId) return null
+  const location = await db.location.findByPk(storeId, {
+    attributes: ['id', 'tenantId', 'businessType', 'laundrySettings'],
+    include: [
+      {
+        model: db.tenant,
+        as: 'tenant',
+        attributes: ['id', 'businessType'],
+        required: false
+      }
+    ],
+    transaction: options.transaction
+  })
+  if (!location) return null
+  const isLaundry =
+    location.businessType === 'laundry' ||
+    location.tenant?.businessType === 'laundry' ||
+    location.getDataValue('laundrySettings') != null
+  if (!isLaundry) return null
+  const settings = normalizeLaundrySettings(location.laundrySettings)
+  return settings ? settings.approvalThreshold : DEFAULT_APPROVAL_THRESHOLD
+}
+
+const expenseNeedsApproval = (threshold, amount) =>
+  threshold != null && Number(amount) >= Number(threshold)
+
+const sameExpensePaymentRequest = (existing, { amount, method, note }) =>
+  Number(existing.amount) === Number(amount) &&
+  existing.paymentMethod === method &&
+  (existing.note || null) === (note || null)
 
 const expenseController = {
   async getAll(req, res) {
@@ -288,7 +334,12 @@ const expenseController = {
       } = req.body
       const createdBy = req.user?.id || null
       const resolvedCategory = categoryId || category
-      const effectiveStatus = req.user?.roleType === 'kasir' ? 'pending' : status
+      let effectiveStatus = req.user?.roleType === 'kasir' ? 'pending' : status
+
+      if (effectiveStatus !== 'draft' && amount != null && amount !== '') {
+        const threshold = await resolveApprovalThreshold(store)
+        if (expenseNeedsApproval(threshold, amount)) effectiveStatus = 'pending'
+      }
 
       const isDraft = effectiveStatus === 'draft'
       if (!isDraft && (!resolvedCategory || !amount)) {
@@ -767,6 +818,14 @@ const expenseController = {
       const store = getStore(req)
       const { paymentDate, paymentMethod, note } = req.body
       const createdBy = req.user?.id || null
+      const idempotencyKey = readIdempotencyKey(req)
+      if (idempotencyKey && idempotencyKey.length > IDEMPOTENCY_KEY_MAX) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_IDEMPOTENCY_KEY',
+          message: `Idempotency key is too long (max ${IDEMPOTENCY_KEY_MAX})`
+        })
+      }
 
       const where = { id }
       if (store) where.store = store
@@ -802,52 +861,107 @@ const expenseController = {
 
       let isPaid = true
       let nextDueDate = expense.nextDueDate
-      if (expense.frequency) {
-        const next = addInterval(
-          new Date(expense.nextDueDate || expense.date || new Date()),
-          expense.frequency
-        )
-        if (
-          expense.recurringEndDate &&
-          new Date(next) > new Date(expense.recurringEndDate)
-        ) {
-          nextDueDate = null
-        } else {
-          nextDueDate = next
-          isPaid = false
-        }
-      }
+      let replayed = false
 
       try {
         await db.sequelize.transaction(async (t) => {
-          // Serialize concurrent pays (double click): a one-off expense is
-          // paid once, so a second payment never takes the cash twice.
+          // Serialize concurrent pays (double click / retried request): the
+          // expense row lock makes the idempotency lookup and payment insert
+          // atomic for one expense.
           const locked = await db.expense.findByPk(expense.id, { transaction: t, lock: t.LOCK.UPDATE })
+          if (!locked) {
+            const e = new Error('Expense not found')
+            e.statusCode = 404
+            throw e
+          }
+
+          if (idempotencyKey) {
+            const existing = await db.expense_payment.findOne({
+              where: { expenseId: locked.id, idempotencyKey },
+              transaction: t
+            })
+            if (existing) {
+              if (
+                !sameExpensePaymentRequest(existing, {
+                  amount: locked.amount || 0,
+                  method,
+                  note
+                })
+              ) {
+                const e = new Error('Idempotency key already used with a different payload')
+                e.statusCode = 409
+                e.code = 'IDEMPOTENCY_MISMATCH'
+                throw e
+              }
+              isPaid = Boolean(locked.isPaid)
+              nextDueDate = locked.nextDueDate
+              replayed = true
+              return
+            }
+          }
+
+          if (locked.status === 'rejected') {
+            const e = new Error('Rejected expenses cannot be marked as paid')
+            e.statusCode = 400
+            throw e
+          }
+
+          // BA-05: an expense at or above the store threshold needs an admin
+          // approval before it can be paid. Below-threshold pending expenses
+          // keep the pre-BA-05 pay path.
+          const threshold = await resolveApprovalThreshold(locked.store, { transaction: t })
+          if (expenseNeedsApproval(threshold, locked.amount) && locked.status !== 'approved') {
+            const e = new Error('Expense must be approved before it can be marked as paid')
+            e.statusCode = 409
+            e.code = 'EXPENSE_NOT_APPROVED'
+            throw e
+          }
+
           if (locked.isPaid && !locked.frequency) {
             const e = new Error('Pengeluaran ini sudah dibayar')
             e.statusCode = 409
             e.code = 'EXPENSE_ALREADY_PAID'
             throw e
           }
+
+          isPaid = true
+          nextDueDate = locked.nextDueDate
+          if (locked.frequency) {
+            const next = addInterval(
+              new Date(locked.nextDueDate || locked.date || new Date()),
+              locked.frequency
+            )
+            if (
+              locked.recurringEndDate &&
+              new Date(next) > new Date(locked.recurringEndDate)
+            ) {
+              nextDueDate = null
+            } else {
+              nextDueDate = next
+              isPaid = false
+            }
+          }
+
           const payment = await db.expense_payment.create(
             {
-              expenseId: expense.id,
-              store: store || expense.store,
-              amount: expense.amount || 0,
+              expenseId: locked.id,
+              store: store || locked.store,
+              amount: locked.amount || 0,
               paymentDate: paymentDate || new Date(),
               paymentMethod: method,
               note: note || null,
-              createdBy
+              createdBy,
+              idempotencyKey
             },
             { transaction: t }
           )
-          await expense.update(
+          await locked.update(
             { isPaid, nextDueDate, paidAt: isPaid ? new Date() : null, modifiedBy: createdBy },
             { transaction: t }
           )
           if (cashRegisterId == null) return
           const register = await db.cashRegister.findOne({
-            where: { id: cashRegisterId, store: expense.store },
+            where: { id: cashRegisterId, store: locked.store },
             transaction: t,
             lock: t.LOCK.UPDATE
           })
@@ -863,8 +977,8 @@ const expenseController = {
               cashRegisterId: register.id,
               type: 'cash_out',
               reasonCode: 'petty_cash',
-              amount: Math.round(Number(expense.amount) || 0),
-              notes: `Pengeluaran ${expense.expenseNumber || '#' + expense.id}: ${expense.description || ''}`.trim(),
+              amount: Math.round(Number(locked.amount) || 0),
+              notes: `Pengeluaran ${locked.expenseNumber || '#' + locked.id}: ${locked.description || ''}`.trim(),
               status: 'active',
               createdBy,
               approvedBy: createdBy,
@@ -875,13 +989,45 @@ const expenseController = {
           )
         })
       } catch (err) {
+        if (err.name === 'SequelizeUniqueConstraintError' && idempotencyKey) {
+          const existing = await db.expense_payment.findOne({
+            where: { expenseId: expense.id, idempotencyKey }
+          })
+          if (existing) {
+            if (
+              !sameExpensePaymentRequest(existing, {
+                amount: expense.amount || 0,
+                method,
+                note
+              })
+            ) {
+              return res.status(409).json({
+                success: false,
+                code: 'IDEMPOTENCY_MISMATCH',
+                message: 'Idempotency key already used with a different payload'
+              })
+            }
+            const fresh = await db.expense.findByPk(expense.id)
+            return res.status(200).json({
+              success: true,
+              message: 'Success mark expense as paid',
+              data: {
+                id: fresh.id,
+                isPaid: fresh.isPaid,
+                nextDueDate: fresh.nextDueDate
+              }
+            })
+          }
+        }
         if (err.statusCode) {
           return res.status(err.statusCode).json({ success: false, code: err.code, message: err.message })
         }
         throw err
       }
 
-      createAudit(req, 'update', 'expense', id, `Marked expense as paid: ${id}`)
+      if (!replayed) {
+        createAudit(req, 'update', 'expense', id, `Marked expense as paid: ${id}`)
+      }
 
       return res.status(200).json({
         success: true,
