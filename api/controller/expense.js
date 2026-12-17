@@ -16,6 +16,46 @@ const {
 // Also read by cashRegister.js (CASH_EXPENSE_RULE_EXCLUSIONS).
 const EXPENSE_PAYMENT_KEY = 'expense-payment:'
 
+// BA-02 / E-59: the active drawer cash-outs of an expense's payments. Each is
+// marked 'reversed' (the cash is back in that drawer); refused with
+// CASH_REGISTER_CLOSED once the shift it came from is closed. Returns how
+// many were reversed.
+async function reverseDrawerPayments(expense, t) {
+  const payments = await db.expense_payment.findAll({
+    where: { expenseId: expense.id },
+    attributes: ['id'],
+    transaction: t
+  })
+  const keys = payments.map((p) => `${EXPENSE_PAYMENT_KEY}${p.id}`)
+  const movements = keys.length
+    ? await db.cashMovement.findAll({
+        where: { idempotencyKey: keys, status: 'active', type: 'cash_out' },
+        transaction: t,
+        lock: t.LOCK.UPDATE
+      })
+    : []
+  for (const mv of movements) {
+    const register = await db.cashRegister.findByPk(mv.cashRegisterId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE
+    })
+    if (!register || register.status !== 'open') {
+      const e = new Error('Shift kas tempat pengeluaran ini dibayar sudah ditutup')
+      e.statusCode = 409
+      e.code = 'CASH_REGISTER_CLOSED'
+      throw e
+    }
+    // 'reversed' drops it from the drawer totals: the cash is back where it
+    // was before the payment (no extra correction row — an F2 reversal would
+    // add an opposite movement on top).
+    await mv.update(
+      { status: 'reversed', notes: `${mv.notes || ''} (dibatalkan)`.trim() },
+      { transaction: t }
+    )
+  }
+  return movements.length
+}
+
 const toStoreId = (value) => {
   if (value === undefined || value === null || value === '') return null
   const n = Number(value)
@@ -878,38 +918,7 @@ const expenseController = {
       // drawer goes back into that drawer. Refused once that shift is closed.
       try {
         await db.sequelize.transaction(async (t) => {
-          const payments = await db.expense_payment.findAll({
-            where: { expenseId: expense.id },
-            attributes: ['id'],
-            transaction: t
-          })
-          const keys = payments.map((p) => `${EXPENSE_PAYMENT_KEY}${p.id}`)
-          const movements = keys.length
-            ? await db.cashMovement.findAll({
-                where: { idempotencyKey: keys, status: 'active', type: 'cash_out' },
-                transaction: t,
-                lock: t.LOCK.UPDATE
-              })
-            : []
-          for (const mv of movements) {
-            const register = await db.cashRegister.findByPk(mv.cashRegisterId, {
-              transaction: t,
-              lock: t.LOCK.UPDATE
-            })
-            if (!register || register.status !== 'open') {
-              const e = new Error('Shift kas tempat pengeluaran ini dibayar sudah ditutup')
-              e.statusCode = 409
-              e.code = 'CASH_REGISTER_CLOSED'
-              throw e
-            }
-            // 'reversed' drops it from the drawer totals: the cash is back
-            // where it was before the payment (no extra correction row —
-            // an F2 reversal would add an opposite movement on top).
-            await mv.update(
-              { status: 'reversed', notes: `${mv.notes || ''} (dibatalkan)`.trim() },
-              { transaction: t }
-            )
-          }
+          await reverseDrawerPayments(expense, t)
           await expense.update(
             { isPaid: false, paidAt: null, modifiedBy: createdBy },
             { transaction: t }
@@ -1047,24 +1056,39 @@ const expenseController = {
       }
 
       let journalJob = null
-      await db.sequelize.transaction(async (t) => {
-        await expense.update(
-          {
-            isActive,
-            modifiedBy: req.user?.id || null
-          },
-          { transaction: t }
-        )
+      try {
+        await db.sequelize.transaction(async (t) => {
+          // E-59: voiding an expense that was paid from a drawer puts the
+          // cash back in that drawer (same rule as mark-unpaid); a void must
+          // never leave the shift short of money it still holds.
+          const locked = await db.expense.findByPk(expense.id, { transaction: t, lock: t.LOCK.UPDATE })
+          const reversed = !isActive && locked.isPaid
+            ? await reverseDrawerPayments(locked, t)
+            : 0
+          await locked.update(
+            {
+              isActive,
+              ...(reversed ? { isPaid: false, paidAt: null } : {}),
+              modifiedBy: req.user?.id || null
+            },
+            { transaction: t }
+          )
 
-        journalJob = await enqueueAccountingJob({
-          jobType: 'expense_journal_sync',
-          store: store || expense.store,
-          referenceType: 'expense',
-          referenceId: expense.id,
-          payload: { expenseId: expense.id },
-          transaction: t
+          journalJob = await enqueueAccountingJob({
+            jobType: 'expense_journal_sync',
+            store: store || expense.store,
+            referenceType: 'expense',
+            referenceId: expense.id,
+            payload: { expenseId: expense.id },
+            transaction: t
+          })
         })
-      })
+      } catch (err) {
+        if (err.statusCode) {
+          return res.status(err.statusCode).json({ success: false, code: err.code, message: err.message })
+        }
+        throw err
+      }
 
       const journalResult = await attemptJob(journalJob)
       await recordImmediateAttempt(journalJob, journalResult)
