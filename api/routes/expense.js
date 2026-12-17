@@ -48,7 +48,7 @@ router.post(
   '/add',
   authorization,
   validateStoreAccess,
-  requireRole('super_admin', 'admin'),
+  requireRole('super_admin', 'admin', 'kasir'),
   validate(createExpenseSchema),
   expenseController.create
 )

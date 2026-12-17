@@ -288,8 +288,9 @@ const expenseController = {
       } = req.body
       const createdBy = req.user?.id || null
       const resolvedCategory = categoryId || category
+      const effectiveStatus = req.user?.roleType === 'kasir' ? 'pending' : status
 
-      const isDraft = status === 'draft'
+      const isDraft = effectiveStatus === 'draft'
       if (!isDraft && (!resolvedCategory || !amount)) {
         return res.status(400).json({
           success: false,
@@ -300,7 +301,7 @@ const expenseController = {
       const expenseNumber = generateExpenseNumber()
       const resolvedDate = date || new Date()
       const resolvedFrequency = frequency === 'once' ? null : frequency || null
-      const resolvedStatus = status || 'pending'
+      const resolvedStatus = effectiveStatus || 'pending'
 
       let journalJob = null
       const expense = await db.sequelize.transaction(async (t) => {
