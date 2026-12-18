@@ -341,6 +341,7 @@ module.exports = {
   dueAtFrom,
   normalizeServiceConfig,
   normalizeLaundrySettings,
+  DEFAULT_APPROVAL_THRESHOLD,
   LAUNDRY_TENANT_SETTING_KEYS,
   publicLaundrySettings,
   manualDiscountCap,

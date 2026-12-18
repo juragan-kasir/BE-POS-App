@@ -473,6 +473,16 @@ const E2_BATCHES = Object.freeze({
     // Adds the demo flag and the replay table the provision endpoint writes;
     // the model reads both, so run B34 BEFORE the merge.
     openGates: []
+  }),
+  B35: deepFreeze({
+    id: 'B35',
+    title: 'expense_payment.idempotencyKey (RV6-7 / BA-05 markPaid retry)',
+    expectedCount: 1,
+    migrations: ['20261218000001-expense-payment-idempotency.js'],
+    // RV6-7 / BA-05: the expense payment model reads idempotencyKey and the
+    // partial unique index serialises same-key retries, so run B35 BEFORE
+    // the merge.
+    openGates: []
   })
 })
 
@@ -510,7 +520,8 @@ const BATCH_ORDER = Object.freeze([
   'B31',
   'B32',
   'B33',
-  'B34'
+  'B34',
+  'B35'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members
