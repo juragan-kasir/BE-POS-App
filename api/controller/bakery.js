@@ -425,6 +425,21 @@ exports.createOrder = bakeryRoute({ perm: 'bakery.order.manage', store: true }, 
   if (prior) return replayOrMismatch(prior, requestHash)
 
   const settings = tenantSettings(bakery.tenant)
+  const scheduledMs = new Date(input.scheduledAt).getTime()
+  if (!Number.isFinite(scheduledMs)) {
+    throw new BakeryError('VALIDATION_FAILED', 'Jadwal ambil tidak valid', 400, { field: 'scheduledAt' })
+  }
+  // BA-08 / VB-04: pickup must be at least the tenant lead time from now.
+  const leadTimeMinutes = Math.max(0, Number(settings.leadTimeMinutes) || 0)
+  const earliestMs = Date.now() + leadTimeMinutes * 60 * 1000
+  if (scheduledMs < earliestMs) {
+    const earliestAllowedAt = new Date(earliestMs).toISOString()
+    throw new BakeryError('LEAD_TIME_NOT_MET', `Jadwal ambil terlalu cepat. Paling cepat ${earliestAllowedAt}`, 422, {
+      field: 'scheduledAt',
+      earliestAllowedAt,
+      leadTimeMinutes
+    })
+  }
   if (input.fulfillmentType === 'delivery') {
     if (!settings.deliveryEnabled) throw new BakeryError('VALIDATION_FAILED', 'Pengiriman belum diaktifkan di pengaturan', 400, { field: 'fulfillmentType' })
     if (!input.deliveryAddress) throw new BakeryError('VALIDATION_FAILED', 'Alamat pengiriman wajib diisi', 400, { field: 'deliveryAddress' })
