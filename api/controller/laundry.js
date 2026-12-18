@@ -4,7 +4,7 @@ const db = require('../../db/models')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { resolveCounterStore, createOrderItems, sessionCashier } = require('./order')
 const { normalizeServiceConfig, validateServiceConfig, lineTotal, surchargeFor, dueAtFrom, normalizeLaundrySettings, manualDiscountCap } = require('../service/laundryPricing')
-const bcrypt = require('bcrypt')
+const { verifyOwnerPin } = require('../service/laundryOwnerPin')
 const { normalizePaymentMethod, requireTenderReference } = require('../service/canonicalPayment')
 const { resolvePaymentMethodName } = require('../service/paymentTypeName')
 const { resolveAttributedRegister } = require('../service/settlementAttribution')
@@ -622,6 +622,20 @@ exports.cancelOrder = async (req, res) => {
     if (!scope.store) return res.status(scope.status).json(scope.body)
     const { reason, refundAmount = 0, refundMethod, referenceNumber, approverPin, idempotencyKey } = req.body
     let reversalJob = null
+    // Verify the PIN before opening the order transaction: the PIN service
+    // keeps its own transaction so a wrong attempt survives a later failure,
+    // and two nested pool connections per request could starve the pool under
+    // parallel cancels. The transaction re-checks the status and only repeats
+    // the check if the order moved into an approval state in between.
+    let pinChecked = false
+    const pre = await LaundryOrder.findOne({
+      where: { orderId: req.params.id, store: scope.store },
+      attributes: ['processStatus']
+    })
+    if (pre && ['WASHING', 'IRONING', 'READY'].includes(pre.processStatus)) {
+      await verifyOwnerPin(scope.store, approverPin)
+      pinChecked = true
+    }
     const result = await withDeadlockRetry(() => db.sequelize.transaction(async (t) => {
       reversalJob = null
       const order = await Order.findOne({ where: { id: req.params.id, store: scope.store }, transaction: t, lock: t.LOCK.UPDATE })
@@ -646,12 +660,8 @@ exports.cancelOrder = async (req, res) => {
       }
       const refund = requestedRefund
       const needsApproval = !['RECEIVED'].includes(laundry.processStatus)
-      if (needsApproval) {
-        const outlet = await Location.findByPk(scope.store, { transaction: t })
-        const hash = outlet?.getDataValue('laundrySettings')?.ownerPinHash
-        if (!hash) refuse(422, 'OWNER_PIN_NOT_SET', 'Owner PIN is not configured for this outlet')
-        const ok = await bcrypt.compare(String(approverPin || ''), hash)
-        if (!ok) refuse(403, 'INVALID_OWNER_PIN', 'Invalid owner PIN')
+      if (needsApproval && !pinChecked) {
+        await verifyOwnerPin(scope.store, approverPin)
       }
 
       if (idempotencyKey) {
@@ -741,7 +751,9 @@ exports.cancelOrder = async (req, res) => {
     const data = await getFullLaundryOrder(result.id, scope.store)
     return res.json({ success: true, data })
   } catch (e) {
-    return res.status(e.statusCode || 500).json({ success: false, message: e.message, code: e.code })
+    const body = { success: false, message: e.message, code: e.code }
+    if (e.details) body.details = e.details
+    return res.status(e.statusCode || 500).json(body)
   }
 }
 

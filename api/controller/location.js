@@ -69,7 +69,15 @@ const hashOwnerPinIfPresent = async (rawSettings, existingSettings) => {
     ? String(rawSettings.ownerPin).trim()
     : ''
   if (pin) normalized.ownerPinHash = await bcrypt.hash(pin, 10)
-  else normalized.ownerPinHash = existingSettings?.ownerPinHash || null
+  else {
+    normalized.ownerPinHash = existingSettings?.ownerPinHash || null
+    // Keep an in-progress lock across unrelated outlet edits; setting a new
+    // PIN above intentionally starts with a clean count.
+    if (existingSettings && typeof existingSettings === 'object') {
+      if (existingSettings.ownerPinFailures !== undefined) normalized.ownerPinFailures = existingSettings.ownerPinFailures
+      if (existingSettings.ownerPinLockedUntil !== undefined) normalized.ownerPinLockedUntil = existingSettings.ownerPinLockedUntil
+    }
+  }
   delete normalized.ownerPin
   return normalized
 }
