@@ -2,7 +2,9 @@
 
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
+const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision } = require('../service/tenantProvisioningService')
 
@@ -154,6 +156,8 @@ async function summariesFor(rows) {
       businessType: t.businessType || 'fnb',
       status: t.status,
       isDemo: t.isDemo === true,
+      demoExpiresAt: t.demoExpiresAt || null,
+      demoExpired: isDemoExpired(t),
       outletCount: outletCounts.get(t.id) || 0,
       ownerCount: ownerCounts.get(t.id) || 0,
       owner: owner ? { id: owner.id, fullName: owner.fullName, userName: owner.userName } : null,
@@ -201,4 +205,56 @@ async function listTenants(req, res) {
   return res.status(200).json({ items, page, pageSize, total: count })
 }
 
-module.exports = { provisionTenant, availability, listTenants }
+// POST /platform/tenants/:id/demo  (DR-33, BR-ORG-008/012)
+// { duration: '5d' | '14d' | '30d' | '60d' } — a new demo period from now
+// (also lifts an expired demo at once); { duration: null } — end the demo,
+// the tenant becomes a normal one. Audited; data is never touched.
+async function setDemo(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Tenant not found' })
+
+  const parsed = demoSettingSchema.safeParse(req.body || {})
+  if (!parsed.success) {
+    return res.status(400).json({
+      success: false,
+      code: 'VALIDATION_FAILED',
+      message: 'Request validation failed',
+      details: { issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }
+    })
+  }
+
+  try {
+    const tenant = await db.sequelize.transaction(async (transaction) => {
+      const row = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE })
+      if (!row) return null
+      const previousState = { isDemo: row.isDemo === true, demoExpiresAt: row.demoExpiresAt || null }
+      const { duration } = parsed.data
+      row.isDemo = duration !== null
+      row.demoExpiresAt = duration === null ? null : demoExpiresAtFor(duration)
+      await row.save({ transaction })
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id },
+        req,
+        action: 'update',
+        entity: 'tenant',
+        entityId: row.id,
+        description: duration === null ? `update: end demo of tenant ${row.code}` : `update: demo ${duration} for tenant ${row.code}`,
+        tenantId: row.id,
+        previousState,
+        newState: { isDemo: row.isDemo, demoExpiresAt: row.demoExpiresAt },
+        result: 'SUCCESS',
+        source: 'platform-demo',
+        transaction
+      })
+      return row
+    })
+    if (!tenant) return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'Tenant not found' })
+    const [summary] = await summariesFor([tenant])
+    return res.status(200).json({ success: true, tenant: summary })
+  } catch (err) {
+    console.error('[platform] set demo failed:', err)
+    return res.status(500).json({ success: false, code: 'INTERNAL_ERROR', message: 'Internal Server Error' })
+  }
+}
+
+module.exports = { provisionTenant, availability, listTenants, setDemo }

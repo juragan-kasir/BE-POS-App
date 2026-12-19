@@ -483,6 +483,15 @@ const E2_BATCHES = Object.freeze({
     // partial unique index serialises same-key retries, so run B35 BEFORE
     // the merge.
     openGates: []
+  }),
+  B36: deepFreeze({
+    id: 'B36',
+    title: 'tenant.demoExpiresAt (DR-33 demo tenants expire)',
+    expectedCount: 1,
+    migrations: ['20261219000001-tenant-demo-expiry.js'],
+    // DR-33: the tenant model reads demoExpiresAt (every authenticated
+    // request loads tenants through it), so run B36 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -521,7 +530,8 @@ const BATCH_ORDER = Object.freeze([
   'B32',
   'B33',
   'B34',
-  'B35'
+  'B35',
+  'B36'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

@@ -730,7 +730,9 @@ module.exports = async () => {
     '20261210000001-provisioning-foundation',
     // RV6-7 / BA-05: adds expense_payment.idempotencyKey + its partial unique
     // index, both absent from the committed snapshot.
-    '20261218000001-expense-payment-idempotency'
+    '20261218000001-expense-payment-idempotency',
+    // DR-33: adds tenant.demoExpiresAt, absent from the committed snapshot.
+    '20261219000001-tenant-demo-expiry'
   ]
   try {
     const { Sequelize } = require('sequelize')

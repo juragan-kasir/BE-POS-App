@@ -50,6 +50,8 @@ const {
   buildResetPasswordEmail
 } = require('../../utils/emailService')
 const { hashResetToken, resetTokenMatches } = require('../../utils/resetToken')
+const { tenantLifecycleBlock } = require('../../utils/authorization')
+const { demoExpiredBody } = require('../../utils/demoExpiry')
 
 // Get User By Location
 // CRIT-2: ordinary roles (user/admin/kasir) are ALWAYS restricted to their own
@@ -605,6 +607,25 @@ exports.login = async (req, res) => {
       return res.status(401).json({
         message: 'Password Salah'
       })
+    }
+
+    // DR-33 (BR-ORG-010): an account bound only to expired demo tenants is
+    // refused here with its own code, before any session is minted, so every
+    // app can show "masa demo berakhir". Suspended tenants are unchanged
+    // (G-15: generic 403 on the first authenticated request).
+    const tenantBlock = await tenantLifecycleBlock(db, findUser)
+    if (tenantBlock?.demoExpired) {
+      await recordAudit({
+        actor: { id: findUser.id, name: findUser.userName },
+        req,
+        action: AUDIT_ACTIONS.LOGIN,
+        entity: 'AUTH',
+        entityId: findUser.id,
+        result: 'DENIED',
+        reason: 'DEMO_EXPIRED',
+        source: 'password'
+      })
+      return res.status(403).json(demoExpiredBody(tenantBlock.demoExpiresAt))
     }
 
     // AUTH-1 P1: every login credential is bound to an authorization session

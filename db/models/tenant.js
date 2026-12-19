@@ -40,6 +40,11 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
         defaultValue: false
       },
+      // DR-33 (B36): when a demo tenant stops working. NULL = no end.
+      demoExpiresAt: {
+        type: DataTypes.DATE,
+        allowNull: true
+      },
       // Owner/tenant hierarchy Phase 1: the tenant's owning user. Nullable
       // so pre-hierarchy tenants stay valid; onboarding assigns it in a
       // later task. SET NULL on user delete — a retired owner never blocks

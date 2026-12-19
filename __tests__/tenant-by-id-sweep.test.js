@@ -100,7 +100,9 @@ const PREFIX_MODEL = {
   '/salon/queue/': 'salon_queue_ticket',
   // Bakery pre-orders (B28): outlets are location rows, orders bakery_order.
   '/bakery/stores/': 'location',
-  '/bakery/orders/': 'bakery_order'
+  '/bakery/orders/': 'bakery_order',
+  // DR-33: platform console routes take a tenant id (platform admins only).
+  '/platform/tenants/': 'tenant'
 }
 const PARAM_MODEL = {
   supplierId: 'supplier',

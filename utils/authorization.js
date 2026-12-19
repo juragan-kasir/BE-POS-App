@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken')
 const userContext = require('./userContext')
 const { SESSION_COOKIE } = require('./sessionCookie')
 const { allowedOrigins, isDevLocalhost } = require('../api/utils/corsOptions')
+const { isDemoExpired, demoExpiredBody } = require('./demoExpiry')
 
 // ---------------------------------------------------------------------------
 // Canonical cutover boundary (F5/TASK 6).
@@ -83,7 +84,14 @@ const ACCOUNT_ATTRIBUTES = ['id', 'userName', 'fullName', 'roleType', 'roleId', 
 // global super_admin, or an ACTIVE platform_admin grant): they administer
 // tenants and must be able to reactivate one.
 const tenantIsActive = (tenant) =>
-  tenant != null && tenant.deletedAt == null && tenant.status === 'active'
+  tenant != null && tenant.deletedAt == null && tenant.status === 'active' && !isDemoExpired(tenant)
+
+// DR-33: an otherwise-active demo tenant whose period has passed. Told apart
+// from suspension so the client can show "masa demo berakhir" (BR-ORG-010).
+const isExpiredDemoOnly = (tenant) =>
+  tenant != null && tenant.deletedAt == null && tenant.status === 'active' && isDemoExpired(tenant)
+
+const TENANT_LIFECYCLE_ATTRIBUTES = ['id', 'status', 'deletedAt', 'isDemo', 'demoExpiresAt']
 
 const positiveId = (value) => {
   if (typeof value === 'number') return Number.isInteger(value) && value > 0 ? value : null
@@ -103,10 +111,11 @@ const isPlatformActor = async (db, account) => {
   return false
 }
 
-// False = tenant lifecycle does not block the credential (also the
-// no-tenant-binding case). True = the account is bound only to suspended or
-// soft-deleted tenants.
-const boundOnlyToInactiveTenants = async (db, account) => {
+// null = tenant lifecycle does not block the credential (also the
+// no-tenant-binding case). Otherwise the account is bound only to suspended,
+// soft-deleted or expired-demo tenants: { demoExpired: true, demoExpiresAt }
+// when every binding is an expired demo (DR-33), else { demoExpired: false }.
+const tenantLifecycleBlock = async (db, account) => {
   const tenants = []
   const homeStore = positiveId(account.store)
   if (homeStore != null) {
@@ -114,18 +123,18 @@ const boundOnlyToInactiveTenants = async (db, account) => {
     const homeTenantId = store ? positiveId(store.tenantId) : null
     if (homeTenantId != null) {
       const homeTenant = await db.tenant.findByPk(homeTenantId, {
-        attributes: ['id', 'status', 'deletedAt'],
+        attributes: TENANT_LIFECYCLE_ATTRIBUTES,
         paranoid: false
       })
       // Fast path: an active home-store tenant allows without any further
       // read (the common case — no platform-grant or membership lookup).
-      if (tenantIsActive(homeTenant)) return false
+      if (tenantIsActive(homeTenant)) return null
       if (homeTenant) tenants.push(homeTenant)
     }
   }
 
   // Only potentially-blocked accounts pay for the platform-grant lookup.
-  if (await isPlatformActor(db, account)) return false
+  if (await isPlatformActor(db, account)) return null
 
   const memberships = await db.tenantMembership.findAll({
     where: { userId: account.id },
@@ -133,7 +142,7 @@ const boundOnlyToInactiveTenants = async (db, account) => {
       {
         model: db.tenant,
         as: 'tenant',
-        attributes: ['id', 'status', 'deletedAt'],
+        attributes: TENANT_LIFECYCLE_ATTRIBUTES,
         required: false,
         paranoid: false
       }
@@ -145,8 +154,16 @@ const boundOnlyToInactiveTenants = async (db, account) => {
 
   // No binding at all (platform/vendor account or a legacy store without a
   // tenant): not a tenant-suspension concern.
-  if (tenants.length === 0) return false
-  return !tenants.some(tenantIsActive)
+  if (tenants.length === 0) return null
+  if (tenants.some(tenantIsActive)) return null
+  if (tenants.every(isExpiredDemoOnly)) {
+    const latest = tenants.reduce((max, t) => {
+      const at = new Date(t.demoExpiresAt)
+      return !max || at > max ? at : max
+    }, null)
+    return { demoExpired: true, demoExpiresAt: latest }
+  }
+  return { demoExpired: false }
 }
 
 // One query: the session row joined with its owning account. paranoid:false
@@ -218,13 +235,15 @@ const authenticateCredential = async (token) => {
   // G-15: a suspended or soft-deleted tenant authorizes nothing, on every
   // route. Same denial shape as the account-eligibility gate so tenant state
   // is not disclosed.
-  let tenantBlocked = false
+  let tenantBlock = null
   try {
-    tenantBlocked = await boundOnlyToInactiveTenants(require('../db/models'), account)
+    tenantBlock = await tenantLifecycleBlock(require('../db/models'), account)
   } catch {
     return deny(500, { message: 'Internal Server Error' })
   }
-  if (tenantBlocked) {
+  if (tenantBlock) {
+    // DR-33 exception to G-15: an expired demo says so (BR-ORG-010).
+    if (tenantBlock.demoExpired) return deny(403, demoExpiredBody(tenantBlock.demoExpiresAt))
     return deny(403, { message: 'Akses Ditolak - Anda tidak memiliki izin' })
   }
 
@@ -319,6 +338,7 @@ module.exports.getCredential = getCredential
 module.exports.authenticateCredential = authenticateCredential
 module.exports.getVerifiedBearerPayload = getVerifiedBearerPayload
 module.exports.hasVerifiedBearerCredential = hasVerifiedBearerCredential
+module.exports.tenantLifecycleBlock = tenantLifecycleBlock
 
 // Canonical permission gate for migrated routes.
 //
