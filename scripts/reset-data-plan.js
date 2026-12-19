@@ -36,7 +36,7 @@ const checkConfirmation = ({ host, database, confirmHost, confirmDb }) => {
   return { execute: true, reason: null }
 }
 
-const PLATFORM_TEAM_NAMES = ['teddy', 'angga', 'luthfi', 'surya', 'febi']
+const PLATFORM_TEAM_NAMES = ['teddy', 'angga', 'luthfi', 'surya', 'febi', 'michael']
 
 // After a wipe nobody could log in with a random seed password, so refuse to
 // start unless the operator chose them: the global super admin and every

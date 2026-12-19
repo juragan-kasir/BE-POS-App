@@ -3,7 +3,7 @@
 const bcrypt = require('bcrypt')
 const { seedPassword } = require('../../utils/seedCredential')
 
-// Platform team (owner, 2026-12-19): the people who run the Platform Admin
+// Platform team (owner, 2026-12-19; michael added the same day): the people who run the Platform Admin
 // console. They are NOT global super_admin accounts — BR-ORG-006 keeps exactly
 // one (`super_admin`). Each is an ordinary account (roleType `user`, no store,
 // so legacy routes give it nothing) plus an ACTIVE `platform_admin` grant,
@@ -18,7 +18,9 @@ const PLATFORM_TEAM = Object.freeze([
   { userName: 'angga', fullName: 'Angga' },
   { userName: 'luthfi', fullName: 'Luthfi' },
   { userName: 'surya', fullName: 'Surya' },
-  { userName: 'febi', fullName: 'Febi' }
+  { userName: 'febi', fullName: 'Febi' },
+  // Owner, 2026-12-19: sixth console account.
+  { userName: 'michael', fullName: 'Michael' }
 ])
 
 const passwordEnvFor = (userName) => {

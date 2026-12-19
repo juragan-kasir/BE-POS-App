@@ -37,8 +37,8 @@ afterAll(async () => {
   await db.sequelize.close()
 })
 
-test('the seeded team is the five console accounts', () => {
-  expect(seeder.PLATFORM_TEAM.map((m) => m.userName)).toEqual(['teddy', 'angga', 'luthfi', 'surya', 'febi'])
+test('the seeded team is the six console accounts', () => {
+  expect(seeder.PLATFORM_TEAM.map((m) => m.userName)).toEqual(['teddy', 'angga', 'luthfi', 'surya', 'febi', 'michael'])
 })
 
 test('creates ordinary accounts with an ACTIVE grant, never a global super_admin', async () => {
