@@ -119,6 +119,8 @@ test('returns the exact TenantSummary shape with owner, counts and last activity
     'businessType',
     'code',
     'createdAt',
+    'demoExpired',
+    'demoExpiresAt',
     'id',
     'isDemo',
     'lastActivityAt',
@@ -135,6 +137,8 @@ test('returns the exact TenantSummary shape with owner, counts and last activity
     businessType: 'fnb',
     status: 'active',
     isDemo: false,
+    demoExpiresAt: null,
+    demoExpired: false,
     outletCount: 2,
     ownerCount: 1,
     owner: { id: ownerA.id, fullName: 'Owner Alpha', userName: ownerA.userName }

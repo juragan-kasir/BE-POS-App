@@ -1,0 +1,14 @@
+{
+  "rehearsal": "w02r4-staging",
+  "startedAt": "2026-12-19T14:10:09.595Z",
+  "operator": "teddyferdianabraramrullah",
+  "commit": null,
+  "target": "staging",
+  "manifestSha256": null,
+  "postgresVersion": null,
+  "stagingDb": null,
+  "steps": {},
+  "result": "refused",
+  "error": "[rehearse-staging] REFUSED: repository migrations 275 != expected 274; review the manifest first",
+  "finishedAt": "2026-12-19T14:10:09.600Z"
+}

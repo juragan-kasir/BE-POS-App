@@ -22,5 +22,6 @@ router.use(authorization, authorizationContextMiddleware, requirePlatformAdmin)
 router.get('/availability', availabilityLimiter, controller.availability)
 router.get('/tenants', controller.listTenants)
 router.post('/tenants/provision', controller.provisionTenant)
+router.post('/tenants/:id/demo', controller.setDemo)
 
 module.exports = router

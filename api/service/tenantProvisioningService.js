@@ -15,6 +15,7 @@ const db = require('../../db/models')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeLaundrySettings } = require('./laundryPricing')
 const { appUrlFor } = require('../../utils/appUrl')
+const { demoExpiresAtFor } = require('../../utils/demoExpiry')
 const { createMembership } = require('./membershipAssignmentService')
 
 const PASSWORD_LENGTH = 12
@@ -42,7 +43,12 @@ function normalizePayload(input) {
       name: String(input.tenant.name).trim(),
       city: input.tenant.city ? String(input.tenant.city).trim() : null,
       phone: input.tenant.phone ? String(input.tenant.phone).trim() : null,
-      isDemo: input.tenant.isDemo === true
+      isDemo: input.tenant.isDemo === true,
+      // Only present when set, so a request without it hashes exactly as
+      // before DR-33 (stored Idempotency-Key replays stay valid).
+      ...(input.tenant.isDemo === true && input.tenant.demoDuration
+        ? { demoDuration: String(input.tenant.demoDuration) }
+        : {})
     },
     outlet: {
       name: String(input.outlet.name).trim(),
@@ -73,6 +79,7 @@ function buildResponse(tenant, outlet, owner, businessType, credentials) {
       businessType: tenant.businessType,
       status: tenant.status,
       isDemo: tenant.isDemo === true,
+      demoExpiresAt: tenant.demoExpiresAt || null,
       outletCount: 1,
       owner: { id: owner.id, fullName: owner.fullName, userName: owner.userName },
       createdAt: tenant.createdAt,
@@ -199,6 +206,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
           status: 'active',
           businessType: payload.businessType,
           isDemo: payload.tenant.isDemo,
+          demoExpiresAt: payload.tenant.demoDuration ? demoExpiresAtFor(payload.tenant.demoDuration) : null,
           salonSettings:
             payload.businessType === 'salon'
               ? { salonProfile: payload.outlet.salon.salonProfile }
@@ -303,7 +311,8 @@ async function provision({ req, actor, idempotencyKey, input }) {
           name: tenant.name,
           businessType: tenant.businessType,
           status: tenant.status,
-          isDemo: tenant.isDemo
+          isDemo: tenant.isDemo,
+          demoExpiresAt: tenant.demoExpiresAt || null
         },
         result: 'SUCCESS',
         source: 'platform-provision',

@@ -9111,6 +9111,24 @@ The owner PIN is per outlet and approves a cashier refund (BR-SLN-015).
 
 ---
 
+## Platform (Console) — demo period (DR-33)
+
+All `/platform/*` routes need a platform admin (global super_admin or an ACTIVE `platform_admin` grant); anyone else gets `403 PLATFORM_ONLY`.
+
+- `POST /platform/tenants/provision` — `tenant.isDemo: true` may carry `tenant.demoDuration`: `5d` | `14d` | `30d` | `60d` (5 days, 2 weeks, 1 month, 2 months, counted from now). `demoDuration` without `isDemo: true` → `400`. The response `tenant` carries `demoExpiresAt` (ISO or `null`; a demo without a period never expires).
+- `GET /platform/tenants` — every item carries `isDemo`, `demoExpiresAt`, `demoExpired`.
+- `POST /platform/tenants/:id/demo` — body `{ "duration": "5d" | "14d" | "30d" | "60d" | null }`. A duration sets a new period from now (also lifts an expired demo at once); `null` ends the demo (the tenant becomes a normal one). `200 { success, tenant }` (same shape as a list item), `400 VALIDATION_FAILED`, `404 NOT_FOUND`. Audited (`source: platform-demo`).
+
+**When a demo has expired** (`now ≥ demoExpiresAt`), for every account bound only to expired demo tenants (owner, admin, kasir, staff; platform admins are exempt):
+
+- `POST /auth/login` → `403 { "code": "DEMO_EXPIRED", "message": "...", "demoExpiresAt": "<ISO>" }` (no session is created);
+- any authenticated request with a running session → the same `403 DEMO_EXPIRED` body;
+- customer QR ordering `/order/customer-*` for an outlet of that tenant → `403 DEMO_EXPIRED` with message "Outlet sedang tidak menerima pesanan".
+
+Data is never deleted. A suspended tenant keeps the generic `403` without a code (G-15).
+
+---
+
 ## Misc
 
 ### GET `/health`

@@ -9,6 +9,8 @@ const { z } = require('zod')
 const BUSINESS_TYPES = ['fnb', 'retail', 'laundry', 'salon', 'bakery', 'booking']
 const SERVICE_MODELS = ['full', 'self', 'hybrid']
 const SALON_PROFILES = ['salon', 'barbershop', 'spa']
+// DR-33: the demo periods the Console offers (utils/demoExpiry.js).
+const DEMO_DURATION_KEYS = ['5d', '14d', '30d', '60d']
 
 const provisionTenantSchema = z
   .object({
@@ -23,7 +25,8 @@ const provisionTenantSchema = z
       name: z.string().trim().min(1).max(150),
       city: z.string().trim().max(100).nullable().optional(),
       phone: z.string().trim().max(30).nullable().optional(),
-      isDemo: z.boolean().optional()
+      isDemo: z.boolean().optional(),
+      demoDuration: z.enum(DEMO_DURATION_KEYS).optional()
     }),
     outlet: z.object({
       name: z.string().trim().min(1).max(150),
@@ -59,9 +62,16 @@ const provisionTenantSchema = z
     if (value.businessType === 'laundry' && !value.outlet.laundry) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'laundry'], message: 'laundry.serviceModel is required for laundry' })
     }
+    if (value.tenant.demoDuration && value.tenant.isDemo !== true) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tenant', 'demoDuration'], message: 'demoDuration needs isDemo: true' })
+    }
     if (value.businessType === 'salon' && !value.outlet.salon) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'salon'], message: 'salon.salonProfile is required for salon' })
     }
   })
 
-module.exports = { provisionTenantSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES }
+// DR-33 — POST /platform/tenants/:id/demo: a new period from now, or null to
+// end the demo (the tenant becomes a normal one).
+const demoSettingSchema = z.object({ duration: z.enum(DEMO_DURATION_KEYS).nullable() }).strict()
+
+module.exports = { provisionTenantSchema, demoSettingSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES, DEMO_DURATION_KEYS }
