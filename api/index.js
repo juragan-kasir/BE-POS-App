@@ -314,6 +314,7 @@ const routes = [
   { path: '/promo', route: promoRoutes },
   { path: '/laundry', route: require('./routes/laundry') },
   { path: '/salon', route: require('./routes/salon') },
+  { path: '/booking', route: require('./routes/booking') },
   { path: '/bakery', route: require('./routes/bakery') },
   { path: '/product-bundle', route: productBundleRoutes },
   { path: '/reports', route: reportingRoutes },

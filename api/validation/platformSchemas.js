@@ -6,7 +6,7 @@ const { z } = require('zod')
 // Required: businessType, tenant{code,name}, outlet{name,timezone,openTime,closeTime},
 // owner{fullName,userName}. Laundry needs outlet.laundry.serviceModel; salon
 // needs outlet.salon.salonProfile. Everything else is optional.
-const BUSINESS_TYPES = ['fnb', 'retail', 'laundry', 'salon', 'bakery']
+const BUSINESS_TYPES = ['fnb', 'retail', 'laundry', 'salon', 'bakery', 'booking']
 const SERVICE_MODELS = ['full', 'self', 'hybrid']
 const SALON_PROFILES = ['salon', 'barbershop', 'spa']
 
