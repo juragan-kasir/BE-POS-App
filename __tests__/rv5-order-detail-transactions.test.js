@@ -140,7 +140,10 @@ afterAll(async () => {
   await db.category.destroy({ where: { id: category?.id }, force: true })
   await db.taxConfig.destroy({ where: { store: stores }, force: true })
   await db.user.destroy({ where: { store: stores }, force: true })
-  await db.journal_entry_line.destroy({ where: {}, force: true })
+  const journalEntries = (await db.journal_entry.findAll({ where: { store: stores }, attributes: ['id'] })).map((j) => j.id)
+  if (journalEntries.length) {
+    await db.journal_entry_line.destroy({ where: { journalEntry: journalEntries }, force: true })
+  }
   await db.journal_entry.destroy({ where: { store: stores }, force: true })
   await db.account.destroy({ where: { store: stores }, force: true })
   await db.location.destroy({ where: { id: stores }, force: true })
