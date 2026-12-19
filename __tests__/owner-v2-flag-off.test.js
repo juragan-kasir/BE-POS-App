@@ -6,13 +6,16 @@ delete process.env.AUTHZ_OWNER_V2
 
 // AUTHZ_OWNER_V2 OFF (the production default until the backfill): the owner
 // hierarchy is inert — no onboarding endpoint, no onboarding prompt, the new
-// vocabulary and the platform_admin table authorize nothing. Every legacy
-// suite runs in this mode unchanged.
+// vocabulary authorizes nothing. Every legacy suite runs in this mode
+// unchanged. Exception (2026-12-19, platform team): an ACTIVE platform_admin
+// grant is a vendor account grant, independent of the owner hierarchy, so it
+// makes the account a platform admin with the LEGACY platform baseline (the
+// same one the global super_admin gets) — never the V2 vocabulary.
 const request = require('supertest')
 const { signSessionToken } = require('../test-helpers/authSession')
 const app = require('../api/index')
 const db = require('../db/models')
-const { resolveAuthorizationContext } = require('../utils/authContext')
+const { resolveAuthorizationContext, ROLE_BASELINE_PERMISSIONS } = require('../utils/authContext')
 
 const JWT_SECRET = process.env.JWT_SECRET_KEY || 'secret-key-user'
 const uniq = () => `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`
@@ -21,6 +24,7 @@ let tenant
 let owner
 let fresh
 let vendor
+let revoked
 
 const mkUser = async (attrs = {}) => {
   const u = await db.user.create({ userName: `ov2off_${uniq()}`, email: `ov2off_${uniq()}@test.com`, status: 'active', roleType: 'user', ...attrs })
@@ -37,6 +41,8 @@ beforeAll(async () => {
   fresh = await mkUser()
   vendor = await mkUser()
   await db.platformAdmin.create({ userId: vendor.id, status: 'ACTIVE' })
+  revoked = await mkUser()
+  await db.platformAdmin.create({ userId: revoked.id, status: 'REVOKED' })
 })
 
 afterAll(async () => {
@@ -62,13 +68,33 @@ test('/auth/context never asks to onboard', async () => {
   expect(res.body.data.context.onboardingRequired).toBe(false)
 })
 
-test('an owner membership and a platform_admin grant authorize nothing', async () => {
+test('an owner membership authorizes nothing', async () => {
   const ownerCtx = await resolveAuthorizationContext(db, { userId: owner.id })
   expect(ownerCtx.effectiveTenantIds).toEqual([])
   expect(ownerCtx.permissions).toEqual([])
+})
+
+test('an ACTIVE platform_admin grant makes a platform admin with the legacy baseline', async () => {
   const vendorCtx = await resolveAuthorizationContext(db, { userId: vendor.id })
-  expect(vendorCtx.isPlatformAdmin).toBe(false)
-  expect(vendorCtx.permissions).toEqual([])
+  expect(vendorCtx.isPlatformAdmin).toBe(true)
+  expect(vendorCtx.activeTenantId).toBeNull()
+  expect(vendorCtx.activeRole).toBe('platform_admin')
+  expect(vendorCtx.permissions).toEqual(ROLE_BASELINE_PERMISSIONS.platform_admin)
+  expect(vendorCtx.permissions).not.toContain('pos.sell')
+  expect(vendorCtx.permissions).not.toContain('tenant.create')
+})
+
+test('a REVOKED grant authorizes nothing', async () => {
+  const ctx = await resolveAuthorizationContext(db, { userId: revoked.id })
+  expect(ctx.isPlatformAdmin).toBe(false)
+  expect(ctx.permissions).toEqual([])
+})
+
+test('a grant holder reaches the platform console (/platform/*)', async () => {
+  const res = await request(app).get('/platform/tenants').set('Authorization', `Bearer ${await tokenFor(vendor)}`)
+  expect(res.status).toBe(200)
+  const denied = await request(app).get('/platform/tenants').set('Authorization', `Bearer ${await tokenFor(revoked)}`)
+  expect(denied.status).toBe(403)
 })
 
 test('outlet creation keeps the legacy gate', async () => {

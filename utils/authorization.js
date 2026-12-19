@@ -1,7 +1,6 @@
 const jwt = require('jsonwebtoken')
 const userContext = require('./userContext')
 const { SESSION_COOKIE } = require('./sessionCookie')
-const { isOwnerV2Enabled } = require('./ownerRoles')
 const { allowedOrigins, isDevLocalhost } = require('../api/utils/corsOptions')
 
 // ---------------------------------------------------------------------------
@@ -81,8 +80,8 @@ const ACCOUNT_ATTRIBUTES = ['id', 'userName', 'fullName', 'roleType', 'roleId', 
 // only: the tenant of the account's home store (user.store) plus every tenant
 // membership. An account bound to at least one active tenant stays valid; one
 // bound only to non-active tenants is denied. Platform actors are exempt (a
-// global super_admin, or — with the owner-V2 flag — an ACTIVE platform_admin
-// grant): they administer tenants and must be able to reactivate one.
+// global super_admin, or an ACTIVE platform_admin grant): they administer
+// tenants and must be able to reactivate one.
 const tenantIsActive = (tenant) =>
   tenant != null && tenant.deletedAt == null && tenant.status === 'active'
 
@@ -94,7 +93,7 @@ const positiveId = (value) => {
 
 const isPlatformActor = async (db, account) => {
   if (account.roleType === 'super_admin' && account.store == null) return true
-  if (isOwnerV2Enabled() && db.platformAdmin) {
+  if (db.platformAdmin) {
     const grant = await db.platformAdmin.findOne({
       where: { userId: account.id, status: 'ACTIVE' },
       attributes: ['id']

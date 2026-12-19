@@ -311,8 +311,11 @@ const resolveAuthorizationContext = async (
   if (effective.some((m) => m.role === 'platform_admin') || legacyIsPlatform) {
     ctx.isPlatformAdmin = true
   }
-  // V2: account-level vendor grant (platform_admin table), no tenant needed.
-  if (v2 && !ctx.isPlatformAdmin && db.platformAdmin) {
+  // Account-level vendor grant (platform_admin table), no tenant needed. It is
+  // independent of the owner hierarchy, so it applies with AUTHZ_OWNER_V2 off
+  // too (platform team, 2026-12-19); baselineFor() still gives a flag-off
+  // grant only the legacy platform baseline.
+  if (!ctx.isPlatformAdmin && db.platformAdmin) {
     const grant = await db.platformAdmin.findOne({
       where: { userId: ctx.accountId, status: 'ACTIVE' },
       attributes: ['id'],
