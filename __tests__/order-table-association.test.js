@@ -71,9 +71,12 @@ afterAll(async () => {
   await db.cashRegister.destroy({ where: { store: location?.id }, force: true })
   await db.user.destroy({ where: { id: [8801] }, force: true })
   await db.taxConfig.destroy({ where: { store: location?.id }, force: true })
-  await db.order_item.destroy({ where: {}, force: true })
-  await db.transaction.destroy({ where: {}, force: true })
-  await db.order_status.destroy({ where: {}, force: true })
+  const orders = (await db.order.findAll({ where: { store: location.id }, paranoid: false, attributes: ['id'] })).map((o) => o.id)
+  if (orders.length) {
+    await db.order_item.destroy({ where: { order: orders }, force: true })
+    await db.transaction.destroy({ where: { order: orders }, force: true })
+    await db.order_status.destroy({ where: { order: orders }, force: true })
+  }
   await db.order.destroy({ where: { store: location.id }, force: true })
   await db.best_selling.destroy({ where: { productId: product?.id }, force: true })
   await db.stock_history.destroy({ where: { product: product?.id }, force: true })
