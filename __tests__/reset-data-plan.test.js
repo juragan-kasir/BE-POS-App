@@ -24,8 +24,8 @@ describe('reset-data plan', () => {
   })
 
   test('refuses to execute without chosen seed passwords', () => {
-    expect(plan.missingSeedPasswords({})).toHaveLength(6)
-    expect(plan.missingSeedPasswords({ SEED_SUPER_ADMIN_PASSWORD: 'x'.repeat(12), SEED_PLATFORM_TEAM_PASSWORD: 'short' })).toHaveLength(5)
+    expect(plan.missingSeedPasswords({})).toHaveLength(7)
+    expect(plan.missingSeedPasswords({ SEED_SUPER_ADMIN_PASSWORD: 'x'.repeat(12), SEED_PLATFORM_TEAM_PASSWORD: 'short' })).toHaveLength(6)
     expect(plan.missingSeedPasswords({ SEED_SUPER_ADMIN_PASSWORD: 'x'.repeat(12), SEED_PLATFORM_TEAM_PASSWORD: 'y'.repeat(12) })).toEqual([])
     const perUser = { SEED_SUPER_ADMIN_PASSWORD: 'x'.repeat(12) }
     for (const n of plan.PLATFORM_TEAM_NAMES) perUser[`SEED_PLATFORM_${n.toUpperCase()}_PASSWORD`] = 'z'.repeat(12)

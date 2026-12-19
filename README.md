@@ -55,7 +55,7 @@ Copy `.env.example` to `.env` and fill it in. Variables read by the code (`proce
 | Rate limits | `GLOBAL_RATE_LIMIT_WINDOW_MS`, `GLOBAL_RATE_LIMIT_MAX`, `AUTH_RATE_LIMIT_WINDOW_MS`, `AUTH_RATE_LIMIT_MAX`, `CUSTOMER_ORDER_RATE_LIMIT` |
 | Schedulers | `CRON_SECRET` (min 32 chars; `/internal/*` fail closed without it), `QR_PENDING_EXPIRY_MINUTES` (QR expiry off when unset), `BACKUP_DIR` |
 | Integrations | `CLOUDINARY_CLOUD_NAME/API_KEY/API_SECRET`, `SMTP_HOST/PORT/USER/PASS/FROM`, `SENTRY_DSN`, `GEMINI_API_KEY` (FAQ), `ASSISTANT_SERVICE_SECRET` + `AI_CORE_URL` + `AI_CORE_API_KEY` (AI assistant), `BT_PRINTER_MAC` |
-| Seeds | `SEED_SUPER_ADMIN_PASSWORD`, `SEED_ADMIN_PASSWORD`, `SEED_KASIR_PASSWORD`, `SEED_PLATFORM_TEAM_PASSWORD` / `SEED_PLATFORM_<NAME>_PASSWORD` (platform team: teddy, angga, luthfi, surya, febi — ordinary accounts with an ACTIVE `platform_admin` grant, which makes them platform admins even with `AUTHZ_OWNER_V2` off) |
+| Seeds | `SEED_SUPER_ADMIN_PASSWORD`, `SEED_ADMIN_PASSWORD`, `SEED_KASIR_PASSWORD`, `SEED_PLATFORM_TEAM_PASSWORD` / `SEED_PLATFORM_<NAME>_PASSWORD` (platform team: teddy, angga, luthfi, surya, febi, michael — ordinary accounts with an ACTIVE `platform_admin` grant, which makes them platform admins even with `AUTHZ_OWNER_V2` off) |
 | Misc | `APP_NAME`, `ATTENDANCE_GEOFENCE_METERS`, `REVIEW_AUTO_PUBLISH` |
 
 > `.env.example` does not yet list `QR_PENDING_EXPIRY_MINUTES`, `SMTP_*`, `GEMINI_API_KEY` or the rate-limit overrides. The AWS S3 variables in older docs are not read by any code.
