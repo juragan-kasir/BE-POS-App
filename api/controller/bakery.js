@@ -256,6 +256,11 @@ const serializeOrders = async (rows, transaction) => {
   const items = await db.order_item.findAll({ where: { order: orderIds }, order: [['id', 'ASC']], transaction })
   const products = await db.product.findAll({ where: { id: [...new Set(items.map((i) => i.product))] }, attributes: ['id', 'unit'], paranoid: false, transaction })
   const payments = await db.transaction.findAll({ where: { order: orderIds }, order: [['id', 'ASC']], transaction })
+  const returnIds = [...new Set(payments.filter((p) => Number(p.amount) < 0 && p.salesReturnId).map((p) => p.salesReturnId))]
+  const returns = returnIds.length
+    ? await db.sales_return.findAll({ where: { id: returnIds }, attributes: ['id', 'returnNumber'], transaction })
+    : []
+  const returnById = new Map(returns.map((r) => [r.id, r]))
   const history = await db.bakery_status_history.findAll({ where: { bakeryOrderId: rows.map((r) => r.id) }, order: [['id', 'ASC']], transaction })
   const members = await db.member.findAll({ where: { id: [...new Set(rows.map((r) => r.memberId).filter(Boolean))] }, paranoid: false, transaction })
   const actorIds = [...new Set(history.map((h) => h.createdBy).filter(Boolean))]
@@ -327,13 +332,21 @@ const serializeOrders = async (rows, transaction) => {
           paidAt: toIso(p.createdAt),
           idempotencyKey: p.idempotencyKey || null
         })),
-      refunds: refundRows.map((p) => ({
-        id: String(p.id),
-        amount: Math.abs(Number(p.amount)),
-        method: CONTRACT_METHOD[p.typePayment] || 'other',
-        note: p.referenceNumber || p.notes || null,
-        refundedAt: toIso(p.createdAt)
-      })),
+      refunds: refundRows.map((p) => {
+        const ret = p.salesReturnId ? returnById.get(p.salesReturnId) : null
+        const settlement = ret ? /settlement #(\d+)/.exec(p.notes || '') : null
+        return {
+          id: String(p.id),
+          amount: Math.abs(Number(p.amount)),
+          method: CONTRACT_METHOD[p.typePayment] || 'other',
+          note: p.referenceNumber || p.notes || null,
+          noteCode: ret ? 'REFUND_FOR_RETURN' : null,
+          noteParams: ret
+            ? { returnNumber: ret.returnNumber, settlementId: settlement ? Number(settlement[1]) : null }
+            : null,
+          refundedAt: toIso(p.createdAt)
+        }
+      }),
       history: history
         .filter((h) => h.bakeryOrderId === r.id)
         .map((h) => ({
