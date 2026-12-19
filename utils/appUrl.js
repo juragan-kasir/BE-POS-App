@@ -9,7 +9,9 @@ const DEFAULT_APP_URL = Object.freeze({
   retail: 'https://demo.juragankasir.com/retail',
   laundry: 'https://demo.juragankasir.com/laundry',
   salon: 'https://demo.juragankasir.com/salon',
-  bakery: 'https://demo.juragankasir.com/bakery'
+  bakery: 'https://demo.juragankasir.com/bakery',
+  // DR-32: FE-BOOKING-App has no demo.juragankasir.com path yet.
+  booking: 'https://fe-booking-app-three.vercel.app'
 })
 
 const ENV_KEY = Object.freeze({
@@ -17,7 +19,8 @@ const ENV_KEY = Object.freeze({
   retail: 'APP_URL_RETAIL',
   laundry: 'APP_URL_LAUNDRY',
   salon: 'APP_URL_SALON',
-  bakery: 'APP_URL_BAKERY'
+  bakery: 'APP_URL_BAKERY',
+  booking: 'APP_URL_BOOKING'
 })
 
 function appUrlFor(businessType) {

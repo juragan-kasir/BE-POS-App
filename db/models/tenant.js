@@ -56,7 +56,7 @@ module.exports = (sequelize, DataTypes) => {
       businessType: {
         type: DataTypes.STRING(20),
         allowNull: true,
-        validate: { isIn: [['fnb', 'retail', 'laundry', 'salon', 'bakery']] }
+        validate: { isIn: [['fnb', 'retail', 'laundry', 'salon', 'bakery', 'booking']] }
       },
       // Salon-only tenant settings (B26): { salonProfile, slotStepMin,
       // depositDefault, pointsPer }. Null for other business types.
