@@ -13,14 +13,12 @@ const crypto = require('crypto')
 const bcrypt = require('bcrypt')
 const db = require('../../db/models')
 const { recordAudit } = require('../../utils/auditLog')
-const { normalizeLaundrySettings } = require('./laundryPricing')
 const { appUrlFor } = require('../../utils/appUrl')
 const { demoExpiresAtFor } = require('../../utils/demoExpiry')
 const { createMembership } = require('./membershipAssignmentService')
+const { createOutletForTenant } = require('./outletProvisioning')
 
 const PASSWORD_LENGTH = 12
-const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-const LAUNDRY_MODEL_MAP = { pickup: 'full', onsite: 'self' }
 
 const fail = (status, code, extra = {}) => {
   const err = new Error(extra.message || code)
@@ -216,50 +214,15 @@ async function provision({ req, actor, idempotencyKey, input }) {
         { transaction: t }
       )
 
-      const [{ id: rawStoreId }] = await db.sequelize.query(
-        "SELECT nextval('location_id_seq') AS id",
-        { type: db.Sequelize.QueryTypes.SELECT, transaction: t }
-      )
-      const storeId = Number(rawStoreId)
-
-      const openingHours = DAYS.map((day) => ({
-        day,
-        open: payload.outlet.openTime,
-        close: payload.outlet.closeTime,
-        isOpen: true,
-        is24Hours: false
-      }))
-
-      let laundrySettings = null
-      let salonSettings = null
-      if (payload.businessType === 'laundry') {
-        const serviceModel = LAUNDRY_MODEL_MAP[payload.outlet.laundry.serviceModel] || payload.outlet.laundry.serviceModel
-        laundrySettings = normalizeLaundrySettings({ serviceModel })
-        if (pinHash) laundrySettings.ownerPinHash = pinHash
-      }
-      if (payload.businessType === 'salon') {
-        salonSettings = { salonProfile: payload.outlet.salon.salonProfile }
-        if (pinHash) salonSettings.ownerPinHash = pinHash
-      }
-
-      const outlet = await db.location.create(
-        {
-          id: storeId,
-          store: storeId,
-          tenantId: tenant.id,
-          name: payload.outlet.name,
-          address: payload.outlet.address,
-          city: payload.tenant.city,
-          phoneNumber: payload.tenant.phone,
-          businessType: payload.businessType,
-          timezone: payload.outlet.timezone,
-          openingHours,
-          status: 'active',
-          laundrySettings,
-          salonSettings
-        },
-        { transaction: t }
-      )
+      const outlet = await createOutletForTenant({
+        tenantId: tenant.id,
+        businessType: payload.businessType,
+        outlet: payload.outlet,
+        city: payload.tenant.city,
+        phone: payload.tenant.phone,
+        pinHash,
+        transaction: t
+      })
 
       let roleId = null
       const superAdminRole = await db.role.findOne({
@@ -282,7 +245,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
           phoneNumber: payload.owner.phone,
           employeeID: generateEmployeeId(),
           status: 'active',
-          store: storeId
+          store: outlet.id
         },
         { transaction: t }
       )
@@ -306,7 +269,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
         entityId: tenant.id,
         description: `create: provision tenant ${tenant.code}`,
         tenantId: tenant.id,
-        storeId,
+        storeId: outlet.id,
         previousState: null,
         newState: {
           code: tenant.code,

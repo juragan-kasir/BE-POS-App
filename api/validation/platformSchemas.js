@@ -12,6 +12,24 @@ const SALON_PROFILES = ['salon', 'barbershop', 'spa']
 // DR-33: the demo periods the Console offers (utils/demoExpiry.js).
 const DEMO_DURATION_KEYS = ['5d', '14d', '30d', '60d']
 
+const provisionOutletSchema = z.object({
+  name: z.string().trim().min(1).max(150),
+  address: z.string().trim().max(255).nullable().optional(),
+  timezone: z.string().trim().min(1).max(50),
+  openTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'openTime must be HH:mm'),
+  closeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'closeTime must be HH:mm'),
+  laundry: z
+    .object({
+      serviceModel: z.enum([...SERVICE_MODELS, 'pickup', 'onsite'])
+    })
+    .optional(),
+  salon: z
+    .object({
+      salonProfile: z.enum(SALON_PROFILES)
+    })
+    .optional()
+})
+
 const provisionTenantSchema = z
   .object({
     businessType: z.enum(BUSINESS_TYPES),
@@ -28,23 +46,7 @@ const provisionTenantSchema = z
       isDemo: z.boolean().optional(),
       demoDuration: z.enum(DEMO_DURATION_KEYS).optional()
     }),
-    outlet: z.object({
-      name: z.string().trim().min(1).max(150),
-      address: z.string().trim().max(255).nullable().optional(),
-      timezone: z.string().trim().min(1).max(50),
-      openTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'openTime must be HH:mm'),
-      closeTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'closeTime must be HH:mm'),
-      laundry: z
-        .object({
-          serviceModel: z.enum([...SERVICE_MODELS, 'pickup', 'onsite'])
-        })
-        .optional(),
-      salon: z
-        .object({
-          salonProfile: z.enum(SALON_PROFILES)
-        })
-        .optional()
-    }),
+    outlet: provisionOutletSchema,
     owner: z.object({
       fullName: z.string().trim().min(1).max(100),
       userName: z
@@ -92,4 +94,22 @@ const updateTenantSchema = z
     path: ['name']
   })
 
-module.exports = { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES, DEMO_DURATION_KEYS }
+// CON-5: POST /platform/tenants/:id/outlets — provisioning outlet shape +
+// mandatory reason. Vertical settings requirements are checked against the
+// tenant's businessType in the controller.
+const createOutletSchema = provisionOutletSchema.extend({
+  reason: z.string().trim().min(5).max(500)
+})
+
+module.exports = {
+  provisionTenantSchema,
+  provisionOutletSchema,
+  createOutletSchema,
+  demoSettingSchema,
+  platformReasonSchema,
+  updateTenantSchema,
+  BUSINESS_TYPES,
+  SERVICE_MODELS,
+  SALON_PROFILES,
+  DEMO_DURATION_KEYS
+}
