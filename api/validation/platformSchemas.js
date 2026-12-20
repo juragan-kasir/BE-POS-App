@@ -74,4 +74,8 @@ const provisionTenantSchema = z
 // end the demo (the tenant becomes a normal one).
 const demoSettingSchema = z.object({ duration: z.enum(DEMO_DURATION_KEYS).nullable() }).strict()
 
-module.exports = { provisionTenantSchema, demoSettingSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES, DEMO_DURATION_KEYS }
+// VC-01 G5/G6: every platform write that changes access or credentials
+// carries a reason, stored in the audit row (never a credential).
+const platformReasonSchema = z.object({ reason: z.string().trim().min(5).max(500) })
+
+module.exports = { provisionTenantSchema, demoSettingSchema, platformReasonSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES, DEMO_DURATION_KEYS }

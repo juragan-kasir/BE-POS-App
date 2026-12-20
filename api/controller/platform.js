@@ -2,11 +2,14 @@
 
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
-const { provision } = require('../service/tenantProvisioningService')
+const { provision, generatePassword } = require('../service/tenantProvisioningService')
+const { revokeAllUserSessions } = require('../../utils/authorizationContextMiddleware')
+const { disconnectUser } = require('../service/socket')
+const { lockUserMemberships } = require('../../utils/membershipLocks')
 
 const IDEMPOTENCY_KEY_MAX = 255
 
@@ -257,4 +260,277 @@ async function setDemo(req, res) {
   }
 }
 
-module.exports = { provisionTenant, availability, listTenants, setDemo }
+const notFound = (res, message = 'Tenant not found') =>
+  res.status(404).json({ success: false, code: 'NOT_FOUND', message })
+
+const validationFailed = (res, error) =>
+  res.status(400).json({
+    success: false,
+    code: 'VALIDATION_FAILED',
+    message: 'Request validation failed',
+    details: { issues: error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) }
+  })
+
+const internalError = (res, label, err) => {
+  console.error(`[platform] ${label} failed:`, err)
+  return res.status(500).json({ success: false, code: 'INTERNAL_ERROR', message: 'Internal Server Error' })
+}
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
+const AUDIT_RECENT = 10
+
+// openingHours is [{ day, open, close, isOpen }] (provisioning writes the same
+// hours for every day). The first open day stands for the outlet; null when
+// the outlet never set hours, instead of inventing a schedule.
+const outletHours = (openingHours) => {
+  const days = Array.isArray(openingHours) ? openingHours : []
+  const day = days.find((d) => d && d.isOpen !== false && HHMM.test(d.open) && HHMM.test(d.close))
+  return day ? { openTime: day.open, closeTime: day.close } : { openTime: null, closeTime: null }
+}
+
+const toOutlet = (loc) => {
+  const businessType = loc.businessType || 'fnb'
+  const pinView = businessType === 'laundry' ? loc.laundrySettings : businessType === 'salon' ? loc.salonSettings : null
+  return {
+    id: loc.id,
+    name: loc.name,
+    businessType,
+    // The Console knows active | suspended; any non-active store is shown as
+    // not serving (suspended), never as active.
+    status: loc.status === 'active' ? 'active' : 'suspended',
+    address: loc.address || null,
+    timezone: loc.timezone || 'Asia/Jakarta',
+    ...outletHours(loc.openingHours),
+    hasOwnerPin: pinView?.hasOwnerPin === true
+  }
+}
+
+// GET /platform/tenants/:id  (VC-01 G5) — TenantDetail for the Console.
+async function getTenant(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  try {
+    const tenant = await db.tenant.findByPk(id)
+    if (!tenant) return notFound(res)
+
+    const [[summary], locations, memberships, audits] = await Promise.all([
+      summariesFor([tenant]),
+      db.location.findAll({ where: { tenantId: id }, order: [['id', 'ASC']] }),
+      db.tenantMembership.findAll({ where: { tenantId: id }, order: [['id', 'ASC']], raw: true }),
+      db.auditLog.findAll({
+        where: { tenantId: id },
+        attributes: ['id', 'createdAt', 'userName', 'userId', 'action', 'reason', 'result'],
+        order: [['createdAt', 'DESC'], ['id', 'DESC']],
+        limit: AUDIT_RECENT,
+        raw: true
+      })
+    ])
+
+    const userIds = [...new Set(memberships.map((m) => m.userId))]
+    const users = userIds.length
+      ? await db.user.findAll({
+          where: { id: { [Op.in]: userIds } },
+          attributes: ['id', 'fullName', 'userName', 'phoneNumber', 'email'],
+          raw: true
+        })
+      : []
+    const usersById = new Map(users.map((u) => [Number(u.id), u]))
+
+    const owners = []
+    const members = []
+    for (const m of memberships) {
+      const u = usersById.get(Number(m.userId))
+      if (!u) continue
+      if (m.role === 'tenant_admin' && m.status === 'ACTIVE') {
+        owners.push({
+          id: u.id,
+          fullName: u.fullName || u.userName,
+          userName: u.userName,
+          phone: u.phoneNumber || null,
+          email: u.email || null,
+          status: m.status
+        })
+      } else {
+        members.push({ id: u.id, fullName: u.fullName || u.userName, userName: u.userName, role: m.role, status: m.status })
+      }
+    }
+    // Primary owner first, as the Console marks it "(utama)".
+    owners.sort((a, b) => (Number(b.id) === Number(tenant.ownerId)) - (Number(a.id) === Number(tenant.ownerId)))
+
+    const main = locations[0]
+    return res.status(200).json({
+      ...summary,
+      city: main?.city || null,
+      phone: main?.phoneNumber || null,
+      owners,
+      outlets: locations.map(toOutlet),
+      members,
+      recentAudit: audits.map((a) => ({
+        id: a.id,
+        at: a.createdAt,
+        actor: a.userName || (a.userId != null ? `user#${a.userId}` : 'system'),
+        action: a.action,
+        reason: a.reason || null,
+        result: a.result || 'SUCCESS'
+      }))
+    })
+  } catch (err) {
+    return internalError(res, 'get tenant', err)
+  }
+}
+
+// Every account bound to the tenant: members plus accounts whose home store
+// is one of its outlets (legacy store-bound staff).
+const tenantUserIds = async (tenantId) => {
+  const [members, storeIds] = await Promise.all([
+    db.tenantMembership.findAll({ where: { tenantId }, attributes: ['userId'], raw: true }),
+    db.location.findAll({ where: { tenantId }, attributes: ['id'], raw: true })
+  ])
+  const staff = storeIds.length
+    ? await db.user.findAll({ where: { store: { [Op.in]: storeIds.map((s) => s.id) } }, attributes: ['id'], raw: true })
+    : []
+  return [...new Set([...members.map((m) => Number(m.userId)), ...staff.map((u) => Number(u.id))])]
+}
+
+// POST /platform/tenants/:id/suspend | /reactivate  (VC-01 G5) — { reason }.
+// Only tenant.status changes: G-15 already refuses every login/request of a
+// suspended tenant (the socket handshake too), and store rows are left alone
+// so reactivating never revives a store that was closed on its own. Sockets
+// already open are dropped after a suspend so no live store/kitchen event
+// reaches the tenant; sessions stay, so a reactivation restores access.
+const setTenantStatus = (target) => async (req, res) => {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = platformReasonSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+  const action = target === 'suspended' ? 'suspend' : 'reactivate'
+
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      const row = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE })
+      if (!row) return { missing: true }
+      if (row.status === target) return { sameState: true }
+      const previous = row.status
+      row.status = target
+      await row.save({ transaction })
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action,
+        entity: 'tenant',
+        entityId: row.id,
+        description: `${action}: tenant ${row.code}`,
+        tenantId: row.id,
+        reason: parsed.data.reason,
+        previousState: { status: previous },
+        newState: { status: target },
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+      return { row }
+    })
+    if (outcome.missing) return notFound(res)
+    if (outcome.sameState) {
+      return res.status(409).json({
+        success: false,
+        code: 'INVALID_STATE',
+        message: target === 'suspended' ? 'Tenant is already suspended' : 'Tenant is already active'
+      })
+    }
+    if (target === 'suspended') {
+      for (const userId of await tenantUserIds(id)) disconnectUser(userId)
+    }
+    const [summary] = await summariesFor([outcome.row])
+    return res.status(200).json(summary)
+  } catch (err) {
+    return internalError(res, `${action} tenant`, err)
+  }
+}
+
+// A platform account (global super_admin or ACTIVE platform_admin grant) is
+// never reset from a tenant page, even when attached to one as owner.
+const isPlatformAccount = async (user, transaction) => {
+  if (user.roleType === 'super_admin' && user.store == null) return true
+  if (!db.platformAdmin) return false
+  const grant = await db.platformAdmin.findOne({ where: { userId: user.id, status: 'ACTIVE' }, attributes: ['id'], transaction })
+  return grant != null
+}
+
+// POST /platform/tenants/:id/owners/:ownerId/reset-password  (VC-01 G6)
+// POST /platform/tenants/:id/owner/reset-password  (primary owner)
+// { reason } → { password }. The server makes the password; it is returned
+// once (no-store) and never stored or audited in clear. Every session of the
+// owner is revoked in the same transaction, so the old password and any
+// running login stop at once. The password belongs to the account, so an
+// owner who is also a member of other tenants changes there too: those
+// tenants are returned (otherTenantCount) and kept in the audit metadata.
+// Lock order follows utils/membershipLocks: membership set, then user row.
+async function resetOwnerPassword(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = platformReasonSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      const tenant = await db.tenant.findByPk(id, { transaction })
+      if (!tenant) return { missing: 'Tenant not found' }
+      const ownerId = req.params.ownerId !== undefined ? positiveInt(req.params.ownerId, null) : positiveInt(tenant.ownerId, null)
+      if (!ownerId) return { missing: 'Owner not found' }
+      const memberships = await lockUserMemberships(db, ownerId, transaction)
+      const membership = memberships.get(id)
+      if (!membership || membership.role !== 'tenant_admin' || membership.status !== 'ACTIVE') {
+        return { missing: 'Owner not found' }
+      }
+      const otherTenantIds = [...memberships.values()]
+        .filter((m) => Number(m.tenantId) !== id && m.status === 'ACTIVE')
+        .map((m) => Number(m.tenantId))
+      const user = await db.user.findByPk(ownerId, { transaction, lock: transaction.LOCK.UPDATE })
+      if (!user) return { missing: 'Owner not found' }
+      if (await isPlatformAccount(user, transaction)) return { forbidden: true }
+
+      const password = generatePassword()
+      user.password = password
+      user.resetToken = null
+      user.resetTokenExpires = null
+      await user.save({ transaction })
+      await revokeAllUserSessions(db, user.id, { transaction })
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action: 'reset_password',
+        entity: 'user',
+        entityId: user.id,
+        description: `reset_password: owner ${user.userName} of tenant ${tenant.code}`,
+        tenantId: tenant.id,
+        reason: parsed.data.reason,
+        metadata: { otherTenantIds },
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+      return { userId: user.id, password, otherTenantCount: otherTenantIds.length }
+    })
+    if (outcome.missing) return notFound(res, outcome.missing)
+    if (outcome.forbidden) {
+      return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Platform accounts cannot be reset here' })
+    }
+    disconnectUser(outcome.userId)
+    res.set('Cache-Control', 'no-store')
+    return res.status(200).json({ password: outcome.password, otherTenantCount: outcome.otherTenantCount })
+  } catch (err) {
+    return internalError(res, 'reset owner password', err)
+  }
+}
+
+module.exports = {
+  provisionTenant,
+  availability,
+  listTenants,
+  setDemo,
+  getTenant,
+  suspendTenant: setTenantStatus('suspended'),
+  reactivateTenant: setTenantStatus('active'),
+  resetOwnerPassword
+}
