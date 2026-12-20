@@ -12,6 +12,9 @@ const router = express.Router()
 // Availability lookups are cheap but enumerable, so cap them per platform
 // admin (the gate below guarantees req.user before this limiter runs).
 const availabilityLimiter = createUserEndpointLimiter({ windowMs: 60 * 1000, max: 60 })
+// Access/credential writes (G5/G6): a reset returns a plaintext password, so a
+// misused platform token cannot sweep tenants faster than a person would.
+const sensitiveLimiter = createUserEndpointLimiter({ windowMs: 60 * 1000, max: 10 })
 
 // Platform console namespace (VC-01). Every route, current and future, sits
 // behind this router-level gate: identity → resolved context → platform admin
@@ -23,5 +26,11 @@ router.get('/availability', availabilityLimiter, controller.availability)
 router.get('/tenants', controller.listTenants)
 router.post('/tenants/provision', controller.provisionTenant)
 router.post('/tenants/:id/demo', controller.setDemo)
+// VC-01 G5/G6: detail, suspend/reactivate, owner password reset.
+router.get('/tenants/:id', controller.getTenant)
+router.post('/tenants/:id/suspend', sensitiveLimiter, controller.suspendTenant)
+router.post('/tenants/:id/reactivate', sensitiveLimiter, controller.reactivateTenant)
+router.post('/tenants/:id/owner/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
+router.post('/tenants/:id/owners/:ownerId/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
 
 module.exports = router

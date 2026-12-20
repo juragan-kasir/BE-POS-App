@@ -2,7 +2,7 @@
 
 // VC-01 G1: the provision response tells the operator which frontend the new
 // tenant opens on. The URLs are per-vertical build artefacts, so they are
-// configured (Vercel/Railway env) with a stable demo fallback so a missing
+// configured (Vercel/Railway env) with a stable fallback so a missing
 // env var never blocks provisioning.
 const DEFAULT_APP_URL = Object.freeze({
   fnb: 'https://demo.juragankasir.com/fnb',
@@ -12,6 +12,18 @@ const DEFAULT_APP_URL = Object.freeze({
   bakery: 'https://demo.juragankasir.com/bakery',
   // DR-32: FE-BOOKING-App has no demo.juragankasir.com path yet.
   booking: 'https://fe-booking-app-three.vercel.app'
+})
+
+// UAT app links (owner, 2026-12-20). UAT BE runs on Vercel (VERCEL is set);
+// production runs on Railway, so it never falls back to a UAT app whose API
+// is the UAT database.
+const UAT_APP_URL = Object.freeze({
+  fnb: 'https://bisa-nota-demo.vercel.app/login',
+  retail: 'https://fe-retail-app.vercel.app/login',
+  laundry: 'https://fe-laundry-app-dusky.vercel.app/login',
+  salon: 'https://fe-salon-app.vercel.app/login',
+  bakery: 'https://fe-bakery-app.vercel.app',
+  booking: 'https://fe-booking-app-three.vercel.app/login'
 })
 
 const ENV_KEY = Object.freeze({
@@ -29,7 +41,7 @@ function appUrlFor(businessType) {
   if (!key) return null
   const configured = process.env[key]
   if (typeof configured === 'string' && configured.trim() !== '') return configured.trim()
-  return DEFAULT_APP_URL[type]
+  return (process.env.VERCEL ? UAT_APP_URL : DEFAULT_APP_URL)[type]
 }
 
-module.exports = { appUrlFor, DEFAULT_APP_URL }
+module.exports = { appUrlFor, DEFAULT_APP_URL, UAT_APP_URL }

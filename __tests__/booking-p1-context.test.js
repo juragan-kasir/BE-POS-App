@@ -86,7 +86,7 @@ describe('provisioning a booking business', () => {
     expect(provisioned.status).toBe(201)
     expect(provisioned.body.tenant.businessType).toBe('booking')
     expect(provisioned.body.outlet.businessType).toBe('booking')
-    expect(provisioned.body.appUrl).toBe('https://fe-booking-app-three.vercel.app')
+    expect(provisioned.body.appUrl).toBe('https://fe-booking-app-three.vercel.app/login')
   })
 
   test('the platform list filters by businessType=booking', async () => {
