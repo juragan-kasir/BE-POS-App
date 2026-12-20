@@ -171,6 +171,7 @@ const requireActor = (actor) => {
   if (!TARGET_ROLES.includes(act.role)) throw fail('FORBIDDEN', 'actor', 'actor has no canonical role')
   return {
     userId,
+    name: cleanText(act.name),
     role: act.role,
     tenantId: act.tenantId != null ? toId(act.tenantId, 'FORBIDDEN', 'actor', 'actor tenant') : null,
     storeId: act.storeId != null ? toId(act.storeId, 'FORBIDDEN', 'actor', 'actor store') : null
@@ -315,9 +316,9 @@ const snapshot = (row) => {
   return JSON.parse(JSON.stringify(plain))
 }
 
-const auditMutation = ({ action, actorUserId, targetUserId, tenantId, storeId, reason, requestId, before, after, entity, entityId, transaction }) =>
+const auditMutation = ({ action, actorUserId, actorName = null, targetUserId, tenantId, storeId, reason, requestId, before, after, entity, entityId, transaction }) =>
   recordAudit({
-    actor: { id: actorUserId, type: 'USER' },
+    actor: { id: actorUserId, name: actorName, type: 'USER' },
     action,
     entity,
     entityId,
@@ -426,6 +427,7 @@ async function createMembership({ actor, targetUserId, tenantId, role, reason = 
     auditMutation({
       action: verb,
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId: tid,
       reason: auditReason,
@@ -504,6 +506,7 @@ const reduceMembershipStatus = async ({ actor, targetUserId, tenantId, reason, r
     const auditRow = await auditMutation({
       action: auditAction,
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId: tid,
       reason: auditReason,
@@ -556,6 +559,7 @@ async function reactivateMembership({ actor, targetUserId, tenantId, reason = nu
     const auditRow = await auditMutation({
       action: 'reactivate',
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId: tid,
       reason: auditReason,
@@ -605,6 +609,7 @@ async function changeMembershipRole({ actor, targetUserId, tenantId, role, reaso
     const auditRow = await auditMutation({
       action: 'role.change',
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId: tid,
       reason: auditReason,
@@ -644,6 +649,7 @@ async function moveMembership({ actor, targetUserId, fromTenantId, toTenantId, r
     auditMutation({
       action: verb,
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId,
       reason: auditReason,
@@ -767,6 +773,7 @@ async function grantAssignment({ actor, targetUserId, storeId, reason = null, re
     const auditRow = await auditMutation({
       action: 'grant',
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId: store.tenantId,
       storeId: store.id,
@@ -807,6 +814,7 @@ async function revokeAssignment({ actor, targetUserId, storeId, reason, requestI
     const auditRow = await auditMutation({
       action: 'revoke',
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId: store.tenantId,
       storeId: store.id,
@@ -854,6 +862,7 @@ async function moveAssignment({ actor, targetUserId, fromStoreId, toStoreId, rea
     auditMutation({
       action: verb,
       actorUserId: act.userId,
+      actorName: act.name,
       targetUserId: uid,
       tenantId: store.tenantId,
       storeId: store.id,
