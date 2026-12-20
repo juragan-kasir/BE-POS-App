@@ -2,7 +2,7 @@
 
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
@@ -306,76 +306,146 @@ const toOutlet = (loc) => {
 }
 
 // GET /platform/tenants/:id  (VC-01 G5) — TenantDetail for the Console.
+async function tenantDetailFor(id) {
+  const tenant = await db.tenant.findByPk(id)
+  if (!tenant) return null
+
+  const [[summary], locations, memberships, audits] = await Promise.all([
+    summariesFor([tenant]),
+    db.location.findAll({ where: { tenantId: id }, order: [['id', 'ASC']] }),
+    db.tenantMembership.findAll({ where: { tenantId: id }, order: [['id', 'ASC']], raw: true }),
+    db.auditLog.findAll({
+      where: { tenantId: id },
+      attributes: ['id', 'createdAt', 'userName', 'userId', 'action', 'reason', 'result'],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
+      limit: AUDIT_RECENT,
+      raw: true
+    })
+  ])
+
+  const userIds = [...new Set(memberships.map((m) => m.userId))]
+  const users = userIds.length
+    ? await db.user.findAll({
+        where: { id: { [Op.in]: userIds } },
+        attributes: ['id', 'fullName', 'userName', 'phoneNumber', 'email'],
+        raw: true
+      })
+    : []
+  const usersById = new Map(users.map((u) => [Number(u.id), u]))
+
+  const owners = []
+  const members = []
+  for (const m of memberships) {
+    const u = usersById.get(Number(m.userId))
+    if (!u) continue
+    if (m.role === 'tenant_admin' && m.status === 'ACTIVE') {
+      owners.push({
+        id: u.id,
+        fullName: u.fullName || u.userName,
+        userName: u.userName,
+        phone: u.phoneNumber || null,
+        email: u.email || null,
+        status: m.status
+      })
+    } else {
+      members.push({ id: u.id, fullName: u.fullName || u.userName, userName: u.userName, role: m.role, status: m.status })
+    }
+  }
+  // Primary owner first, as the Console marks it "(utama)".
+  owners.sort((a, b) => (Number(b.id) === Number(tenant.ownerId)) - (Number(a.id) === Number(tenant.ownerId)))
+
+  const main = locations[0]
+  return {
+    ...summary,
+    city: main?.city || null,
+    phone: main?.phoneNumber || null,
+    owners,
+    outlets: locations.map(toOutlet),
+    members,
+    recentAudit: audits.map((a) => ({
+      id: a.id,
+      at: a.createdAt,
+      actor: a.userName || (a.userId != null ? `user#${a.userId}` : 'system'),
+      action: a.action,
+      reason: a.reason || null,
+      result: a.result || 'SUCCESS'
+    }))
+  }
+}
+
 async function getTenant(req, res) {
   const id = positiveInt(req.params.id, null)
   if (!id) return notFound(res)
   try {
-    const tenant = await db.tenant.findByPk(id)
-    if (!tenant) return notFound(res)
-
-    const [[summary], locations, memberships, audits] = await Promise.all([
-      summariesFor([tenant]),
-      db.location.findAll({ where: { tenantId: id }, order: [['id', 'ASC']] }),
-      db.tenantMembership.findAll({ where: { tenantId: id }, order: [['id', 'ASC']], raw: true }),
-      db.auditLog.findAll({
-        where: { tenantId: id },
-        attributes: ['id', 'createdAt', 'userName', 'userId', 'action', 'reason', 'result'],
-        order: [['createdAt', 'DESC'], ['id', 'DESC']],
-        limit: AUDIT_RECENT,
-        raw: true
-      })
-    ])
-
-    const userIds = [...new Set(memberships.map((m) => m.userId))]
-    const users = userIds.length
-      ? await db.user.findAll({
-          where: { id: { [Op.in]: userIds } },
-          attributes: ['id', 'fullName', 'userName', 'phoneNumber', 'email'],
-          raw: true
-        })
-      : []
-    const usersById = new Map(users.map((u) => [Number(u.id), u]))
-
-    const owners = []
-    const members = []
-    for (const m of memberships) {
-      const u = usersById.get(Number(m.userId))
-      if (!u) continue
-      if (m.role === 'tenant_admin' && m.status === 'ACTIVE') {
-        owners.push({
-          id: u.id,
-          fullName: u.fullName || u.userName,
-          userName: u.userName,
-          phone: u.phoneNumber || null,
-          email: u.email || null,
-          status: m.status
-        })
-      } else {
-        members.push({ id: u.id, fullName: u.fullName || u.userName, userName: u.userName, role: m.role, status: m.status })
-      }
-    }
-    // Primary owner first, as the Console marks it "(utama)".
-    owners.sort((a, b) => (Number(b.id) === Number(tenant.ownerId)) - (Number(a.id) === Number(tenant.ownerId)))
-
-    const main = locations[0]
-    return res.status(200).json({
-      ...summary,
-      city: main?.city || null,
-      phone: main?.phoneNumber || null,
-      owners,
-      outlets: locations.map(toOutlet),
-      members,
-      recentAudit: audits.map((a) => ({
-        id: a.id,
-        at: a.createdAt,
-        actor: a.userName || (a.userId != null ? `user#${a.userId}` : 'system'),
-        action: a.action,
-        reason: a.reason || null,
-        result: a.result || 'SUCCESS'
-      }))
-    })
+    const detail = await tenantDetailFor(id)
+    if (!detail) return notFound(res)
+    return res.status(200).json(detail)
   } catch (err) {
     return internalError(res, 'get tenant', err)
+  }
+}
+
+// PATCH /platform/tenants/:id  (CON-4) — { name?, city?, phone?, reason }.
+// name edits tenant.name; city/phone edit the main outlet (lowest id).
+// Every edit is audited (update_tenant, platform-console) with old/new values.
+async function updateTenant(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = updateTenantSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+  const data = parsed.data
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      const row = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE })
+      if (!row) return { missing: true }
+      const main = await db.location.findOne({
+        where: { tenantId: id },
+        order: [['id', 'ASC']],
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      })
+      const previous = {}
+      const next = {}
+      if (data.name !== undefined && data.name !== row.name) {
+        previous.name = row.name
+        next.name = data.name
+        row.name = data.name
+      }
+      if (main && data.city !== undefined && (main.city || null) !== data.city) {
+        previous.city = main.city || null
+        next.city = data.city
+        main.city = data.city
+      }
+      if (main && data.phone !== undefined && (main.phoneNumber || null) !== data.phone) {
+        previous.phone = main.phoneNumber || null
+        next.phone = data.phone
+        main.phoneNumber = data.phone
+      }
+      if (!Object.keys(next).length) return { unchanged: true }
+      await row.save({ transaction })
+      if (main && main.changed()) await main.save({ transaction })
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action: 'update_tenant',
+        entity: 'tenant',
+        entityId: row.id,
+        description: `update_tenant: tenant ${row.code}`,
+        tenantId: row.id,
+        reason: data.reason,
+        previousState: previous,
+        newState: next,
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+      return { row }
+    })
+    if (outcome.missing) return notFound(res)
+    const detail = await tenantDetailFor(id)
+    return res.status(200).json(detail)
+  } catch (err) {
+    return internalError(res, 'update tenant', err)
   }
 }
 
@@ -530,6 +600,7 @@ module.exports = {
   listTenants,
   setDemo,
   getTenant,
+  updateTenant,
   suspendTenant: setTenantStatus('suspended'),
   reactivateTenant: setTenantStatus('active'),
   resetOwnerPassword

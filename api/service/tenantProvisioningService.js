@@ -249,6 +249,8 @@ async function provision({ req, actor, idempotencyKey, input }) {
           tenantId: tenant.id,
           name: payload.outlet.name,
           address: payload.outlet.address,
+          city: payload.tenant.city,
+          phoneNumber: payload.tenant.phone,
           businessType: payload.businessType,
           timezone: payload.outlet.timezone,
           openingHours,
