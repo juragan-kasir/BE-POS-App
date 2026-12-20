@@ -297,7 +297,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
       })
 
       await recordAudit({
-        actor: { type: 'USER', id: actor.userId },
+        actor: { type: 'USER', id: actor.userId, name: actor.name ?? null },
         req,
         action: 'create',
         entity: 'tenant',

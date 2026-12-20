@@ -38,6 +38,7 @@ const actorFrom = (req) => {
   const ctx = req.authContext || {}
   return {
     userId: req.user?.id,
+    name: req.user?.userName ?? null,
     role: ctx.activeRole ?? null,
     tenantId: ctx.activeTenantId ?? null,
     storeId: ctx.activeStoreId ?? null

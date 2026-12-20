@@ -41,6 +41,7 @@ async function provisionTenant(req, res) {
 
   const actor = {
     userId: req.user?.id,
+    name: req.user?.userName ?? null,
     // The platform gate already proved isPlatformAdmin; the membership service
     // only accepts platform_admin to introduce a previously unrelated owner.
     role: 'platform_admin',
