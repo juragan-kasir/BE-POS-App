@@ -2,11 +2,12 @@
 
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision, generatePassword } = require('../service/tenantProvisioningService')
+const { createOutletForTenant } = require('../service/outletProvisioning')
 const { revokeAllUserSessions } = require('../../utils/authorizationContextMiddleware')
 const { disconnectUser } = require('../service/socket')
 const { lockUserMemberships } = require('../../utils/membershipLocks')
@@ -450,6 +451,77 @@ async function updateTenant(req, res) {
   }
 }
 
+// POST /platform/tenants/:id/outlets  (CON-5) — provisioning outlet shape +
+// reason. businessType follows the tenant; owners (tenant_admin) see every
+// outlet of their tenant through the tenant store roster, exactly like the
+// first outlet created by provisioning.
+async function createOutlet(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = createOutletSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+  const { reason, ...outlet } = parsed.data
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      const tenant = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE })
+      if (!tenant) return { missing: true }
+      if (tenant.status !== 'active') return { inactive: true }
+      if (tenant.businessType === 'laundry' && !outlet.laundry) {
+        return {
+          invalid: { path: ['laundry'], message: 'laundry.serviceModel is required for laundry' }
+        }
+      }
+      if (tenant.businessType === 'salon' && !outlet.salon) {
+        return {
+          invalid: { path: ['salon'], message: 'salon.salonProfile is required for salon' }
+        }
+      }
+      const created = await createOutletForTenant({
+        tenantId: tenant.id,
+        businessType: tenant.businessType,
+        outlet,
+        transaction
+      })
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action: 'create_outlet',
+        entity: 'location',
+        entityId: created.id,
+        description: `create_outlet: outlet ${created.name} of tenant ${tenant.code}`,
+        tenantId: tenant.id,
+        storeId: created.id,
+        previousState: null,
+        newState: {
+          name: created.name,
+          businessType: created.businessType,
+          address: created.address || null,
+          timezone: created.timezone,
+          openTime: outlet.openTime,
+          closeTime: outlet.closeTime
+        },
+        reason,
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+      return { created }
+    })
+    if (outcome.missing) return notFound(res)
+    if (outcome.inactive) {
+      return res.status(409).json({
+        success: false,
+        code: 'INVALID_STATE',
+        message: 'Outlet hanya bisa ditambah saat usaha aktif'
+      })
+    }
+    if (outcome.invalid) return validationFailed(res, { issues: [outcome.invalid] })
+    return res.status(201).json(toOutlet(outcome.created))
+  } catch (err) {
+    return internalError(res, 'create outlet', err)
+  }
+}
+
 // Every account bound to the tenant: members plus accounts whose home store
 // is one of its outlets (legacy store-bound staff).
 const tenantUserIds = async (tenantId) => {
@@ -602,6 +674,7 @@ module.exports = {
   setDemo,
   getTenant,
   updateTenant,
+  createOutlet,
   suspendTenant: setTenantStatus('suspended'),
   reactivateTenant: setTenantStatus('active'),
   resetOwnerPassword

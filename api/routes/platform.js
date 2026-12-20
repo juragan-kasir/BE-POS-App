@@ -30,6 +30,8 @@ router.post('/tenants/:id/demo', controller.setDemo)
 router.get('/tenants/:id', controller.getTenant)
 // CON-4: edit tenant identity (name, city, phone) with a mandatory reason.
 router.patch('/tenants/:id', sensitiveLimiter, controller.updateTenant)
+// CON-5: add an outlet (tenant businessType) with a mandatory reason.
+router.post('/tenants/:id/outlets', sensitiveLimiter, controller.createOutlet)
 router.post('/tenants/:id/suspend', sensitiveLimiter, controller.suspendTenant)
 router.post('/tenants/:id/reactivate', sensitiveLimiter, controller.reactivateTenant)
 router.post('/tenants/:id/owner/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
