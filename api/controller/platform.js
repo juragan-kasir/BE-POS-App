@@ -2,12 +2,13 @@
 
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
-const { provision, generatePassword } = require('../service/tenantProvisioningService')
+const { provision, generatePassword, generateEmployeeId } = require('../service/tenantProvisioningService')
 const { createOutletForTenant } = require('../service/outletProvisioning')
+const { createMembership } = require('../service/membershipAssignmentService')
 const { revokeAllUserSessions } = require('../../utils/authorizationContextMiddleware')
 const { disconnectUser } = require('../service/socket')
 const { lockUserMemberships } = require('../../utils/membershipLocks')
@@ -522,6 +523,185 @@ async function createOutlet(req, res) {
   }
 }
 
+// POST /platform/tenants/:id/owners  (CON-6) — add an owner: a new account
+// with the same role/fields as the provisioning owner (home store = main
+// outlet), tenant_admin membership via createMembership, server-generated
+// password returned once (no-store), max 5 ACTIVE owners, audit add_owner.
+const MAX_ACTIVE_OWNERS = 5
+
+async function addOwner(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = addOwnerSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+
+  const fullName = parsed.data.fullName
+  const userName = parsed.data.userName.toLowerCase()
+  const phone = parsed.data.phone ? parsed.data.phone.trim() : null
+  const email = parsed.data.email ? parsed.data.email.trim().toLowerCase() : null
+  const reason = parsed.data.reason
+  const password = generatePassword()
+
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      const tenant = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE })
+      if (!tenant) return { missing: 'Tenant not found' }
+      if (tenant.status !== 'active') return { inactive: true }
+
+      const activeOwners = await db.tenantMembership.count({
+        where: { tenantId: id, role: 'tenant_admin', status: 'ACTIVE' },
+        transaction
+      })
+      if (activeOwners >= MAX_ACTIVE_OWNERS) return { limit: true }
+
+      const outlet = await db.location.findOne({
+        where: { tenantId: id },
+        attributes: ['id'],
+        order: [['id', 'ASC']],
+        transaction
+      })
+      if (!outlet) return { inactive: true }
+
+      if (await db.user.findOne({ where: { userName }, paranoid: false, transaction })) {
+        return { usernameTaken: true }
+      }
+      if (email && (await db.user.findOne({ where: { email }, paranoid: false, transaction }))) {
+        return { emailTaken: true }
+      }
+
+      let roleId = null
+      const superAdminRole = await db.role.findOne({
+        where: { roleType: 'super_admin', store: null },
+        attributes: ['id'],
+        order: [['id', 'ASC']],
+        transaction
+      })
+      if (superAdminRole) roleId = superAdminRole.id
+
+      const user = await db.user.create(
+        {
+          roleType: 'super_admin',
+          roleId,
+          userType: 'admin',
+          fullName,
+          userName,
+          password,
+          email,
+          phoneNumber: phone,
+          employeeID: generateEmployeeId(),
+          status: 'active',
+          store: outlet.id
+        },
+        { transaction }
+      )
+
+      await createMembership({
+        actor: {
+          userId: req.user?.id,
+          name: req.user?.userName ?? null,
+          role: 'platform_admin',
+          tenantId: req.authContext?.activeTenantId ?? null,
+          storeId: req.authContext?.activeStoreId ?? null
+        },
+        targetUserId: user.id,
+        tenantId: id,
+        role: 'tenant_admin',
+        reason,
+        transaction
+      })
+
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action: 'add_owner',
+        entity: 'user',
+        entityId: user.id,
+        description: `add_owner: owner ${user.userName} of tenant ${tenant.code}`,
+        tenantId: id,
+        storeId: outlet.id,
+        previousState: null,
+        newState: {
+          ownerId: user.id,
+          fullName,
+          userName,
+          email,
+          role: 'tenant_admin'
+        },
+        reason,
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+
+      return { user: { id: user.id, fullName, userName, phone, email } }
+    })
+
+    if (outcome.missing) return notFound(res, outcome.missing)
+    if (outcome.inactive) {
+      return res.status(409).json({
+        success: false,
+        code: 'INVALID_STATE',
+        message: 'Owner hanya bisa ditambah saat usaha aktif'
+      })
+    }
+    if (outcome.limit) {
+      return res.status(409).json({
+        success: false,
+        code: 'INVALID_STATE',
+        message: 'Maksimal 5 owner aktif'
+      })
+    }
+    if (outcome.usernameTaken) {
+      return res.status(409).json({
+        success: false,
+        code: 'USERNAME_TAKEN',
+        field: 'owner.userName',
+        message: 'Username sudah dipakai'
+      })
+    }
+    if (outcome.emailTaken) {
+      return res.status(409).json({
+        success: false,
+        code: 'EMAIL_TAKEN',
+        field: 'owner.email',
+        message: 'Email sudah dipakai'
+      })
+    }
+
+    res.set('Cache-Control', 'no-store')
+    return res.status(201).json({
+      owner: {
+        id: outcome.user.id,
+        fullName: outcome.user.fullName,
+        userName: outcome.user.userName,
+        phone: outcome.user.phone,
+        email: outcome.user.email,
+        status: 'ACTIVE'
+      },
+      credentials: { password }
+    })
+  } catch (err) {
+    if (err?.name === 'SequelizeUniqueConstraintError') {
+      const constraint = err.parent?.constraint || err.original?.constraint || ''
+      if (/email/i.test(constraint)) {
+        return res.status(409).json({
+          success: false,
+          code: 'EMAIL_TAKEN',
+          field: 'owner.email',
+          message: 'Email sudah dipakai'
+        })
+      }
+      return res.status(409).json({
+        success: false,
+        code: 'USERNAME_TAKEN',
+        field: 'owner.userName',
+        message: 'Username sudah dipakai'
+      })
+    }
+    return internalError(res, 'add owner', err)
+  }
+}
+
 // Every account bound to the tenant: members plus accounts whose home store
 // is one of its outlets (legacy store-bound staff).
 const tenantUserIds = async (tenantId) => {
@@ -675,6 +855,7 @@ module.exports = {
   getTenant,
   updateTenant,
   createOutlet,
+  addOwner,
   suspendTenant: setTenantStatus('suspended'),
   reactivateTenant: setTenantStatus('active'),
   resetOwnerPassword

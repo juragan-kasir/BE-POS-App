@@ -101,10 +101,27 @@ const createOutletSchema = provisionOutletSchema.extend({
   reason: z.string().trim().min(5).max(500)
 })
 
+// CON-6: POST /platform/tenants/:id/owners — same owner fields as
+// provisioning (without withOwnerPin) + mandatory reason. Empty phone/email
+// from the Console form are accepted and stored as null.
+const addOwnerSchema = z.object({
+  fullName: z.string().trim().min(1).max(100),
+  userName: z
+    .string()
+    .trim()
+    .min(3)
+    .max(50)
+    .regex(/^[a-zA-Z0-9._-]+$/, 'userName may contain letters, digits, dot, underscore or dash'),
+  phone: z.string().trim().max(30).nullable().optional(),
+  email: z.union([z.string().trim().email().max(100), z.literal('')]).nullable().optional(),
+  reason: z.string().trim().min(5).max(500)
+})
+
 module.exports = {
   provisionTenantSchema,
   provisionOutletSchema,
   createOutletSchema,
+  addOwnerSchema,
   demoSettingSchema,
   platformReasonSchema,
   updateTenantSchema,
