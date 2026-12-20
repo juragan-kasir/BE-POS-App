@@ -78,4 +78,18 @@ const demoSettingSchema = z.object({ duration: z.enum(DEMO_DURATION_KEYS).nullab
 // carries a reason, stored in the audit row (never a credential).
 const platformReasonSchema = z.object({ reason: z.string().trim().min(5).max(500) })
 
-module.exports = { provisionTenantSchema, demoSettingSchema, platformReasonSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES, DEMO_DURATION_KEYS }
+// CON-4: PATCH /platform/tenants/:id — edit name, city, phone (main outlet).
+// At least one of the three must be present; every edit carries a reason.
+const updateTenantSchema = z
+  .object({
+    name: z.string().trim().min(1).max(150).optional(),
+    city: z.string().trim().max(100).nullable().optional(),
+    phone: z.string().trim().max(30).nullable().optional(),
+    reason: z.string().trim().min(5).max(500)
+  })
+  .refine((data) => data.name !== undefined || data.city !== undefined || data.phone !== undefined, {
+    message: 'At least one of name, city or phone is required',
+    path: ['name']
+  })
+
+module.exports = { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, BUSINESS_TYPES, SERVICE_MODELS, SALON_PROFILES, DEMO_DURATION_KEYS }

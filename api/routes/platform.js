@@ -28,6 +28,8 @@ router.post('/tenants/provision', controller.provisionTenant)
 router.post('/tenants/:id/demo', controller.setDemo)
 // VC-01 G5/G6: detail, suspend/reactivate, owner password reset.
 router.get('/tenants/:id', controller.getTenant)
+// CON-4: edit tenant identity (name, city, phone) with a mandatory reason.
+router.patch('/tenants/:id', sensitiveLimiter, controller.updateTenant)
 router.post('/tenants/:id/suspend', sensitiveLimiter, controller.suspendTenant)
 router.post('/tenants/:id/reactivate', sensitiveLimiter, controller.reactivateTenant)
 router.post('/tenants/:id/owner/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
