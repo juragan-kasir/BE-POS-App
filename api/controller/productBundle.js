@@ -3,7 +3,9 @@ const { outletHasModule } = require('../../utils/moduleGate')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { uploadToCloudinaryWithDedup } = require('../../utils/cloudinaryStorage')
-const { tenantArrayStoreWhere } = require('../../utils/tenantScope')
+const { callerStoreIds } = require('../../utils/tenantScope')
+const { callerPromoTenant } = require('../../utils/promoTenant')
+const { bundlesAtOutlets } = require('../service/bundleScope')
 
 // ponytail: FE bisa kirim JSON langsung atau FormData (image + data JSON) —
 // sama seperti pola location add/edit
@@ -116,6 +118,15 @@ const loadBundleProducts = async (items, tenantId) => {
 const storeTenantError = (res, result) =>
   res.status(400).json({ code: result.code, field: 'store', message: result.message })
 
+// The caller's bundle by id: any outlet of its tenant; a global caller is not
+// narrowed.
+const callerBundleWhere = async (req, id) => {
+  const ids = await callerStoreIds(req)
+  return ids === null ? { id } : { id, [Op.and]: [await bundlesAtOutlets(ids)] }
+}
+
+const callerTenantId = async (req) => (await callerPromoTenant(req)).tenantId ?? null
+
 const bundleController = {
   async getAll(req, res) {
     try {
@@ -127,12 +138,10 @@ const bundleController = {
       const { status, search, page = 1, limit = 10 } = req.query
 
       // ponytail: expire dulu supaya stats & list akurat
-      await expireStaleBundles(
-        effectiveStore ? { store: effectiveStore } : {}
-      )
+      const scope = effectiveStore ? { [Op.and]: [await bundlesAtOutlets(effectiveStore)] } : {}
+      await expireStaleBundles(scope)
 
-      const where = {}
-      if (effectiveStore) where.store = effectiveStore
+      const where = { ...scope }
       if (status) where.status = status
       if (search) {
         where[Op.or] = [
@@ -143,7 +152,7 @@ const bundleController = {
 
       const offset = (parseInt(page) - 1) * parseInt(limit)
 
-      const statsWhere = effectiveStore ? { store: effectiveStore } : {}
+      const statsWhere = scope
       const [activeCount, draftCount, inactiveCount] = await Promise.all([
         db.product_bundle.count({ where: { ...statsWhere, status: 'active' } }),
         db.product_bundle.count({ where: { ...statsWhere, status: 'draft' } }),
@@ -205,11 +214,9 @@ const bundleController = {
   // legitimately reach the authenticated getAll above.
   //
   // "Public" does not mean unscoped: store is required and validated, and a
-  // bundle is only returned when its own `store` array contains the
-  // requested store — the exact same ownership rule
-  // order.js's isBundleOrderableAtStore enforces at checkout time (including
-  // that an unassigned/null-store bundle is orderable nowhere, unlike
-  // products/categories, so it is never customer-visible either). No
+  // bundle is only returned when it belongs to the requested store — the same
+  // rule (service/bundleScope) checkout enforces: named for that outlet, or
+  // for every outlet of that business. No
   // requireRole/validateStoreAccess is added — this route is intentionally
   // public, matching promo.js's own public customer route.
   async getCustomerActive(req, res) {
@@ -231,7 +238,7 @@ const bundleController = {
         })
       }
 
-      const storeWhere = { store: { [Op.contains]: [storeId] } }
+      const storeWhere = { [Op.and]: [await bundlesAtOutlets(storeId)] }
       await expireStaleBundles(storeWhere)
 
       const bundles = await db.product_bundle.findAll({
@@ -298,7 +305,7 @@ const bundleController = {
       // IDOR fix: was findByPk(id) with no store filter, leaking another
       // store's bundle pricing/composition.
       const bundle = await db.product_bundle.findOne({
-        where: await tenantArrayStoreWhere(req, { id }),
+        where: await callerBundleWhere(req, id),
         include: [
           {
             model: db.product_bundle_item,
@@ -377,6 +384,8 @@ const bundleController = {
       // belong to that tenant.
       const storeTenant = await db.product_bundle.resolveStoresTenant(effectiveStore)
       if (!storeTenant.ok) return storeTenantError(res, storeTenant)
+      // "Semua Toko" (store null) still belongs to the creator's business.
+      if (effectiveStore === null) storeTenant.tenantId = await callerTenantId(req)
       const loaded = await loadBundleProducts(items, storeTenant.tenantId)
       if (loaded.error) return res.status(400).json({ message: loaded.error })
 
@@ -404,6 +413,7 @@ const bundleController = {
 
       const bundle = await db.product_bundle.create({
         store: effectiveStore,
+        tenantId: storeTenant.tenantId,
         name,
         sku,
         description,
@@ -473,7 +483,7 @@ const bundleController = {
       const { id } = req.params
       // Same IDOR fix as getById.
       const bundle = await db.product_bundle.findOne({
-        where: await tenantArrayStoreWhere(req, { id }),
+        where: await callerBundleWhere(req, id),
         include: [{ model: db.product_bundle_item, as: 'items' }]
       })
 
@@ -509,6 +519,7 @@ const bundleController = {
       if (store !== undefined) {
         const storeTenant = await db.product_bundle.resolveStoresTenant(store)
         if (!storeTenant.ok) return storeTenantError(res, storeTenant)
+        if (store === null) storeTenant.tenantId = bundle.tenantId ?? (await callerTenantId(req))
         if (bundle.tenantId != null && storeTenant.tenantId !== bundle.tenantId) {
           return storeTenantError(res, {
             code: 'BUNDLE_STORE_CROSS_TENANT',
@@ -584,7 +595,8 @@ const bundleController = {
           minQuantity !== undefined ? minQuantity : bundle.minQuantity,
         maxQuantity:
           maxQuantity !== undefined ? maxQuantity : bundle.maxQuantity,
-        store: store !== undefined ? store : bundle.store
+        store: store !== undefined ? store : bundle.store,
+        tenantId: bundleTenantId
       })
 
       const result = await db.product_bundle.findByPk(bundle.id, {
@@ -628,7 +640,7 @@ const bundleController = {
       const { id } = req.params
       // Same IDOR fix as getById.
       const bundle = await db.product_bundle.findOne({
-        where: await tenantArrayStoreWhere(req, { id })
+        where: await callerBundleWhere(req, id)
       })
 
       if (!bundle) {
@@ -664,7 +676,7 @@ const bundleController = {
 
       // Same IDOR fix as getById.
       const bundle = await db.product_bundle.findOne({
-        where: await tenantArrayStoreWhere(req, { id })
+        where: await callerBundleWhere(req, id)
       })
       if (!bundle) {
         return res.status(404).json({ message: 'Bundle tidak ditemukan' })

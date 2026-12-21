@@ -136,6 +136,8 @@ module.exports = (sequelize, DataTypes) => {
   // bundle nor keep a stale tenant.
   const deriveTenant = async (instance, options) => {
     if (!instance.isNewRecord && !instance.changed('store')) return
+    // "Semua Toko": no outlet to derive from; the controller names the tenant.
+    if (storeIdsOf(instance.store).length === 0) return
     const result = await resolveStoresTenant(instance.store, options)
     if (!result.ok) {
       const error = new Error(result.message)

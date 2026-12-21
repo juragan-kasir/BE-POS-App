@@ -2,6 +2,7 @@ const crypto = require('crypto')
 const db = require('../../db/models')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { outletHasModule } = require('../../utils/moduleGate')
+const { isBundleAtOutlet } = require('../service/bundleScope')
 const Order = db.order
 const OrderItem = db.order_item
 const OrderStatus = db.order_status
@@ -351,22 +352,6 @@ const isProductOrderableAtStore = async (productId, store) => {
     // every product behaves like the legacy global product set.
     return true
   }
-}
-
-// A bundle is orderable through a store when its `store` column holds that
-// store — either as a scalar value or as one element of a JSONB array
-// (mirrors the scalar-or-array shape handled by arrayStoreScope). Bundles
-// with no store assignment are NOT orderable, and a bundle assigned to a
-// different store is treated exactly like a bundle this store does not
-// have.
-const isBundleOrderableAtStore = (bundle, store) => {
-  if (!bundle || !store) return false
-  const assigned = bundle.store
-  if (assigned === null || assigned === undefined) return false
-  if (Array.isArray(assigned)) {
-    return assigned.some((s) => Number(s) === Number(store))
-  }
-  return Number(assigned) === Number(store)
 }
 
 // Compute the server-side unit price for an item, including the base product
@@ -1011,13 +996,11 @@ const loadAndPriceOrderItems = async (items, store, user = null) => {
         bundle.status !== 'active' ||
         !isBundleWithinValidityPeriod(bundle) ||
         !(await promoModuleOn(store)) ||
-        // Store ownership (same contract as the customer path): a bundle
-        // assigned to a different store is unavailable here. Unassigned
-        // bundles stay orderable on the authenticated POS path (legacy
-        // global bundles) — only an explicit foreign assignment rejects.
-        (bundle.store !== null &&
-          bundle.store !== undefined &&
-          !isBundleOrderableAtStore(bundle, store))
+        // Store ownership (same contract as the customer path): a bundle of
+        // another outlet or business is unavailable here. Bundles without
+        // any owner stay orderable on the authenticated POS path (legacy
+        // global bundles); their products are still checked below.
+        ((bundle.store != null || bundle.tenantId != null) && !(await isBundleAtOutlet(bundle.id, store)))
       ) {
         return { ok: false, code: 'BUNDLE_NOT_AVAILABLE', message: `Bundle "${bundle.name}" is not available` }
       }
@@ -4784,7 +4767,7 @@ const resolveCustomerItemPrices = async (items, store) => {
         // AUD-2 (security): a bundle assigned to a different store (or
         // not assigned at all) is unavailable for this store — foreign
         // and nonexistent bundles stay indistinguishable.
-        !(await isBundleOrderableAtStore(bundle, store))
+        !(await isBundleAtOutlet(bundle.id, store))
       ) {
         return refuse(400, {
           message: `Bundle not available: ${item.bundleName || item.bundleId}`
