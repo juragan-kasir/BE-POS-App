@@ -5,6 +5,8 @@ const { enrichAuditFields } = require('../../utils/auditFields')
 const { emitToStore } = require('../service/socket')
 const { arrayStoreScope } = require('../../utils/tenantScope')
 const {
+  campaignsAtOutlet,
+  usageAtOutlet,
   storeTenantId,
   promoTenantWhere,
   resolveCampaignTenant
@@ -33,12 +35,7 @@ const promoController = {
       if (userStore) {
         // Enforce store scoping even for super_admin with an active tenant
         // Global bypass only for store === null vendor accounts
-        andConditions.push({
-          [Op.or]: [
-            { store: { [Op.contains]: [userStore] } },
-            { store: null }
-          ]
-        })
+        andConditions.push(campaignsAtOutlet(userStore))
       }
       // If no userStore (global super_admin), skip filtering - allow all tenants
 
@@ -522,9 +519,7 @@ const promoController = {
       if (userStore) {
         // Enforce store scoping even for super_admin with an active tenant
         // Global bypass only for store === null vendor accounts
-        where[Op.and] = [
-          { [Op.or]: [{ store: { [Op.contains]: [userStore] } }, { store: null }] }
-        ]
+        where[Op.and] = [campaignsAtOutlet(userStore)]
       }
       // If no userStore (global super_admin), skip filtering - allow all tenants
 
@@ -732,14 +727,10 @@ const promoController = {
         : (store && store !== '' ? Number(store) : null)
 
       if (storeFilter) {
-        where[Op.and] = [
-          { [Op.or]: [{ store: { [Op.contains]: [storeFilter] } }, { store: null }] }
-        ]
+        where[Op.and] = [campaignsAtOutlet(storeFilter)]
       }
 
-      const usageWhere = storeFilter
-        ? { store: { [Op.contains]: [storeFilter] } }
-        : {}
+      const usageWhere = storeFilter ? usageAtOutlet(storeFilter) : {}
 
       const [totalCampaigns, activeCampaigns, totalUsage, totalDiscountGiven] =
         await Promise.all([
@@ -849,10 +840,7 @@ const promoController = {
         })
       }
       where.tenantId = await storeTenantId(storeId)
-      where[Op.or] = [
-        { store: { [Op.contains]: [storeId] } },
-        { store: null }
-      ]
+      Object.assign(where, campaignsAtOutlet(storeId))
 
       const campaigns = await db.promo_campaign.findAll({
         where,
