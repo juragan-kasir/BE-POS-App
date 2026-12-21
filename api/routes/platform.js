@@ -32,6 +32,8 @@ router.get('/tenants/:id', controller.getTenant)
 router.patch('/tenants/:id', sensitiveLimiter, controller.updateTenant)
 // CON-5: add an outlet (tenant businessType) with a mandatory reason.
 router.post('/tenants/:id/outlets', sensitiveLimiter, controller.createOutlet)
+// CON-6: add an owner account with a mandatory reason (password once).
+router.post('/tenants/:id/owners', sensitiveLimiter, controller.addOwner)
 router.post('/tenants/:id/suspend', sensitiveLimiter, controller.suspendTenant)
 router.post('/tenants/:id/reactivate', sensitiveLimiter, controller.reactivateTenant)
 router.post('/tenants/:id/owner/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
