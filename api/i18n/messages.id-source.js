@@ -8,6 +8,9 @@ module.exports = {
   'Sheet "Lokasi" tidak ditemukan': 'Sheet "Lokasi" not found',
   'Sheet "Logo" tidak ditemukan': 'Sheet "Logo" not found',
   'Nomor telepon tidak valid': 'Invalid phone number',
+  'Fitur belum aktif untuk usaha ini. Hubungi Juragan Kasir.':
+    'This feature is not active for this business. Contact Juragan Kasir.',
+  'Outlet sedang tidak menerima pesanan': 'This outlet is not accepting orders right now',
   'Akses Ditolak - Anda tidak memiliki izin': 'Access denied - you do not have permission',
   'Akun Anda belum ditetapkan ke toko': 'Your account has not been assigned to a store',
   'Anda berada di luar radius toko': 'You are outside the store radius',

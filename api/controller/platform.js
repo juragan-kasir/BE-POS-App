@@ -939,7 +939,8 @@ async function moduleCatalog(req, res) {
     defaultPlan: DEFAULT_PLAN,
     plans: PLANS.map((key) => ({ key, label: PLAN_LABELS[key] })),
     core,
-    modules
+    // Which API paths a module guards is the server's business.
+    modules: modules.map(({ key, label, plans, menus, phase2 }) => ({ key, label, plans, menus, phase2 }))
   })
 }
 

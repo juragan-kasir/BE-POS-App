@@ -3,6 +3,7 @@ const userContext = require('./userContext')
 const { SESSION_COOKIE } = require('./sessionCookie')
 const { allowedOrigins, isDevLocalhost } = require('../api/utils/corsOptions')
 const { isDemoExpired, demoExpiredBody } = require('./demoExpiry')
+const { disabledModuleOf, moduleDisabledBody } = require('./moduleGate')
 
 // ---------------------------------------------------------------------------
 // Canonical cutover boundary (F5/TASK 6).
@@ -281,6 +282,20 @@ const authorization = async (req, res, next) => {
   req.authSession = result.session
   req.authSource = source
   setUserContext(req.user)
+
+  // DR-34 (BR-ENT-005): a module the tenant does not own is refused here, for
+  // every route behind `authorization`. The platform team is exempt; that
+  // lookup is paid only by a request about to be refused.
+  try {
+    const db = require('../db/models')
+    const moduleKey = await disabledModuleOf(db, req)
+    if (moduleKey && !(await isPlatformActor(db, req.user))) {
+      return res.status(403).json(moduleDisabledBody(moduleKey))
+    }
+  } catch (error) {
+    console.error('[authorization] module check failed:', error)
+    return res.status(500).json({ message: 'Internal Server Error' })
+  }
   return next()
 }
 

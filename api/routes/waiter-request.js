@@ -4,9 +4,10 @@ const waiterRequestController = require('../controller/waiter-request')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
+const { refuseDisabledQr } = require('../middleware/demoStoreGate')
 
 // ─── Customer-facing (no auth) ─────────────────────────────────
-router.post('/customer-create', waiterRequestController.customerCreate)
+router.post('/customer-create', refuseDisabledQr, waiterRequestController.customerCreate)
 router.get('/customer-list', waiterRequestController.getCustomerList)
 
 // ─── Admin ─────────────────────────────────────────────────────

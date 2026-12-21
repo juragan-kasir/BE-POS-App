@@ -52,6 +52,7 @@ const {
 const { hashResetToken, resetTokenMatches } = require('../../utils/resetToken')
 const { tenantLifecycleBlock } = require('../../utils/authorization')
 const { demoExpiredBody } = require('../../utils/demoExpiry')
+const { modulesFor } = require('../../utils/moduleGate')
 
 // Get User By Location
 // CRIT-2: ordinary roles (user/admin/kasir) are ALWAYS restricted to their own
@@ -749,12 +750,16 @@ exports.login = async (req, res) => {
       }
     })
 
+    // DR-34 (BR-ENT-008): the menus this tenant owns, so the first screen is right.
+    const modules = await modulesFor(db, account)
+
     // Jika userType bukan admin/user
     if (!['admin', 'user'].includes(findUser.userType)) {
       return res.status(200).json({
         message: 'Success Login',
         token: getToken,
         expiresAt,
+        modules,
         user: {
           ...safeUser,
           roleType: findUser.roleType || 'user',
@@ -775,6 +780,7 @@ exports.login = async (req, res) => {
       message: 'Success Login',
       token: getToken,
       expiresAt,
+      modules,
       user: {
         ...safeUser,
         roleType: findUser.roleType || 'user',

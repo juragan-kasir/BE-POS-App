@@ -33,6 +33,9 @@ jest.mock('../db/models', () => ({
   // These fixtures have no store and no membership, so the lifecycle check
   // finds nothing to block.
   tenantMembership: { findAll: jest.fn(() => Promise.resolve([])) },
+  // ENT-2: the module gate asks which tenant the account belongs to; none here,
+  // so nothing is restricted.
+  tenant: { findOne: jest.fn(() => Promise.resolve(null)) },
   reportConfig: {
     findAll: jest.fn(() => Promise.resolve([])),
     findOne: jest.fn(() => Promise.resolve(null)),

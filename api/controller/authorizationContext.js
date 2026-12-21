@@ -22,6 +22,7 @@ const {
   switchSessionStore
 } = require('../../utils/authorizationContextMiddleware')
 const { disconnectSession } = require('../service/socket')
+const { modulesFor } = require('../../utils/moduleGate')
 const { tenantAdministrationScope } = require('../../utils/tenantAdministration')
 
 const sessionOf = (req) => req.authSession || null
@@ -53,6 +54,8 @@ exports.getContext = async (req, res) => {
         canonicalRole: ctx.canonicalRole ?? null,
         onboardingRequired: await onboardingRequiredFor(db, ctx, req.user),
         permissions: ctx.permissions,
+        // DR-34: modules the tenant owns; null = no tenant, nothing restricted.
+        modules: await modulesFor(db, req.user, ctx.activeTenantId ?? session?.activeTenantId),
         assignedStoreIds: ctx.assignedStoreIds,
         isPlatformAdmin: ctx.isPlatformAdmin,
         // 'all' (platform), 'own' (a client's super admin: its own tenants

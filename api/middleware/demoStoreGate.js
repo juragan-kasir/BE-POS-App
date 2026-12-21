@@ -2,6 +2,8 @@
 
 const db = require('../../db/models')
 const { isDemoExpired, demoExpiredBody } = require('../../utils/demoExpiry')
+const { effectiveModules, moduleKeys } = require('../../utils/moduleCatalog')
+const { moduleDisabledBody } = require('../../utils/moduleGate')
 
 // DR-33 (BR-ORG-011): customer QR ordering (/order/customer-*, BISA) for an
 // outlet of an expired demo tenant is refused with 403 DEMO_EXPIRED. The
@@ -29,13 +31,33 @@ const storeOf = async (req) => {
   return null
 }
 
+// The tenant of the outlet the customer is ordering from, or null.
+const tenantOfRequest = async (req, attributes) => {
+  const storeId = await storeOf(req)
+  if (!storeId) return null
+  const location = await db.location.findByPk(storeId, { attributes: ['id', 'tenantId'] })
+  if (!location || location.tenantId == null) return null
+  return db.tenant.findByPk(location.tenantId, { attributes })
+}
+
+// DR-34: a customer cannot order by QR or call a waiter at an outlet whose
+// tenant does not own the QR module. Following an order that already exists,
+// and the tax rate (the cashier reads it too), stay open.
+async function refuseDisabledQr(req, res, next) {
+  try {
+    const tenant = await tenantOfRequest(req, ['id', 'businessType', 'plan', 'moduleOverrides'])
+    if (tenant && moduleKeys(tenant.businessType).includes('fnb.qr') && !effectiveModules(tenant).includes('fnb.qr')) {
+      return res.status(403).json(moduleDisabledBody('fnb.qr', OUTLET_CLOSED_MESSAGE))
+    }
+    return next()
+  } catch (err) {
+    return next(err)
+  }
+}
+
 async function refuseExpiredDemoStore(req, res, next) {
   try {
-    const storeId = await storeOf(req)
-    if (!storeId) return next()
-    const location = await db.location.findByPk(storeId, { attributes: ['id', 'tenantId'] })
-    if (!location || location.tenantId == null) return next()
-    const tenant = await db.tenant.findByPk(location.tenantId, { attributes: ['id', 'isDemo', 'demoExpiresAt'] })
+    const tenant = await tenantOfRequest(req, ['id', 'isDemo', 'demoExpiresAt'])
     if (isDemoExpired(tenant)) {
       return res.status(403).json(demoExpiredBody(tenant.demoExpiresAt, OUTLET_CLOSED_MESSAGE))
     }
@@ -45,4 +67,4 @@ async function refuseExpiredDemoStore(req, res, next) {
   }
 }
 
-module.exports = { refuseExpiredDemoStore, OUTLET_CLOSED_MESSAGE }
+module.exports = { refuseExpiredDemoStore, refuseDisabledQr, OUTLET_CLOSED_MESSAGE }
