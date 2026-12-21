@@ -16,6 +16,7 @@ const { buyXGetYCondition, isActiveOnDay } = require('../../utils/promoRuleCondi
 const { getStoreClock } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { createAudit } = require('../../utils/auditLog')
+const { discountRuleOf, amountFor } = require('../../utils/promoDiscountRule')
 
 // Campaigns shown to diners in the QR app (BISA lists them on the payment page).
 const CUSTOMER_ACTIVE_PROMO_LIMIT = 10
@@ -530,8 +531,8 @@ const promoController = {
       const campaigns = await db.promo_campaign.findAll({
         where,
         include: [
-          { model: db.promo_rule, as: 'rules', where: { isActive: true } },
-          { model: db.promo_reward, as: 'rewards', where: { isActive: true } }
+          { model: db.promo_rule, as: 'rules', where: { isActive: true }, required: false },
+          { model: db.promo_reward, as: 'rewards', where: { isActive: true }, required: false }
         ],
         order: [['priority', 'DESC']]
       })
@@ -614,6 +615,10 @@ const promoController = {
             } else if (reward.rewardType === 'discount_fixed') {
               discountAmount = reward.rewardValue
             }
+          } else {
+            const rule = discountRuleOf(campaign)
+            if (!rule) continue
+            discountAmount = amountFor(rule, subtotal || 0)
           }
 
           applicablePromos.push({

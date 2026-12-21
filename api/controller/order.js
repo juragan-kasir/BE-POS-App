@@ -2,6 +2,7 @@ const crypto = require('crypto')
 const db = require('../../db/models')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { outletHasModule } = require('../../utils/moduleGate')
+const { discountRuleOf, amountFor } = require('../../utils/promoDiscountRule')
 const { isBundleAtOutlet } = require('../service/bundleScope')
 const Order = db.order
 const OrderItem = db.order_item
@@ -659,45 +660,50 @@ const evaluatePromoCampaign = async (items, store, customerId, subtotal) => {
     if (!isEligible) continue
 
     const reward = (campaign.rewards && campaign.rewards[0]) || null
-    if (!reward) continue
-
     let discountAmount = 0
 
-    switch (reward.rewardType) {
-      case 'discount_percentage': {
-        discountAmount = Math.round(subtotal * (reward.rewardValue / 100))
-        if (reward.maxRewardValue && discountAmount > reward.maxRewardValue) {
-          discountAmount = reward.maxRewardValue
+    if (reward) {
+      switch (reward.rewardType) {
+        case 'discount_percentage': {
+          discountAmount = Math.round(subtotal * (reward.rewardValue / 100))
+          if (reward.maxRewardValue && discountAmount > reward.maxRewardValue) {
+            discountAmount = reward.maxRewardValue
+          }
+          break
         }
-        break
-      }
-      case 'discount_fixed': {
-        discountAmount = reward.rewardValue
-        break
-      }
-      case 'buy_x_get_y': {
-        const freeProductId = reward.productId
-        const freeQty = reward.quantity || 1
-        const targetItem = items.find(
-          (item) => (item.product || item.productId) === freeProductId
-        )
-        if (targetItem) {
-          discountAmount =
-            (targetItem.unitPrice || targetItem.price || 0) * freeQty
+        case 'discount_fixed': {
+          discountAmount = reward.rewardValue
+          break
         }
-        break
-      }
-      case 'free_item': {
-        const freeProductId = reward.productId
-        const freeQty = reward.quantity || 1
-        const freeProduct = freeProductId
-          ? await Product.findByPk(freeProductId)
-          : null
-        if (freeProduct) {
-          discountAmount = (freeProduct.price || 0) * freeQty
+        case 'buy_x_get_y': {
+          const freeProductId = reward.productId
+          const freeQty = reward.quantity || 1
+          const targetItem = items.find(
+            (item) => (item.product || item.productId) === freeProductId
+          )
+          if (targetItem) {
+            discountAmount =
+              (targetItem.unitPrice || targetItem.price || 0) * freeQty
+          }
+          break
         }
-        break
+        case 'free_item': {
+          const freeProductId = reward.productId
+          const freeQty = reward.quantity || 1
+          const freeProduct = freeProductId
+            ? await Product.findByPk(freeProductId)
+            : null
+          if (freeProduct) {
+            discountAmount = (freeProduct.price || 0) * freeQty
+          }
+          break
+        }
       }
+    } else {
+      const rule = discountRuleOf(campaign)
+      if (!rule) continue
+      discountAmount = amountFor(rule, subtotal)
+      if (discountAmount <= 0) continue
     }
 
     if (discountAmount > bestDiscount) {
