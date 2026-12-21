@@ -1,6 +1,7 @@
 'use strict'
 
 const { z } = require('zod')
+const { PLANS, unknownModuleKeys } = require('../../utils/moduleCatalog')
 
 // VC-01 G1 — POST /platform/tenants/provision payload.
 // Required: businessType, tenant{code,name}, outlet{name,timezone,openTime,closeTime},
@@ -11,6 +12,16 @@ const SERVICE_MODELS = ['full', 'self', 'hybrid']
 const SALON_PROFILES = ['salon', 'barbershop', 'spa']
 // DR-33: the demo periods the Console offers (utils/demoExpiry.js).
 const DEMO_DURATION_KEYS = ['5d', '14d', '30d', '60d']
+
+// DR-34: per-module overrides { "<module key>": true|false }. Keys are checked
+// against the catalogue of the tenant's businessType, which only the caller
+// knows (moduleOverrideIssues).
+const moduleOverridesSchema = z.record(z.string(), z.boolean())
+const moduleOverrideIssues = (businessType, overrides, basePath) =>
+  unknownModuleKeys(businessType, overrides).map((key) => ({
+    path: [...basePath, key],
+    message: `unknown module "${key}" for ${businessType}`
+  }))
 
 const provisionOutletSchema = z.object({
   name: z.string().trim().min(1).max(150),
@@ -44,7 +55,9 @@ const provisionTenantSchema = z
       city: z.string().trim().max(100).nullable().optional(),
       phone: z.string().trim().max(30).nullable().optional(),
       isDemo: z.boolean().optional(),
-      demoDuration: z.enum(DEMO_DURATION_KEYS).optional()
+      demoDuration: z.enum(DEMO_DURATION_KEYS).optional(),
+      plan: z.enum(PLANS).optional(),
+      moduleOverrides: moduleOverridesSchema.optional()
     }),
     outlet: provisionOutletSchema,
     owner: z.object({
@@ -66,6 +79,9 @@ const provisionTenantSchema = z
     }
     if (value.tenant.demoDuration && value.tenant.isDemo !== true) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tenant', 'demoDuration'], message: 'demoDuration needs isDemo: true' })
+    }
+    for (const issue of moduleOverrideIssues(value.businessType, value.tenant.moduleOverrides, ['tenant', 'moduleOverrides'])) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, ...issue })
     }
     if (value.businessType === 'salon' && !value.outlet.salon) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'salon'], message: 'salon.salonProfile is required for salon' })
@@ -124,7 +140,17 @@ const resetPinSchema = z.object({
   reason: z.string().trim().min(5).max(500)
 })
 
+// ENT-1: PUT /platform/tenants/:id/modules — the full new setting (not a
+// patch). plan null = every module, as for tenants from before DR-34.
+const tenantModulesSchema = z.object({
+  plan: z.enum(PLANS).nullable(),
+  overrides: moduleOverridesSchema,
+  reason: z.string().trim().min(5).max(500)
+})
+
 module.exports = {
+  tenantModulesSchema,
+  moduleOverrideIssues,
   provisionTenantSchema,
   provisionOutletSchema,
   createOutletSchema,

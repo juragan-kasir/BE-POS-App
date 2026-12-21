@@ -28,6 +28,10 @@ router.post('/tenants/provision', controller.provisionTenant)
 router.post('/tenants/:id/demo', controller.setDemo)
 // VC-01 G5/G6: detail, suspend/reactivate, owner password reset.
 router.get('/tenants/:id', controller.getTenant)
+// ENT-1 (DR-34): module catalogue and the modules a tenant owns.
+router.get('/modules', controller.moduleCatalog)
+router.get('/tenants/:id/modules', controller.getTenantModules)
+router.put('/tenants/:id/modules', sensitiveLimiter, controller.setTenantModules)
 // CON-4: edit tenant identity (name, city, phone) with a mandatory reason.
 router.patch('/tenants/:id', sensitiveLimiter, controller.updateTenant)
 // CON-5: add an outlet (tenant businessType) with a mandatory reason.

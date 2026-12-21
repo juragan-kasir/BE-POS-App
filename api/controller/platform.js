@@ -1,9 +1,11 @@
 'use strict'
 
+const { isDeepStrictEqual } = require('node:util')
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, tenantModulesSchema, moduleOverrideIssues, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
+const { PLANS, PLAN_LABELS, DEFAULT_PLAN, catalogFor, effectiveModules, normalizeOverrides } = require('../../utils/moduleCatalog')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision, generatePassword, generatePin, generateEmployeeId } = require('../service/tenantProvisioningService')
@@ -165,6 +167,8 @@ async function summariesFor(rows) {
       isDemo: t.isDemo === true,
       demoExpiresAt: t.demoExpiresAt || null,
       demoExpired: isDemoExpired(t),
+      plan: t.plan || null,
+      modulesCustomized: t.moduleOverrides != null,
       outletCount: outletCounts.get(t.id) || 0,
       ownerCount: ownerCounts.get(t.id) || 0,
       owner: owner ? { id: owner.id, fullName: owner.fullName, userName: owner.userName } : null,
@@ -185,6 +189,10 @@ async function listTenants(req, res) {
   if (BUSINESS_TYPES.includes(businessType)) where.businessType = businessType
   const isDemo = parseIsDemo(req.query.isDemo)
   if (isDemo !== undefined) where.isDemo = isDemo
+  // DR-34: 'none' = tenants without a plan (every module on).
+  const plan = typeof req.query.plan === 'string' ? req.query.plan : ''
+  if (PLANS.includes(plan)) where.plan = plan
+  else if (plan === 'none') where.plan = null
 
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : ''
   if (search) {
@@ -916,7 +924,98 @@ async function resetOwnerPin(req, res) {
   }
 }
 
+// GET /platform/modules?businessType=  (ENT-1, DR-34) — the module catalogue
+// of one vertical, so the Console never keeps its own copy.
+async function moduleCatalog(req, res) {
+  const businessType = typeof req.query.businessType === 'string' ? req.query.businessType : ''
+  if (!BUSINESS_TYPES.includes(businessType)) {
+    return validationFailed(res, {
+      issues: [{ path: ['businessType'], message: `businessType must be one of ${BUSINESS_TYPES.join(', ')}` }]
+    })
+  }
+  const { core, modules } = catalogFor(businessType)
+  return res.status(200).json({
+    businessType,
+    defaultPlan: DEFAULT_PLAN,
+    plans: PLANS.map((key) => ({ key, label: PLAN_LABELS[key] })),
+    core,
+    modules
+  })
+}
+
+const modulesView = (tenant) => ({
+  businessType: tenant.businessType || 'fnb',
+  plan: tenant.plan || null,
+  overrides: tenant.moduleOverrides || {},
+  effective: effectiveModules(tenant)
+})
+
+// GET /platform/tenants/:id/modules  (ENT-1)
+async function getTenantModules(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  try {
+    const tenant = await db.tenant.findByPk(id)
+    if (!tenant) return notFound(res)
+    return res.status(200).json(modulesView(tenant))
+  } catch (err) {
+    return internalError(res, 'get tenant modules', err)
+  }
+}
+
+// PUT /platform/tenants/:id/modules  (ENT-1, BR-ENT-003/007) —
+// { plan, overrides, reason }: the full new setting. Audited with old/new;
+// no data of a disabled module is touched (BR-ENT-005).
+async function setTenantModules(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = tenantModulesSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+  const { plan, overrides, reason } = parsed.data
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      // NO KEY UPDATE for the same reason as updateTenant (CON-16).
+      const tenant = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.NO_KEY_UPDATE })
+      if (!tenant) return { missing: true }
+      const issues = moduleOverrideIssues(tenant.businessType || 'fnb', overrides, ['overrides'])
+      if (issues.length) return { issues }
+
+      const before = modulesView(tenant)
+      tenant.plan = plan
+      tenant.moduleOverrides = normalizeOverrides(tenant.businessType, plan, overrides)
+      const after = modulesView(tenant)
+      if (before.plan === after.plan && isDeepStrictEqual(before.overrides, after.overrides)) return { tenant }
+
+      await tenant.save({ transaction })
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action: 'update_modules',
+        entity: 'tenant',
+        entityId: tenant.id,
+        description: `update_modules: tenant ${tenant.code}`,
+        tenantId: tenant.id,
+        reason,
+        previousState: before,
+        newState: after,
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+      return { tenant }
+    })
+    if (outcome.missing) return notFound(res)
+    if (outcome.issues) return validationFailed(res, { issues: outcome.issues })
+    return res.status(200).json(modulesView(outcome.tenant))
+  } catch (err) {
+    return internalError(res, 'set tenant modules', err)
+  }
+}
+
 module.exports = {
+  moduleCatalog,
+  getTenantModules,
+  setTenantModules,
   provisionTenant,
   availability,
   listTenants,
