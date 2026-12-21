@@ -2,12 +2,13 @@
 
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
-const { provision, generatePassword, generateEmployeeId } = require('../service/tenantProvisioningService')
+const { provision, generatePassword, generatePin, generateEmployeeId } = require('../service/tenantProvisioningService')
 const { createOutletForTenant } = require('../service/outletProvisioning')
+const { createOwnerPinService } = require('../service/ownerPin')
 const { createMembership } = require('../service/membershipAssignmentService')
 const { revokeAllUserSessions } = require('../../utils/authorizationContextMiddleware')
 const { disconnectUser } = require('../service/socket')
@@ -847,6 +848,71 @@ async function resetOwnerPassword(req, res) {
   }
 }
 
+// POST /platform/tenants/:id/owner/reset-pin  (CON-7) — { outletId, reason }.
+// Laundry/salon outlets only: makes a new 6-digit owner PIN through the
+// shared ownerPin service (bcrypt hash + cleared failure/lock counters). The
+// PIN is returned once (no-store) and never stored or audited in clear.
+const ownerPinServiceFor = (businessType) =>
+  createOwnerPinService({
+    settingsKey: businessType === 'laundry' ? 'laundrySettings' : 'salonSettings',
+    makeError: (code, message, status, details) => Object.assign(new Error(message), { code, status, details })
+  })
+
+async function resetOwnerPin(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = resetPinSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      const tenant = await db.tenant.findByPk(id, { transaction })
+      if (!tenant) return { missing: 'Tenant not found' }
+      const outlet = await db.location.findOne({
+        where: { id: parsed.data.outletId, tenantId: id },
+        transaction,
+        lock: transaction.LOCK.UPDATE
+      })
+      if (!outlet) return { missing: 'Outlet not found' }
+      const businessType = outlet.businessType
+      if (businessType !== 'laundry' && businessType !== 'salon') return { invalidOutlet: true }
+
+      const settingsKey = businessType === 'laundry' ? 'laundrySettings' : 'salonSettings'
+      const hadPin = Boolean(outlet.getDataValue(settingsKey)?.ownerPinHash)
+      const ownerPin = generatePin()
+      await ownerPinServiceFor(businessType).setOwnerPin(outlet, ownerPin, req.user?.id ?? null, transaction)
+
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action: 'reset_pin',
+        entity: 'location',
+        entityId: outlet.id,
+        description: `reset_pin: outlet ${outlet.name} of tenant ${tenant.code}`,
+        tenantId: tenant.id,
+        storeId: outlet.id,
+        reason: parsed.data.reason,
+        previousState: { outletId: outlet.id, hasOwnerPin: hadPin },
+        newState: { outletId: outlet.id, hasOwnerPin: true },
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+      return { ownerPin }
+    })
+    if (outcome.missing) return notFound(res, outcome.missing)
+    if (outcome.invalidOutlet) {
+      return validationFailed(res, {
+        issues: [{ path: ['outletId'], message: 'PIN owner hanya berlaku untuk outlet laundry/salon' }]
+      })
+    }
+    res.set('Cache-Control', 'no-store')
+    return res.status(200).json({ ownerPin: outcome.ownerPin })
+  } catch (err) {
+    return internalError(res, 'reset owner pin', err)
+  }
+}
+
 module.exports = {
   provisionTenant,
   availability,
@@ -858,5 +924,6 @@ module.exports = {
   addOwner,
   suspendTenant: setTenantStatus('suspended'),
   reactivateTenant: setTenantStatus('active'),
-  resetOwnerPassword
+  resetOwnerPassword,
+  resetOwnerPin
 }
