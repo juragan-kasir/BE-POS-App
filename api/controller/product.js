@@ -1,5 +1,6 @@
 const db = require('../../db/models')
 const { outletHasModule } = require('../../utils/moduleGate')
+const { bundlesAtOutlets } = require('../service/bundleScope')
 const { applyStoreInventoryModes } = require('../service/recipeModeService')
 const { recipeAvailability } = require('../service/recipeAvailabilityService')
 const { findScopedNameConflict } = require('../service/scopedNameConflict')
@@ -414,7 +415,6 @@ exports.getProductByLocationSuperAdmin = async (req, res) => {
       // DR-34: no bundles in the cashier grid while the Promo module is off.
       if (!isNaN(storeId) && (await outletHasModule(db, storeId, 'promo'))) {
         // ponytail: validFrom/validUntil opsional — null berarti selalu berlaku;
-        // store null = Semua Toko; store bisa tersimpan scalar atau array JSONB, cek keduanya
         const now = new Date()
         const activeBundles = await db.product_bundle.findAll({
           where: {
@@ -422,11 +422,7 @@ exports.getProductByLocationSuperAdmin = async (req, res) => {
             isAvailable: true,
             validFrom: { [Op.or]: [{ [Op.is]: null }, { [Op.lte]: now }] },
             validUntil: { [Op.or]: [{ [Op.is]: null }, { [Op.gte]: now }] },
-            [Op.and]: [
-              db.sequelize.literal(
-                `("product_bundle"."store" IS NULL OR "product_bundle"."store"::text = '${storeId}' OR "product_bundle"."store"::jsonb @> '[${storeId}]'::jsonb)`
-              )
-            ]
+            [Op.and]: [await bundlesAtOutlets(storeId)]
           },
           include: [
             {
