@@ -117,11 +117,19 @@ const addOwnerSchema = z.object({
   reason: z.string().trim().min(5).max(500)
 })
 
+// CON-7: POST /platform/tenants/:id/owner/reset-pin — outlet + mandatory
+// reason. Console sends outletId as a string (contract Id), so coerce it.
+const resetPinSchema = z.object({
+  outletId: z.coerce.number().int().positive(),
+  reason: z.string().trim().min(5).max(500)
+})
+
 module.exports = {
   provisionTenantSchema,
   provisionOutletSchema,
   createOutletSchema,
   addOwnerSchema,
+  resetPinSchema,
   demoSettingSchema,
   platformReasonSchema,
   updateTenantSchema,

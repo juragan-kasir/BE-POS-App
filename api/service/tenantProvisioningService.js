@@ -329,4 +329,4 @@ async function provision({ req, actor, idempotencyKey, input }) {
   }
 }
 
-module.exports = { provision, normalizePayload, buildResponse, generatePassword, generateEmployeeId }
+module.exports = { provision, normalizePayload, buildResponse, generatePassword, generatePin, generateEmployeeId }

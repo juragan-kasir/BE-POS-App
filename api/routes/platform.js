@@ -38,5 +38,7 @@ router.post('/tenants/:id/suspend', sensitiveLimiter, controller.suspendTenant)
 router.post('/tenants/:id/reactivate', sensitiveLimiter, controller.reactivateTenant)
 router.post('/tenants/:id/owner/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
 router.post('/tenants/:id/owners/:ownerId/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
+// CON-7: reset the outlet owner PIN (laundry/salon) with a mandatory reason.
+router.post('/tenants/:id/owner/reset-pin', sensitiveLimiter, controller.resetOwnerPin)
 
 module.exports = router
