@@ -206,7 +206,7 @@ describe('P6 B: login response unchanged', () => {
     expect(res.body.message).toBe('Success Login')
     // G-06 added `expiresAt` (additive): the credential's expiry for clients
     // that size their own cookies; everything else is the pre-P6 shape.
-    expect(Object.keys(res.body).sort()).toEqual(['expiresAt', 'message', 'token', 'user'])
+    expect(Object.keys(res.body).sort()).toEqual(['expiresAt', 'message', 'modules', 'token', 'user'])
     const { user } = res.body
     expect(Object.keys(user).sort()).toEqual(
       await expectedKeys(u, ['roleName', 'accessMenu', 'accessMenuScoped', 'storeName', 'positionName'])

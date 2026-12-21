@@ -3,6 +3,7 @@
 const crypto = require('crypto')
 const { Op } = require('sequelize')
 const { ZodError } = require('zod')
+const { effectiveModules } = require('../../utils/moduleCatalog')
 const db = require('../../db/models')
 const orderController = require('./order')
 const {
@@ -116,6 +117,7 @@ exports.getContext = bakeryRoute({}, async ({ user, bakery }) => ({
   user: { id: String(user.id), name: user.fullName || user.userName, email: user.email || null },
   canonicalRole: bakery.canonicalRole,
   permissions: bakery.permissions,
+  modules: effectiveModules(bakery.tenant),
   stores: bakery.stores.map(publicStore),
   onboardingRequired: !bakery.stores.some((s) => s.status !== 'inactive'),
   staffUserId: bakery.canonicalRole === 'staff' ? String(user.id) : null

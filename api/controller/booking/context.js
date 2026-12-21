@@ -1,6 +1,7 @@
 'use strict'
 
 const { bookingRoute } = require('./http')
+const { effectiveModules } = require('../../../utils/moduleCatalog')
 const { publicTenant, publicStore } = require('../../service/bookingContext')
 
 // GET /booking/context — contract `AuthContext` for FE-BOOKING-App: the menu
@@ -15,5 +16,6 @@ exports.getContext = bookingRoute({}, async ({ user, booking }) => ({
   },
   tenant: publicTenant(booking.tenant),
   permissions: booking.permissions,
+  modules: effectiveModules(booking.tenant),
   stores: booking.stores.map(publicStore)
 }))

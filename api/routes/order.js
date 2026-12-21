@@ -7,7 +7,7 @@ const authorization = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
 const { requireCapability } = require('../../utils/financialCapabilities')
 const { validate } = require('../middleware/validate')
-const { refuseExpiredDemoStore } = require('../middleware/demoStoreGate')
+const { refuseExpiredDemoStore, refuseDisabledQr } = require('../middleware/demoStoreGate')
 const {
   createOrderSchema,
   updateOrderStatusSchema,
@@ -180,6 +180,7 @@ router.use(
   refuseExpiredDemoStore
 )
 router.use('/customer-order/:token', refuseExpiredDemoStore)
+router.use(['/customer-menu', '/customer-create', '/customer-quote', '/customer-order/:token/items'], refuseDisabledQr)
 router.get('/customer-table', orderController.getCustomerTable)
 router.get('/customer-menu', orderController.getCustomerMenu)
 router.get('/customer-orders', orderController.getCustomerOrders)

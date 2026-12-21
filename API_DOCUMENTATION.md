@@ -9121,7 +9121,13 @@ All `/platform/*` routes need a platform admin (global super_admin or an ACTIVE 
 
 ### Platform (Console) — modules per customer (DR-34, ENT-1)
 
-A tenant owns modules (groups of menus) = plan preset ± overrides. `plan: null` without overrides = every module (tenants from before DR-34). Catalogue: `utils/moduleCatalog.js`. The apps do not read or enforce this yet (ENT-2).
+A tenant owns modules (groups of menus) = plan preset ± overrides. `plan: null` without overrides = every module (tenants from before DR-34). Catalogue: `utils/moduleCatalog.js`.
+
+**Enforcement (ENT-2).** A request to the API of a disabled module answers `403 { success: false, code: "MODULE_DISABLED", module: "<key>", message }` for every role of the tenant (the platform team is exempt), also when the role would allow it. It is checked in `utils/authorization.js` on every request, so a change in the Console works at once. Which paths a module guards is `api` in the catalogue; `sharedReads` are GETs that stay open because core screens read them (checkout reads discounts and members, the ingredient form reads suppliers).
+
+**For the apps.** `modules: string[] | null` (enabled module keys, core menus not listed; `null` = the account has no tenant, nothing is restricted) is part of `POST /auth/login`, `GET /auth/context` (`data.context.modules`; Laundry, Retail and FE-POS), `GET /salon/context`, `GET /bakery/context` and `GET /booking/context`.
+
+**QR ordering.** While `fnb.qr` is off, `/order/customer-menu`, `/order/customer-create`, `/order/customer-quote`, `/order/customer-order/:token/items` and `/waiter-request/customer-create` answer the same `403`.
 
 - `GET /platform/modules?businessType=` — `200 { businessType, defaultPlan, plans: [{ key, label }], core: [{ href, label }], modules: [{ key, label, plans, menus: [{ href, label }], phase2 }] }`; unknown `businessType` → `400`. Core menus are always on.
 - `GET /platform/tenants/:id/modules` — `200 { businessType, plan, overrides, effective: ["<module key>"] }`.

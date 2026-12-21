@@ -1,6 +1,7 @@
 'use strict'
 
 const { salonRoute } = require('./http')
+const { effectiveModules } = require('../../../utils/moduleCatalog')
 const { publicTenant, publicStore } = require('../../service/salonContext')
 
 // GET /salon/context — contract `AuthContext` for FE-SALON-App: the menu is
@@ -20,6 +21,7 @@ exports.getContext = salonRoute({}, async ({ user, salon }) => {
     tenant: publicTenant(salon.tenant),
     canonicalRole: salon.canonicalRole,
     permissions: salon.permissions,
+    modules: effectiveModules(salon.tenant),
     stores: salon.stores.map(publicStore),
     staffUserId: staffProfile ? String(staffProfile.userId) : null,
     onboardingRequired: salon.canonicalRole === 'owner' && salon.stores.length === 0
