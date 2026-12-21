@@ -1,4 +1,5 @@
 'use strict'
+const { Op } = require('sequelize')
 const { normalizeStoreIds } = require('./storeValidation')
 
 // PGA-03 / ADR-02: a promo campaign belongs to one tenant (promo_campaign.
@@ -74,7 +75,17 @@ async function resolveCampaignTenant(req, store) {
   return { ok: true, tenantId: scope.tenantId }
 }
 
+// WHERE for rows whose JSONB `store` names this outlet. The app saves a promo
+// for one outlet as a bare number, older rows hold a list; both count.
+// Checkout (evaluatePromoCampaign) reads both the same way.
+const atOutlet = (storeId) => [{ store: Number(storeId) }, { store: { [Op.contains]: [Number(storeId)] } }]
+// …plus the campaigns for every outlet of the tenant (`store: null`).
+const campaignsAtOutlet = (storeId) => ({ [Op.or]: [...atOutlet(storeId), { store: null }] })
+const usageAtOutlet = (storeId) => ({ [Op.or]: atOutlet(storeId) })
+
 module.exports = {
+  campaignsAtOutlet,
+  usageAtOutlet,
   storeTenantId,
   storesTenantIds,
   callerPromoTenant,
