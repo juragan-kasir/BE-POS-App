@@ -292,7 +292,8 @@ const authorization = async (req, res, next) => {
     if (moduleKey && !(await isPlatformActor(db, req.user))) {
       return res.status(403).json(moduleDisabledBody(moduleKey))
     }
-  } catch {
+  } catch (error) {
+    console.error('[authorization] module check failed:', error)
     return res.status(500).json({ message: 'Internal Server Error' })
   }
   return next()
