@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { outletHasModule } = require('../../utils/moduleGate')
 const { applyStoreInventoryModes } = require('../service/recipeModeService')
 const { recipeAvailability } = require('../service/recipeAvailabilityService')
 const { findScopedNameConflict } = require('../service/scopedNameConflict')
@@ -410,7 +411,8 @@ exports.getProductByLocationSuperAdmin = async (req, res) => {
     let bundles = []
     if (store) {
       const storeId = Number(store)
-      if (!isNaN(storeId)) {
+      // DR-34: no bundles in the cashier grid while the Promo module is off.
+      if (!isNaN(storeId) && (await outletHasModule(db, storeId, 'promo'))) {
         // ponytail: validFrom/validUntil opsional — null berarti selalu berlaku;
         // store null = Semua Toko; store bisa tersimpan scalar atau array JSONB, cek keduanya
         const now = new Date()

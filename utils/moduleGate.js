@@ -5,7 +5,7 @@
 // canonical `authorization` middleware, so no route can forget it; which paths
 // belong to which module lives in utils/moduleCatalog.js.
 
-const { effectiveModules, moduleForRequest, modulePathExists } = require('./moduleCatalog')
+const { effectiveModules, moduleForRequest, moduleKeys, modulePathExists } = require('./moduleCatalog')
 
 const MODULE_DISABLED_MESSAGE = 'Fitur belum aktif untuk usaha ini. Hubungi Juragan Kasir.'
 
@@ -58,4 +58,20 @@ const disabledModuleOf = async (db, req) => {
   return key && !effectiveModules(tenant).includes(key) ? key : null
 }
 
-module.exports = { MODULE_DISABLED_MESSAGE, moduleDisabledBody, modulesFor, disabledModuleOf }
+/**
+ * Does the outlet's tenant own this module? For rules that run without a
+ * signed-in user (QR ordering) or inside core screens (a promo at checkout).
+ * True when nothing can be restricted: no outlet, no tenant, or a vertical
+ * that does not have the module.
+ */
+const outletHasModule = async (db, storeId, moduleKey, options = {}) => {
+  const id = positiveId(storeId)
+  if (!id) return true
+  const outlet = await db.location.findByPk(id, { attributes: ['id', 'tenantId'], ...options })
+  if (outlet?.tenantId == null) return true
+  const tenant = await db.tenant.findByPk(outlet.tenantId, { attributes: TENANT_ATTRIBUTES, ...options })
+  if (!tenant || !moduleKeys(tenant.businessType).includes(moduleKey)) return true
+  return effectiveModules(tenant).includes(moduleKey)
+}
+
+module.exports = { MODULE_DISABLED_MESSAGE, moduleDisabledBody, modulesFor, disabledModuleOf, outletHasModule }

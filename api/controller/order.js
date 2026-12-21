@@ -1,6 +1,7 @@
 const crypto = require('crypto')
 const db = require('../../db/models')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
+const { outletHasModule } = require('../../utils/moduleGate')
 const Order = db.order
 const OrderItem = db.order_item
 const OrderStatus = db.order_status
@@ -504,7 +505,14 @@ const getServiceChargeRate = async (store) => {
   return configs.reduce((sum, t) => sum + Number(t.rate), 0)
 }
 
+// DR-34 (owner 2026-12-21): with the Promo module off, campaigns that are
+// still running, discounts, voucher codes and bundles do not apply.
+const promoModuleOn = (store) => outletHasModule(db, store, 'promo')
+
 const evaluatePromoCampaign = async (items, store, customerId, subtotal) => {
+  if (!(await promoModuleOn(store))) {
+    return { discountAmount: 0, campaignId: null, campaignName: null, reward: null }
+  }
   const now = new Date()
   // Active days and happy-hour windows are store wall-clock time, not the
   // server's (UTC on Vercel).
@@ -851,7 +859,10 @@ const resolveOrderDiscount = async ({
     member = scoped.member
   }
 
-  if (discountId) {
+  // Ignored like a discount that no longer exists; the quote shows it.
+  const discountsOn = !(discountId || promoCode) || (await promoModuleOn(store))
+
+  if (discountId && discountsOn) {
     const discount = await Discount.findOne({ where: { id: discountId, store } })
     if (discount) {
       discountValue = discount.value
@@ -861,7 +872,7 @@ const resolveOrderDiscount = async ({
     }
   }
 
-  if (promoCode && !appliedDiscountId) {
+  if (promoCode && discountsOn && !appliedDiscountId) {
     const promoDiscount = await Discount.findOne({
       where: { code: promoCode.trim().toUpperCase(), store, status: 'active' }
     })
@@ -999,6 +1010,7 @@ const loadAndPriceOrderItems = async (items, store, user = null) => {
         !bundle.isAvailable ||
         bundle.status !== 'active' ||
         !isBundleWithinValidityPeriod(bundle) ||
+        !(await promoModuleOn(store)) ||
         // Store ownership (same contract as the customer path): a bundle
         // assigned to a different store is unavailable here. Unassigned
         // bundles stay orderable on the authenticated POS path (legacy
@@ -4768,6 +4780,7 @@ const resolveCustomerItemPrices = async (items, store) => {
         !bundle.isAvailable ||
         bundle.status !== 'active' ||
         !isBundleWithinValidityPeriod(bundle) ||
+        !(await promoModuleOn(store)) ||
         // AUD-2 (security): a bundle assigned to a different store (or
         // not assigned at all) is unavailable for this store — foreign
         // and nonexistent bundles stay indistinguishable.

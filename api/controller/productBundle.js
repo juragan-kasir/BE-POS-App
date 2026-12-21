@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { outletHasModule } = require('../../utils/moduleGate')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { uploadToCloudinaryWithDedup } = require('../../utils/cloudinaryStorage')
@@ -220,6 +221,14 @@ const bundleController = {
       const storeId = Number(store)
       if (isNaN(storeId)) {
         return res.status(400).json({ message: 'Invalid store value' })
+      }
+
+      if (!(await outletHasModule(db, storeId, 'promo'))) {
+        return res.status(200).json({
+          success: true,
+          message: 'Success get customer active bundles',
+          data: { items: [] }
+        })
       }
 
       const storeWhere = { store: { [Op.contains]: [storeId] } }

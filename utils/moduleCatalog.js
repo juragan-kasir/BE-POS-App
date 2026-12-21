@@ -73,9 +73,8 @@ const CATALOG = {
         menu('/stock-adjustment', 'Stock Adjustment'),
         menu('/stock-transfer', 'Transfer Stok'),
         menu('/stock-history', 'History Stok'),
-        menu('/low-stock', 'Low Stock'),
-        menu('/goods-receipt', 'Goods Receipt')
-      ], { api: ['/ingredient', '/ingredient-category', '/stock-opname', '/stock-history', '/goods-receipt', '/inventory', '/pos/adjust', '/pos/transfer', '/pos/transfer-history', '/pos/product/add-batch'], sharedReads: ['/ingredient', '/stock-opname', '/goods-receipt', '/inventory/batch'] }),
+        menu('/low-stock', 'Low Stock')
+      ], { api: ['/ingredient', '/ingredient-category', '/stock-opname', '/stock-history', '/inventory', '/pos/adjust', '/pos/transfer', '/pos/transfer-history', '/pos/product/add-batch'], sharedReads: ['/ingredient', '/stock-opname', '/inventory/batch'] }),
       mod('production', 'Resep & produksi', FULL_ONLY, [menu('/bom', 'BOM'), menu('/production-order', 'Production Order')], { ...PHASE2, api: ['/bom', '/production-order'], sharedReads: ['/bom'] }),
       mod('multiStore.pricing', 'Harga per toko', FULL_ONLY, [menu('/price-list-template', 'Harga per Toko')], { api: ['/pos/product/price-by-store', '/pos/product/update-price-by-store'], sharedReads: ['/pos/product/price-by-store'] }),
       mod('purchasing', 'Pembelian & supplier', FULL_ONLY, [
@@ -83,11 +82,13 @@ const CATALOG = {
         menu('/supplier', 'Supplier'),
         menu('/supplier-score-list', 'Supplier Scores'),
         menu('/purchase-order', 'Purchase Order'),
+        // The app receives goods against a purchase order only.
+        menu('/goods-receipt', 'Goods Receipt'),
         menu('/goods-request', 'Permintaan Barang'),
         menu('/purchase-return', 'Purchase Return'),
         menu('/ap-dashboard', 'Dashboard Utang (AP)'),
         menu('/purchase-payment', 'Riwayat Pembayaran')
-      ], { ...PHASE2, api: ['/supplier', '/supplier-category', '/supplier-contact', '/supplier-bank-account', '/supplier-performance', '/purchase-order', '/goods-request', '/purchase-return', '/purchase-payment', '/pos/purchase-order', '/stock-history/auto-generate-po'], sharedReads: ['/supplier', '/purchase-order', '/purchase-payment/ap-dashboard'] }),
+      ], { ...PHASE2, api: ['/supplier', '/supplier-category', '/supplier-contact', '/supplier-bank-account', '/supplier-performance', '/purchase-order', '/goods-receipt', '/goods-request', '/purchase-return', '/purchase-payment', '/pos/purchase-order', '/stock-history/auto-generate-po'], sharedReads: ['/supplier', '/purchase-order', '/goods-receipt', '/purchase-payment/ap-dashboard'] }),
       mod('finance', 'Pengeluaran & arus kas', MEDIUM_UP, [
         menu('/expense-category', 'Kategori Pengeluaran'),
         menu('/expense', 'Daftar Pengeluaran'),

@@ -2,8 +2,7 @@
 
 const db = require('../../db/models')
 const { isDemoExpired, demoExpiredBody } = require('../../utils/demoExpiry')
-const { effectiveModules, moduleKeys } = require('../../utils/moduleCatalog')
-const { moduleDisabledBody } = require('../../utils/moduleGate')
+const { moduleDisabledBody, outletHasModule } = require('../../utils/moduleGate')
 
 // DR-33 (BR-ORG-011): customer QR ordering (/order/customer-*, BISA) for an
 // outlet of an expired demo tenant is refused with 403 DEMO_EXPIRED. The
@@ -45,8 +44,7 @@ const tenantOfRequest = async (req, attributes) => {
 // and the tax rate (the cashier reads it too), stay open.
 async function refuseDisabledQr(req, res, next) {
   try {
-    const tenant = await tenantOfRequest(req, ['id', 'businessType', 'plan', 'moduleOverrides'])
-    if (tenant && moduleKeys(tenant.businessType).includes('fnb.qr') && !effectiveModules(tenant).includes('fnb.qr')) {
+    if (!(await outletHasModule(db, await storeOf(req), 'fnb.qr'))) {
       return res.status(403).json(moduleDisabledBody('fnb.qr', OUTLET_CLOSED_MESSAGE))
     }
     return next()
