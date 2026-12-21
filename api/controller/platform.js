@@ -400,13 +400,16 @@ async function updateTenant(req, res) {
   const data = parsed.data
   try {
     const outcome = await db.sequelize.transaction(async (transaction) => {
-      const row = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE })
+      // CON-16: no key column changes here, so NO KEY UPDATE is enough. It still
+      // serializes edits, but does not conflict with the KEY SHARE a tenantId
+      // foreign key takes; FOR UPDATE deadlocked with reset-pin's audit row.
+      const row = await db.tenant.findByPk(id, { transaction, lock: transaction.LOCK.NO_KEY_UPDATE })
       if (!row) return { missing: true }
       const main = await db.location.findOne({
         where: { tenantId: id },
         order: [['id', 'ASC']],
         transaction,
-        lock: transaction.LOCK.UPDATE
+        lock: transaction.LOCK.NO_KEY_UPDATE
       })
       const previous = {}
       const next = {}
