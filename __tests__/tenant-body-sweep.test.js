@@ -2,6 +2,9 @@
 
 process.env.NODE_ENV = 'test'
 process.env.VERCEL = 'true'
+// Every route is called once per attacker: past the per-user limit (600/min)
+// the last routes answer 429 and would silently not be swept at all.
+process.env.AUTH_RATE_LIMIT_MAX = '100000'
 
 // Sweep stage 2 (2026-11-08). Stage 1 (tenant-by-id-sweep) proved path ids;
 // it left two gaps: ids sent in the BODY/QUERY were never tried, and 64
@@ -714,6 +717,7 @@ describe('tenant body/query-id sweep (stage 2)', () => {
       }
     }
 
+    expect(results.filter((r) => r.status === 429).map((r) => r.route)).toEqual([])
     const leaks = results.filter((r) => r.leak)
     if (process.env.SWEEP_REPORT) {
       const statuses = {}

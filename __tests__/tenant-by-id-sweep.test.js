@@ -2,6 +2,9 @@
 
 process.env.NODE_ENV = 'test'
 process.env.VERCEL = 'true'
+// Every route is called once per attacker: past the per-user limit (600/min)
+// the last routes answer 429 and would silently not be swept at all.
+process.env.AUTH_RATE_LIMIT_MAX = '100000'
 
 // Wave 4 (product-grade audit 2026-11-02, MULTI-TENANT-SECURITY-REPORT
 // acceptance #2/#3): every route that takes a resource id in its path is
