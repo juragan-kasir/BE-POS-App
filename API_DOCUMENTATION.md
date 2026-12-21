@@ -9129,6 +9129,8 @@ A tenant owns modules (groups of menus) = plan preset ± overrides. `plan: null`
 
 **QR ordering.** While `fnb.qr` is off, `/order/customer-menu`, `/order/customer-create`, `/order/customer-quote`, `/order/customer-order/:token/items` and `/waiter-request/customer-create` answer the same `403`.
 
+**Promo off.** While `promo` is off, nothing of it applies to a new price: running campaigns, `discountId` and `promoCode` give no discount (`/order/quote` shows `discountAmount: 0`, `discountSource: "none"`), bundles are not listed (`/product/get-product-by-super-admin` `bundles`, `/product-bundle/customer-active`) and not sold (counter `400 BUNDLE_NOT_AVAILABLE`), `/promo/customer-active` is empty and a laundry `promoCode` answers `PROMO_NOT_FOUND`. Orders already placed keep their discount; the campaigns are kept and apply again when the module is switched on.
+
 - `GET /platform/modules?businessType=` — `200 { businessType, defaultPlan, plans: [{ key, label }], core: [{ href, label }], modules: [{ key, label, plans, menus: [{ href, label }], phase2 }] }`; unknown `businessType` → `400`. Core menus are always on.
 - `GET /platform/tenants/:id/modules` — `200 { businessType, plan, overrides, effective: ["<module key>"] }`.
 - `PUT /platform/tenants/:id/modules` — body `{ plan: "small" | "medium" | "full" | null, overrides: { "<module key>": true | false }, reason }` (the full new setting; `reason` 5–500 characters). Overrides equal to the plan are dropped. Unknown or core key → `400 VALIDATION_FAILED` with the path. Audited (`update_modules`, `source: platform-console`); saving the same setting writes no audit row.

@@ -14,6 +14,7 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { getStoreClock, DEFAULT_TIMEZONE } = require('../../utils/businessDate')
+const { outletHasModule } = require('../../utils/moduleGate')
 const { allocateProportionally } = require('./laundryPricing')
 
 const parseExtra = (description) => {
@@ -166,7 +167,9 @@ const evaluateLaundryPromos = async ({
     if (found) found.subtotal += l.subtotal
     else merged.push({ productId: l.productId, subtotal: l.subtotal })
   })
-  const campaigns = await db.promo_campaign.findAll({
+  // DR-34: running campaigns stop while the Promo module is off.
+  const promoOn = await outletHasModule(db, store, 'promo', { transaction })
+  const campaigns = !promoOn ? [] : await db.promo_campaign.findAll({
     where: {
       status: 'active',
       tenantId: tenantId ?? null,

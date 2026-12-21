@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { outletHasModule } = require('../../utils/moduleGate')
 const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { emitToStore } = require('../service/socket')
@@ -840,7 +841,7 @@ const promoController = {
       // PGA-03: a diner sees the outlet's own tenant's campaigns only. No
       // outlet named means no campaign (this endpoint is public).
       const storeId = Number(store)
-      if (!Number.isInteger(storeId) || storeId <= 0) {
+      if (!Number.isInteger(storeId) || storeId <= 0 || !(await outletHasModule(db, storeId, 'promo'))) {
         return res.status(200).json({
           success: true,
           message: 'Success get customer active promos',
