@@ -5,6 +5,8 @@
 // users attach via tenant_membership. Shared-DB multi-tenancy: isolation is
 // enforced by server-side authorization (utils/authContext.js), not by
 // separate databases.
+const { PLANS, unknownModuleKeys } = require('../../utils/moduleCatalog')
+
 module.exports = (sequelize, DataTypes) => {
   const Tenant = sequelize.define(
     'tenant',
@@ -62,6 +64,23 @@ module.exports = (sequelize, DataTypes) => {
         type: DataTypes.STRING(20),
         allowNull: true,
         validate: { isIn: [['fnb', 'retail', 'laundry', 'salon', 'bakery', 'booking']] }
+      },
+      // DR-34 (B38): which modules the tenant owns = plan preset ± overrides,
+      // see utils/moduleCatalog.js. Both NULL = every module (BR-ENT-004).
+      plan: {
+        type: DataTypes.STRING(20),
+        allowNull: true,
+        validate: { isIn: [[...PLANS]] }
+      },
+      moduleOverrides: {
+        type: DataTypes.JSONB,
+        allowNull: true,
+        validate: {
+          knownModules(value) {
+            const unknown = unknownModuleKeys(this.businessType, value)
+            if (unknown.length) throw new Error(`unknown module: ${unknown.join(', ')}`)
+          }
+        }
       },
       // Salon-only tenant settings (B26): { salonProfile, slotStepMin,
       // depositDefault, pointsPer }. Null for other business types.

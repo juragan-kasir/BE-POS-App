@@ -124,10 +124,12 @@ test('returns the exact TenantSummary shape with owner, counts and last activity
     'id',
     'isDemo',
     'lastActivityAt',
+    'modulesCustomized',
     'name',
     'outletCount',
     'owner',
     'ownerCount',
+    'plan',
     'status'
   ])
   expect(item).toMatchObject({
@@ -139,6 +141,8 @@ test('returns the exact TenantSummary shape with owner, counts and last activity
     isDemo: false,
     demoExpiresAt: null,
     demoExpired: false,
+    plan: null,
+    modulesCustomized: false,
     outletCount: 2,
     ownerCount: 1,
     owner: { id: ownerA.id, fullName: 'Owner Alpha', userName: ownerA.userName }

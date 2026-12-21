@@ -9119,6 +9119,16 @@ All `/platform/*` routes need a platform admin (global super_admin or an ACTIVE 
 - `GET /platform/tenants` — every item carries `isDemo`, `demoExpiresAt`, `demoExpired`.
 - `POST /platform/tenants/:id/demo` — body `{ "duration": "5d" | "14d" | "30d" | "60d" | null }`. A duration sets a new period from now (also lifts an expired demo at once); `null` ends the demo (the tenant becomes a normal one). `200 { success, tenant }` (same shape as a list item), `400 VALIDATION_FAILED`, `404 NOT_FOUND`. Audited (`source: platform-demo`).
 
+### Platform (Console) — modules per customer (DR-34, ENT-1)
+
+A tenant owns modules (groups of menus) = plan preset ± overrides. `plan: null` without overrides = every module (tenants from before DR-34). Catalogue: `utils/moduleCatalog.js`. The apps do not read or enforce this yet (ENT-2).
+
+- `GET /platform/modules?businessType=` — `200 { businessType, defaultPlan, plans: [{ key, label }], core: [{ href, label }], modules: [{ key, label, plans, menus: [{ href, label }], phase2 }] }`; unknown `businessType` → `400`. Core menus are always on.
+- `GET /platform/tenants/:id/modules` — `200 { businessType, plan, overrides, effective: ["<module key>"] }`.
+- `PUT /platform/tenants/:id/modules` — body `{ plan: "small" | "medium" | "full" | null, overrides: { "<module key>": true | false }, reason }` (the full new setting; `reason` 5–500 characters). Overrides equal to the plan are dropped. Unknown or core key → `400 VALIDATION_FAILED` with the path. Audited (`update_modules`, `source: platform-console`); saving the same setting writes no audit row.
+- `POST /platform/tenants/provision` — `tenant.plan` (default `medium`) and `tenant.moduleOverrides` are optional.
+- `GET /platform/tenants` — every item carries `plan` and `modulesCustomized`; filter `plan=small|medium|full|none`.
+
 **When a demo has expired** (`now ≥ demoExpiresAt`), for every account bound only to expired demo tenants (owner, admin, kasir, staff; platform admins are exempt):
 
 - `POST /auth/login` → `403 { "code": "DEMO_EXPIRED", "message": "...", "demoExpiresAt": "<ISO>" }` (no session is created);

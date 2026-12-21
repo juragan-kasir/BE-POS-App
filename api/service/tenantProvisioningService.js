@@ -15,6 +15,7 @@ const db = require('../../db/models')
 const { recordAudit } = require('../../utils/auditLog')
 const { appUrlFor } = require('../../utils/appUrl')
 const { demoExpiresAtFor } = require('../../utils/demoExpiry')
+const { DEFAULT_PLAN, normalizeOverrides } = require('../../utils/moduleCatalog')
 const { createMembership } = require('./membershipAssignmentService')
 const { createOutletForTenant } = require('./outletProvisioning')
 
@@ -34,6 +35,10 @@ const generatePin = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0')
 const generateEmployeeId = () => `OWN${crypto.randomBytes(4).toString('hex')}`
 
 function normalizePayload(input) {
+  // DR-34: only present when sent, so a request without them hashes exactly
+  // as before (stored Idempotency-Key replays stay valid).
+  const plan = input.tenant.plan ? String(input.tenant.plan) : null
+  const moduleOverrides = normalizeOverrides(input.businessType, plan ?? DEFAULT_PLAN, input.tenant.moduleOverrides)
   return {
     businessType: String(input.businessType),
     tenant: {
@@ -46,7 +51,9 @@ function normalizePayload(input) {
       // before DR-33 (stored Idempotency-Key replays stay valid).
       ...(input.tenant.isDemo === true && input.tenant.demoDuration
         ? { demoDuration: String(input.tenant.demoDuration) }
-        : {})
+        : {}),
+      ...(plan ? { plan } : {}),
+      ...(moduleOverrides ? { moduleOverrides } : {})
     },
     outlet: {
       name: String(input.outlet.name).trim(),
@@ -78,6 +85,8 @@ function buildResponse(tenant, outlet, owner, businessType, credentials) {
       status: tenant.status,
       isDemo: tenant.isDemo === true,
       demoExpiresAt: tenant.demoExpiresAt || null,
+      plan: tenant.plan || null,
+      modulesCustomized: tenant.moduleOverrides != null,
       outletCount: 1,
       owner: { id: owner.id, fullName: owner.fullName, userName: owner.userName },
       createdAt: tenant.createdAt,
@@ -205,6 +214,9 @@ async function provision({ req, actor, idempotencyKey, input }) {
           businessType: payload.businessType,
           isDemo: payload.tenant.isDemo,
           demoExpiresAt: payload.tenant.demoDuration ? demoExpiresAtFor(payload.tenant.demoDuration) : null,
+          // OQ-ENT-02: a new tenant starts on Menengah unless a plan was chosen.
+          plan: payload.tenant.plan ?? DEFAULT_PLAN,
+          moduleOverrides: payload.tenant.moduleOverrides ?? null,
           salonSettings:
             payload.businessType === 'salon'
               ? { salonProfile: payload.outlet.salon.salonProfile }

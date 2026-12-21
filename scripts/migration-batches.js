@@ -492,6 +492,16 @@ const E2_BATCHES = Object.freeze({
     // DR-33: the tenant model reads demoExpiresAt (every authenticated
     // request loads tenants through it), so run B36 BEFORE the merge.
     openGates: []
+  }),
+  // B37 is reserved for Booking P3 (DR-32).
+  B38: deepFreeze({
+    id: 'B38',
+    title: 'tenant.plan + tenant.moduleOverrides (DR-34 modules per customer)',
+    expectedCount: 1,
+    migrations: ['20261221000001-tenant-modules.js'],
+    // DR-34: the tenant model reads both columns (every authenticated request
+    // loads tenants through it), so run B38 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -531,7 +541,8 @@ const BATCH_ORDER = Object.freeze([
   'B33',
   'B34',
   'B35',
-  'B36'
+  'B36',
+  'B38'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members
