@@ -128,4 +128,68 @@ describe('shift swap read privacy', () => {
     expect(res.body.data[0].requesterUser).toHaveProperty('email')
     expect(res.body.data[0].requesterUser).toHaveProperty('phoneNumber')
   })
+
+  // RV6-26 / E-60: a cashier got 403 here, so their dashboard reported
+  // "Sebagian data di halaman ini gagal dimuat".
+  describe('kasir', () => {
+    let otherStore
+    let kasir
+    let otherKasir
+    let requested
+    let targeted
+
+    const tokenFor = (user) =>
+      signSessionToken(
+        { id: user.id, userName: user.userName, roleType: 'kasir', store: user.store },
+        JWT_SECRET
+      )
+
+    beforeAll(async () => {
+      otherStore = await db.location.create(
+        await withTestTenant({ name: unique('OTHER_STORE'), status: 'active' })
+      )
+      kasir = await makeUser('kasir', 'kasir', store.id)
+      otherKasir = await makeUser('other_kasir', 'kasir', otherStore.id)
+      const shiftKasir = await makeShift('shift_kasir', kasir.id)
+      requested = await makeSwap(kasir.id, targetA.id, shiftKasir.id, shiftATarget.id)
+      targeted = await makeSwap(staffB.id, kasir.id, shiftB.id, shiftKasir.id)
+    })
+
+    afterAll(async () => {
+      await db.user.destroy({ where: { store: otherStore?.id }, force: true }).catch(() => {})
+      await db.location.destroy({ where: { id: otherStore?.id }, force: true }).catch(() => {})
+    })
+
+    test('reads only the swaps they requested or are the target of, without contact details', async () => {
+      const token = await tokenFor(kasir)
+      // `mine` left out on purpose: the server must not rely on the client asking.
+      for (const query of ['', `?store=${store.id}&mine=1&page=1&pageSize=50`]) {
+        const res = await listSwaps(token, query)
+        expect(res.status).toBe(200)
+        expect(res.body.data.map((row) => row.id).sort()).toEqual([requested.id, targeted.id].sort())
+        expect(res.body.stats.total).toBe(2)
+        for (const row of res.body.data) {
+          expect(row.requesterUser).not.toHaveProperty('email')
+          expect(row.targetUser).not.toHaveProperty('phoneNumber')
+        }
+      }
+    })
+
+    test('of another store sees nothing here and cannot ask for this store', async () => {
+      const token = await tokenFor(otherKasir)
+      const own = await listSwaps(token)
+      expect(own.status).toBe(200)
+      expect(own.body.data).toEqual([])
+      expect((await listSwaps(token, `?store=${store.id}`)).status).toBe(403)
+    })
+
+    test('still cannot approve a swap', async () => {
+      const res = await request(app)
+        .put(`/shift-swap/update-swap-status/${targeted.id}`)
+        .set('Authorization', `Bearer ${await tokenFor(kasir)}`)
+        .send({ status: 'approved' })
+      expect(res.status).toBe(403)
+      expect((await db.shift_swap.findByPk(targeted.id)).status).toBe('pending')
+    })
+  })
 })

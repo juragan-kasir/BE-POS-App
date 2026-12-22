@@ -7649,7 +7649,7 @@ Key errors: 404 `Template shift tidak ditemukan`.
 
 
 ### GET `/shift-swap/get-swap`
-Auth required (super_admin/admin/user, store access). List shift-swap (ubah jadwal) requests.
+Auth required (super_admin/admin/kasir/user, store access). List shift-swap (ubah jadwal) requests; kasir and user only get swaps they requested or are the target of.
 
 **Query:**
 | Field | Type | Description |
