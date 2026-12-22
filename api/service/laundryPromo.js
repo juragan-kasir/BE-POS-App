@@ -15,6 +15,7 @@ const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { getStoreClock, DEFAULT_TIMEZONE } = require('../../utils/businessDate')
 const { outletHasModule } = require('../../utils/moduleGate')
+const { discountRuleOf, amountFor } = require('../../utils/promoDiscountRule')
 const { allocateProportionally } = require('./laundryPricing')
 
 const parseExtra = (description) => {
@@ -25,38 +26,6 @@ const parseExtra = (description) => {
   } catch {
     return {}
   }
-}
-
-// Discount definition: campaign-level fields (what FE-LAUNDRY saves), else
-// the first active percentage/fixed reward (F&B-style campaigns).
-const discountRuleOf = (campaign) => {
-  const value = Number(campaign.discountValue) || 0
-  if (value > 0 && ['percentage', 'fixed'].includes(campaign.discountType)) {
-    return {
-      kind: campaign.discountType === 'percentage' ? 'percent' : 'fixed',
-      value,
-      cap: Number(campaign.maxDiscount) || 0
-    }
-  }
-  const reward = (campaign.rewards || []).find(
-    (r) => r.isActive !== false && ['discount_percentage', 'discount_fixed'].includes(r.rewardType)
-  )
-  if (!reward || !(Number(reward.rewardValue) > 0)) return null
-  return {
-    kind: reward.rewardType === 'discount_percentage' ? 'percent' : 'fixed',
-    value: Number(reward.rewardValue),
-    cap: Number(reward.maxRewardValue) || 0
-  }
-}
-
-const amountFor = (rule, base) => {
-  if (!rule || base <= 0) return 0
-  if (rule.kind === 'percent') {
-    const raw = Math.round((base * rule.value) / 100)
-    const capped = rule.cap > 0 ? Math.min(raw, rule.cap) : raw
-    return Math.max(0, Math.min(base, capped))
-  }
-  return Math.max(0, Math.min(base, Math.round(rule.value)))
 }
 
 const scopeLines = (campaign, lines) => {
