@@ -56,6 +56,8 @@ async function provisionTenant(req, res) {
 
   try {
     const result = await provision({ req, actor, idempotencyKey, input: parsed.data })
+    // The 201 carries one-time passwords, as in addOwner.
+    res.set('Cache-Control', 'no-store')
     return res.status(result.status).json(result.body)
   } catch (err) {
     if (err?.status && err?.body) return res.status(err.status).json(err.body)

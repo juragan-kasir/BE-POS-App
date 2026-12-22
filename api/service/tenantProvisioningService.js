@@ -1,8 +1,9 @@
 'use strict'
 
 // VC-01 G1: atomic tenant provisioning. One transaction creates the tenant,
-// its first outlet, the owner account and the owner's tenant_admin membership,
-// writes an audit row and records the Idempotency-Key. Nothing is committed if
+// its first outlet, the owner account, up to 4 extra owners (BR-PLT-013) and
+// their tenant_admin memberships, writes audit rows and records the
+// Idempotency-Key. Nothing is committed if
 // any step fails, so a half-provisioned tenant never exists.
 //
 // Replay contract: a repeated Idempotency-Key with the same payload returns the
@@ -11,6 +12,7 @@
 
 const crypto = require('crypto')
 const bcrypt = require('bcrypt')
+const { Op } = require('sequelize')
 const db = require('../../db/models')
 const { recordAudit } = require('../../utils/auditLog')
 const { appUrlFor } = require('../../utils/appUrl')
@@ -33,6 +35,13 @@ const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex'
 const generatePassword = () => crypto.randomBytes(18).toString('base64url').slice(0, PASSWORD_LENGTH)
 const generatePin = () => String(crypto.randomInt(0, 1000000)).padStart(6, '0')
 const generateEmployeeId = () => `OWN${crypto.randomBytes(4).toString('hex')}`
+
+const normalizeOwner = (owner) => ({
+  fullName: String(owner.fullName).trim(),
+  userName: String(owner.userName).trim().toLowerCase(),
+  phone: owner.phone ? String(owner.phone).trim() : null,
+  email: owner.email ? String(owner.email).trim().toLowerCase() : null
+})
 
 function normalizePayload(input) {
   // DR-34: only present when sent, so a request without them hashes exactly
@@ -64,17 +73,15 @@ function normalizePayload(input) {
       laundry: input.outlet.laundry ? { serviceModel: String(input.outlet.laundry.serviceModel) } : null,
       salon: input.outlet.salon ? { salonProfile: String(input.outlet.salon.salonProfile) } : null
     },
-    owner: {
-      fullName: String(input.owner.fullName).trim(),
-      userName: String(input.owner.userName).trim().toLowerCase(),
-      phone: input.owner.phone ? String(input.owner.phone).trim() : null,
-      email: input.owner.email ? String(input.owner.email).trim().toLowerCase() : null,
-      withOwnerPin: input.owner.withOwnerPin === true
-    }
+    owner: { ...normalizeOwner(input.owner), withOwnerPin: input.owner.withOwnerPin === true },
+    // Only present when sent, for the same hash reason as plan above.
+    ...(input.coOwners?.length ? { coOwners: input.coOwners.map(normalizeOwner) } : {})
   }
 }
 
-function buildResponse(tenant, outlet, owner, businessType, credentials) {
+const presentOwner = (user) => ({ id: user.id, userName: user.userName, fullName: user.fullName })
+
+function buildResponse(tenant, outlet, owner, businessType, credentials, coOwners = []) {
   const body = {
     success: true,
     tenant: {
@@ -93,11 +100,16 @@ function buildResponse(tenant, outlet, owner, businessType, credentials) {
       lastActivityAt: null
     },
     outlet: { id: outlet.id, name: outlet.name, businessType: outlet.businessType },
-    owner: { id: owner.id, userName: owner.userName, fullName: owner.fullName },
+    owner: presentOwner(owner),
+    coOwners: coOwners.map(presentOwner),
     appUrl: appUrlFor(businessType)
   }
   if (credentials) {
-    body.credentials = { password: credentials.password, ownerPin: credentials.ownerPin ?? null }
+    body.credentials = {
+      password: credentials.password,
+      ownerPin: credentials.ownerPin ?? null,
+      coOwners: credentials.coOwners ?? []
+    }
     body.credentialsShown = true
   }
   return body
@@ -110,7 +122,17 @@ async function presentReplay(row) {
   if (!tenant || !outlet || !owner) {
     throw fail(409, 'IDEMPOTENCY_STALE', { message: 'Provision result no longer resolvable' })
   }
-  const body = buildResponse(tenant, outlet, owner, tenant.businessType, null)
+  // Accounts are inserted in username order, memberships in form order: sort by
+  // membership to match the first response.
+  const memberships = await db.tenantMembership.findAll({
+    where: { tenantId: tenant.id, role: 'tenant_admin', userId: { [Op.ne]: owner.id } },
+    attributes: ['userId'],
+    order: [['id', 'ASC']]
+  })
+  const users = await db.user.findAll({ where: { id: memberships.map((m) => m.userId) } })
+  const userById = new Map(users.map((u) => [Number(u.id), u]))
+  const coOwners = memberships.map((m) => userById.get(Number(m.userId))).filter(Boolean)
+  const body = buildResponse(tenant, outlet, owner, tenant.businessType, null, coOwners)
   body.credentialsShown = true
   return body
 }
@@ -149,16 +171,29 @@ function uniqueTokens(err) {
   return tokens.join(',').toLowerCase()
 }
 
-function mapUniqueError(err) {
+// Fails with the form field of the first owner whose username/email exists.
+// Usernames are stored lowercase; paranoid: a deleted account keeps its name.
+async function assertOwnersAvailable(owners, transaction) {
+  for (const { account, field } of owners) {
+    if (await db.user.findOne({ where: { userName: account.userName }, paranoid: false, transaction })) {
+      throw fail(409, 'USERNAME_TAKEN', { field: `${field}.userName`, message: 'Username is already used' })
+    }
+    if (account.email && (await db.user.findOne({ where: { email: account.email }, paranoid: false, transaction }))) {
+      throw fail(409, 'EMAIL_TAKEN', { field: `${field}.email`, message: 'Email is already used' })
+    }
+  }
+}
+
+function mapUniqueError(err, ownerField = 'owner') {
   const joined = uniqueTokens(err)
   if (joined.includes('tenant_code_key') || (joined.includes('tenant') && joined.includes('code'))) {
     return fail(409, 'TENANT_CODE_TAKEN', { field: 'tenant.code', message: 'Tenant code is already used' })
   }
   if (joined.includes('user_username_key') || joined.includes('username')) {
-    return fail(409, 'USERNAME_TAKEN', { field: 'owner.userName', message: 'Username is already used' })
+    return fail(409, 'USERNAME_TAKEN', { field: `${ownerField}.userName`, message: 'Username is already used' })
   }
   if (joined.includes('user_email_key') || joined.includes('email')) {
-    return fail(409, 'EMAIL_TAKEN', { field: 'owner.email', message: 'Email is already used' })
+    return fail(409, 'EMAIL_TAKEN', { field: `${ownerField}.email`, message: 'Email is already used' })
   }
   return null
 }
@@ -181,20 +216,19 @@ async function provision({ req, actor, idempotencyKey, input }) {
   if (await db.tenant.findOne({ where: { code: payload.tenant.code }, paranoid: false })) {
     throw fail(409, 'TENANT_CODE_TAKEN', { field: 'tenant.code', message: 'Tenant code is already used' })
   }
-  if (await db.user.findOne({ where: { userName: payload.owner.userName }, paranoid: false })) {
-    throw fail(409, 'USERNAME_TAKEN', { field: 'owner.userName', message: 'Username is already used' })
-  }
-  if (payload.owner.email) {
-    if (await db.user.findOne({ where: { email: payload.owner.email }, paranoid: false })) {
-      throw fail(409, 'EMAIL_TAKEN', { field: 'owner.email', message: 'Email is already used' })
-    }
-  }
+  // Primary owner first; every owner gets an own password.
+  const owners = [payload.owner, ...(payload.coOwners ?? [])].map((account, index) => ({
+    account,
+    field: index === 0 ? 'owner' : `coOwners.${index - 1}`,
+    password: generatePassword()
+  }))
+  await assertOwnersAvailable(owners)
 
-  const password = generatePassword()
   const ownerPin = payload.owner.withOwnerPin ? generatePin() : null
   const pinHash = ownerPin ? await bcrypt.hash(ownerPin, 10) : null
 
   let created
+  let insertingField = 'owner'
   try {
     created = await db.sequelize.transaction(async (t) => {
       // Re-check inside the transaction so a concurrent request cannot slip
@@ -202,9 +236,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
       if (await db.tenant.findOne({ where: { code: payload.tenant.code }, paranoid: false, transaction: t })) {
         throw fail(409, 'TENANT_CODE_TAKEN', { field: 'tenant.code', message: 'Tenant code is already used' })
       }
-      if (await db.user.findOne({ where: { userName: payload.owner.userName }, paranoid: false, transaction: t })) {
-        throw fail(409, 'USERNAME_TAKEN', { field: 'owner.userName', message: 'Username is already used' })
-      }
+      await assertOwnersAvailable(owners, t)
 
       const tenant = await db.tenant.create(
         {
@@ -245,33 +277,43 @@ async function provision({ req, actor, idempotencyKey, input }) {
       })
       if (superAdminRole) roleId = superAdminRole.id
 
-      const owner = await db.user.create(
-        {
-          roleType: 'super_admin',
-          roleId,
-          userType: 'admin',
-          fullName: payload.owner.fullName,
-          userName: payload.owner.userName,
-          password,
-          email: payload.owner.email,
-          phoneNumber: payload.owner.phone,
-          employeeID: generateEmployeeId(),
-          status: 'active',
-          store: outlet.id
-        },
-        { transaction: t }
-      )
+      // Insert in username order: two requests naming the same people in a
+      // different order then wait for each other instead of deadlocking.
+      const users = new Map()
+      for (const entry of [...owners].sort((a, b) => (a.account.userName < b.account.userName ? -1 : 1))) {
+        insertingField = entry.field
+        const user = await db.user.create(
+          {
+            roleType: 'super_admin',
+            roleId,
+            userType: 'admin',
+            fullName: entry.account.fullName,
+            userName: entry.account.userName,
+            password: entry.password,
+            email: entry.account.email,
+            phoneNumber: entry.account.phone,
+            employeeID: generateEmployeeId(),
+            status: 'active',
+            store: outlet.id
+          },
+          { transaction: t }
+        )
+        users.set(entry, user)
+      }
+      const [owner, ...coOwners] = owners.map((entry) => users.get(entry))
 
       await tenant.update({ ownerId: owner.id }, { transaction: t })
 
-      await createMembership({
-        actor,
-        targetUserId: owner.id,
-        tenantId: tenant.id,
-        role: 'tenant_admin',
-        reason: 'provisioning',
-        transaction: t
-      })
+      for (const user of [owner, ...coOwners]) {
+        await createMembership({
+          actor,
+          targetUserId: user.id,
+          tenantId: tenant.id,
+          role: 'tenant_admin',
+          reason: 'provisioning',
+          transaction: t
+        })
+      }
 
       await recordAudit({
         actor: { type: 'USER', id: actor.userId, name: actor.name ?? null },
@@ -296,6 +338,26 @@ async function provision({ req, actor, idempotencyKey, input }) {
         transaction: t
       })
 
+      // Same action and shape as POST /platform/tenants/:id/owners.
+      for (const user of coOwners) {
+        await recordAudit({
+          actor: { type: 'USER', id: actor.userId, name: actor.name ?? null },
+          req,
+          action: 'add_owner',
+          entity: 'user',
+          entityId: user.id,
+          description: `add_owner: owner ${user.userName} of tenant ${tenant.code}`,
+          tenantId: tenant.id,
+          storeId: outlet.id,
+          previousState: null,
+          newState: { ownerId: user.id, fullName: user.fullName, userName: user.userName, email: user.email, role: 'tenant_admin' },
+          reason: 'provisioning',
+          result: 'SUCCESS',
+          source: 'platform-provision',
+          transaction: t
+        })
+      }
+
       await db.provisioningIdempotency.create(
         {
           idempotencyKey,
@@ -307,7 +369,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
         { transaction: t }
       )
 
-      return { tenant, outlet, owner }
+      return { tenant, outlet, owner, coOwners }
     })
   } catch (err) {
     // A concurrent request may have committed the same Idempotency-Key while
@@ -327,17 +389,25 @@ async function provision({ req, actor, idempotencyKey, input }) {
       }
     }
     if (err?.status) throw err
-    const mapped = mapUniqueError(err)
+    const mapped = mapUniqueError(err, insertingField)
     if (mapped) throw mapped
     throw err
   }
 
   return {
     status: 201,
-    body: buildResponse(created.tenant, created.outlet, created.owner, payload.businessType, {
-      password,
-      ownerPin
-    })
+    body: buildResponse(
+      created.tenant,
+      created.outlet,
+      created.owner,
+      payload.businessType,
+      {
+        password: owners[0].password,
+        ownerPin,
+        coOwners: owners.slice(1).map(({ account, password }) => ({ userName: account.userName, password }))
+      },
+      created.coOwners
+    )
   }
 }
 
