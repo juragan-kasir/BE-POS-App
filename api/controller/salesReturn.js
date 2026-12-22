@@ -207,7 +207,9 @@ const salesReturnController = {
         }
 
         if (ret.status !== 'pending') {
-          throw approvalError(409, 'Only pending returns can be approved')
+          const notPending = approvalError(409, 'Only pending returns can be approved', 'RETURN_NOT_PENDING')
+          notPending.currentStatus = ret.status
+          throw notPending
         }
 
         ret.items = await db.sales_return_item.findAll({
@@ -1017,6 +1019,7 @@ const salesReturnController = {
         return res.status(error.statusCode).json({
           success: false,
           ...(error.code ? { code: error.code } : {}),
+          ...(error.currentStatus ? { currentStatus: error.currentStatus } : {}),
           message: error.message
         })
       }
@@ -1086,6 +1089,8 @@ const salesReturnController = {
         await transaction.rollback()
         return res.status(409).json({
           success: false,
+          code: 'RETURN_NOT_PENDING',
+          currentStatus: ret.status,
           message: 'Only pending returns can be rejected'
         })
       }
