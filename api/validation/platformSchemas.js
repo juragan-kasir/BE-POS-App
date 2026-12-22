@@ -41,6 +41,41 @@ const provisionOutletSchema = z.object({
     .optional()
 })
 
+// BR-PLT-013: 1 primary owner + 4 extra owners.
+const MAX_CO_OWNERS = 4
+
+const ownerUserNameSchema = z
+  .string()
+  .trim()
+  .min(3)
+  .max(50)
+  .regex(/^[a-zA-Z0-9._-]+$/, 'userName may contain letters, digits, dot, underscore or dash')
+
+// Same fields as addOwnerSchema: empty phone/email are accepted, stored as null.
+const coOwnerSchema = z.object({
+  fullName: z.string().trim().min(1).max(100),
+  userName: ownerUserNameSchema,
+  phone: z.string().trim().max(30).nullable().optional(),
+  email: z.union([z.string().trim().email().max(100), z.literal('')]).nullable().optional()
+})
+
+// Two owners in one request may not share a username or an email.
+const duplicateOwnerIssues = (owners) => {
+  const issues = []
+  for (const field of ['userName', 'email']) {
+    const seen = new Set()
+    owners.forEach((owner, index) => {
+      const value = owner[field] ? owner[field].toLowerCase() : null
+      if (!value) return
+      if (seen.has(value)) {
+        issues.push({ path: ['coOwners', index - 1, field], message: `${field} is used by another owner in this request` })
+      }
+      seen.add(value)
+    })
+  }
+  return issues
+}
+
 const provisionTenantSchema = z
   .object({
     businessType: z.enum(BUSINESS_TYPES),
@@ -62,18 +97,17 @@ const provisionTenantSchema = z
     outlet: provisionOutletSchema,
     owner: z.object({
       fullName: z.string().trim().min(1).max(100),
-      userName: z
-        .string()
-        .trim()
-        .min(3)
-        .max(50)
-        .regex(/^[a-zA-Z0-9._-]+$/, 'userName may contain letters, digits, dot, underscore or dash'),
+      userName: ownerUserNameSchema,
       phone: z.string().trim().max(30).nullable().optional(),
       email: z.string().trim().email().max(100).nullable().optional(),
       withOwnerPin: z.boolean().optional()
-    })
+    }),
+    coOwners: z.array(coOwnerSchema).max(MAX_CO_OWNERS).optional()
   })
   .superRefine((value, ctx) => {
+    for (const issue of duplicateOwnerIssues([value.owner, ...(value.coOwners ?? [])])) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, ...issue })
+    }
     if (value.businessType === 'laundry' && !value.outlet.laundry) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'laundry'], message: 'laundry.serviceModel is required for laundry' })
     }
@@ -120,16 +154,7 @@ const createOutletSchema = provisionOutletSchema.extend({
 // CON-6: POST /platform/tenants/:id/owners — same owner fields as
 // provisioning (without withOwnerPin) + mandatory reason. Empty phone/email
 // from the Console form are accepted and stored as null.
-const addOwnerSchema = z.object({
-  fullName: z.string().trim().min(1).max(100),
-  userName: z
-    .string()
-    .trim()
-    .min(3)
-    .max(50)
-    .regex(/^[a-zA-Z0-9._-]+$/, 'userName may contain letters, digits, dot, underscore or dash'),
-  phone: z.string().trim().max(30).nullable().optional(),
-  email: z.union([z.string().trim().email().max(100), z.literal('')]).nullable().optional(),
+const addOwnerSchema = coOwnerSchema.extend({
   reason: z.string().trim().min(5).max(500)
 })
 
