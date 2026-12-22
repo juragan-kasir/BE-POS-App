@@ -149,6 +149,28 @@ describe('PATCH /sales-return/approve and /reject', () => {
     expect(updatedRet.status).toBe('approved')
   })
 
+  test('a return that is no longer pending answers 409 RETURN_NOT_PENDING with its status (RV6-21)', async () => {
+    const order = await makeOrder(5)
+    const ret = await makeReturn({ order, qty: 1, refundAmount: 10000 })
+    const act = (action, id) =>
+      request(app).patch(`/sales-return/${action}/${id}`).set('Authorization', `Bearer ${adminToken}`).send({ id })
+
+    expect((await act('approve', ret.id)).status).toBe(200)
+    for (const action of ['approve', 'reject']) {
+      const res = await act(action, ret.id)
+      expect(res.status).toBe(409)
+      expect(res.body).toMatchObject({ success: false, code: 'RETURN_NOT_PENDING', currentStatus: 'approved' })
+    }
+
+    const other = await makeReturn({ order, qty: 1, refundAmount: 10000 })
+    expect((await act('reject', other.id)).status).toBe(200)
+    // Rejecting twice stays a success no-op; approving a rejected one does not.
+    expect((await act('reject', other.id)).status).toBe(200)
+    const res = await act('approve', other.id)
+    expect(res.status).toBe(409)
+    expect(res.body).toMatchObject({ code: 'RETURN_NOT_PENDING', currentStatus: 'rejected' })
+  })
+
   test('two simultaneous approve calls on the same return: exactly one succeeds, stock restored exactly once', async () => {
     const order = await makeOrder(10)
     const beforeStock = await db.product.findByPk(product.id)
