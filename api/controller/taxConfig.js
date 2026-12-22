@@ -3,6 +3,7 @@ const { Op } = require('sequelize')
 const ExcelJS = require('exceljs')
 const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
+const { listStoreIds, storeIdsCondition } = require('../../utils/tenantScope')
 const { fetchActiveTaxRows, pickAppliedPpn } = require('../../utils/taxResolution')
 
 const taxConfigController = {
@@ -179,9 +180,9 @@ const taxConfigController = {
 
   async getAll(req, res) {
     try {
-      // MEDIUM fix: removed req.cookies.store — cookie is client-controlled and
-      // never validated by validateStoreAccess. Use server-pinned storeId only.
-      const store = req.storeId ?? req.user?.store
+      // The caller's own outlets plus the shared (store null) rows; null = a
+      // global super_admin, who sees every row.
+      const storeIds = await listStoreIds(req)
       const { page = 1, limit = 10, search, status } = req.query
 
       // P1-B: reading the list must never create tax configuration.
@@ -190,10 +191,11 @@ const taxConfigController = {
       // missing (explicit setup error at checkout), never silently
       // materialized by a read. Explicit seeding remains available only
       // through the super_admin-gated POST /tax-config/seed endpoint.
-      const where = {}
-      if (store) {
-        where[Op.or] = [{ store }, { store: null }]
-      }
+      const scope =
+        storeIds === null
+          ? {}
+          : { [Op.or]: [{ store: storeIdsCondition(storeIds) }, { store: null }] }
+      const where = { ...scope }
       if (search) {
         where.name = { [Op.iLike]: `%${search}%` }
       }
@@ -214,10 +216,11 @@ const taxConfigController = {
       ])
       await enrichAuditFields(db, taxes)
 
+      // Same scope as the list, without its search/status filter.
       const [active, draft, inactive] = await Promise.all([
-        db.taxConfig.count({ where: { status: 'active' } }),
-        db.taxConfig.count({ where: { status: 'draft' } }),
-        db.taxConfig.count({ where: { status: 'inactive' } })
+        db.taxConfig.count({ where: { ...scope, status: 'active' } }),
+        db.taxConfig.count({ where: { ...scope, status: 'draft' } }),
+        db.taxConfig.count({ where: { ...scope, status: 'inactive' } })
       ])
 
       return res.status(200).json({
