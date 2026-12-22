@@ -15,7 +15,8 @@ router.get(
   '/get-swap',
   authorization,
   validateStoreAccess,
-  requireRole('super_admin', 'admin', 'user'),
+  // Every staff role; the controller limits non-managers to their own swaps.
+  requireRole('super_admin', 'admin', 'kasir', 'user'),
   shiftSwapController.getShiftSwaps
 )
 
