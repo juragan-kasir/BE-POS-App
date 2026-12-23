@@ -3,7 +3,7 @@
 const { isDeepStrictEqual } = require('node:util')
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, tenantModulesSchema, moduleOverrideIssues, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, setOwnerPasswordSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, tenantModulesSchema, moduleOverrideIssues, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { PLANS, PLAN_LABELS, DEFAULT_PLAN, catalogFor, effectiveModules, normalizeOverrides } = require('../../utils/moduleCatalog')
 const { APP_NAME, appUrlFor } = require('../../utils/appUrl')
@@ -826,9 +826,30 @@ const lockTenantOwner = async (id, rawOwnerId, transaction) => {
 // owner who is also a member of other tenants changes there too: those
 // tenants are returned (otherTenantCount) and kept in the audit metadata.
 async function resetOwnerPassword(req, res) {
+  const parsed = platformReasonSchema.safeParse(req.body || {})
+  return changeOwnerPassword(req, res, parsed, {
+    action: 'reset_password',
+    password: generatePassword(),
+    respond: ({ password, otherTenantCount }) => ({ password, otherTenantCount })
+  })
+}
+
+// POST /platform/tenants/:id/owners/:ownerId/set-password  (CON-9B)
+// { password, reason } → { ok, otherTenantCount }. For an owner who tells the
+// admin which password they want. Same rules as a reset, but the password is
+// never sent back.
+async function setOwnerPassword(req, res) {
+  const parsed = setOwnerPasswordSchema.safeParse(req.body || {})
+  return changeOwnerPassword(req, res, parsed, {
+    action: 'set_password',
+    password: parsed.data?.password,
+    respond: ({ otherTenantCount }) => ({ ok: true, otherTenantCount })
+  })
+}
+
+async function changeOwnerPassword(req, res, parsed, { action, password, respond }) {
   const id = positiveInt(req.params.id, null)
   if (!id) return notFound(res)
-  const parsed = platformReasonSchema.safeParse(req.body || {})
   if (!parsed.success) return validationFailed(res, parsed.error)
 
   try {
@@ -836,8 +857,8 @@ async function resetOwnerPassword(req, res) {
       const owner = await lockTenantOwner(id, req.params.ownerId, transaction)
       if (owner.missing || owner.forbidden) return owner
       const { tenant, user, otherTenantIds } = owner
+      if (password.trim().toLowerCase() === String(user.userName).toLowerCase()) return { sameAsUserName: true }
 
-      const password = generatePassword()
       user.password = password
       user.resetToken = null
       user.resetTokenExpires = null
@@ -847,10 +868,10 @@ async function resetOwnerPassword(req, res) {
       await recordAudit({
         actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
         req,
-        action: 'reset_password',
+        action,
         entity: 'user',
         entityId: user.id,
-        description: `reset_password: owner ${user.userName} of tenant ${tenant.code}`,
+        description: `${action}: owner ${user.userName} of tenant ${tenant.code}`,
         tenantId: tenant.id,
         reason: parsed.data.reason,
         metadata: { otherTenantIds },
@@ -858,17 +879,22 @@ async function resetOwnerPassword(req, res) {
         source: 'platform-console',
         transaction
       })
-      return { userId: user.id, password, otherTenantCount: otherTenantIds.length }
+      return { userId: user.id, otherTenantCount: otherTenantIds.length }
     })
     if (outcome.missing) return notFound(res, outcome.missing)
     if (outcome.forbidden) {
       return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Platform accounts cannot be reset here' })
     }
+    if (outcome.sameAsUserName) {
+      return res
+        .status(400)
+        .json({ success: false, code: 'VALIDATION_FAILED', message: 'Password tidak boleh sama dengan username' })
+    }
     disconnectUser(outcome.userId)
     res.set('Cache-Control', 'no-store')
-    return res.status(200).json({ password: outcome.password, otherTenantCount: outcome.otherTenantCount })
+    return res.status(200).json(respond({ password, otherTenantCount: outcome.otherTenantCount }))
   } catch (err) {
-    return internalError(res, 'reset owner password', err)
+    return internalError(res, `${action} for owner`, err)
   }
 }
 
@@ -1103,6 +1129,7 @@ module.exports = {
   suspendTenant: setTenantStatus('suspended'),
   reactivateTenant: setTenantStatus('active'),
   resetOwnerPassword,
+  setOwnerPassword,
   createPasswordLink,
   resetOwnerPin
 }

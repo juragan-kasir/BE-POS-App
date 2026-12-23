@@ -44,6 +44,8 @@ router.post('/tenants/:id/suspend', sensitiveLimiter, controller.suspendTenant)
 router.post('/tenants/:id/reactivate', sensitiveLimiter, controller.reactivateTenant)
 router.post('/tenants/:id/owner/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
 router.post('/tenants/:id/owners/:ownerId/reset-password', sensitiveLimiter, controller.resetOwnerPassword)
+// CON-9B: the password the owner dictates to the admin; never sent back.
+router.post('/tenants/:id/owners/:ownerId/set-password', sensitiveLimiter, controller.setOwnerPassword)
 // CON-9A: a one-time link with which the owner sets their own password.
 router.post('/tenants/:id/owners/:ownerId/password-link', sensitiveLimiter, controller.createPasswordLink)
 // CON-7: reset the outlet owner PIN (laundry/salon) with a mandatory reason.
