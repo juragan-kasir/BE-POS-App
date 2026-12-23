@@ -6,6 +6,7 @@ const db = require('../../db/models')
 const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, tenantModulesSchema, moduleOverrideIssues, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { PLANS, PLAN_LABELS, DEFAULT_PLAN, catalogFor, effectiveModules, normalizeOverrides } = require('../../utils/moduleCatalog')
+const { APP_NAME, appUrlFor } = require('../../utils/appUrl')
 const { recordAudit } = require('../../utils/auditLog')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision, generatePassword, generatePin, generateEmployeeId } = require('../service/tenantProvisioningService')
@@ -928,6 +929,17 @@ async function resetOwnerPin(req, res) {
 
 // GET /platform/modules?businessType=  (ENT-1, DR-34) — the module catalogue
 // of one vertical, so the Console never keeps its own copy.
+// GET /platform/apps  (CON-1): the one source of the app links the console
+// shows and sends to owners — the same link provisioning answers with.
+function listApps(req, res) {
+  const items = BUSINESS_TYPES.map((businessType) => ({
+    businessType,
+    appName: APP_NAME[businessType],
+    url: appUrlFor(businessType)
+  }))
+  return res.status(200).json({ items })
+}
+
 async function moduleCatalog(req, res) {
   const businessType = typeof req.query.businessType === 'string' ? req.query.businessType : ''
   if (!BUSINESS_TYPES.includes(businessType)) {
@@ -1016,6 +1028,7 @@ async function setTenantModules(req, res) {
 }
 
 module.exports = {
+  listApps,
   moduleCatalog,
   getTenantModules,
   setTenantModules,

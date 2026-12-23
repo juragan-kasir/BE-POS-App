@@ -26,6 +26,16 @@ const UAT_APP_URL = Object.freeze({
   booking: 'https://fe-booking-app-three.vercel.app/login'
 })
 
+// The product name an owner reads next to the link.
+const APP_NAME = Object.freeze({
+  fnb: 'Juragan Kasir F&B',
+  retail: 'Juragan Kasir Retail',
+  laundry: 'Juragan Kasir Laundry',
+  salon: 'Juragan Kasir Salon',
+  bakery: 'Juragan Kasir Bakery',
+  booking: 'Juragan Kasir Booking'
+})
+
 const ENV_KEY = Object.freeze({
   fnb: 'APP_URL_FNB',
   retail: 'APP_URL_RETAIL',
@@ -44,4 +54,4 @@ function appUrlFor(businessType) {
   return (process.env.VERCEL ? UAT_APP_URL : DEFAULT_APP_URL)[type]
 }
 
-module.exports = { appUrlFor, DEFAULT_APP_URL, UAT_APP_URL }
+module.exports = { appUrlFor, APP_NAME, DEFAULT_APP_URL, UAT_APP_URL }
