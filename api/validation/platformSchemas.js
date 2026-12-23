@@ -130,6 +130,11 @@ const demoSettingSchema = z.object({ duration: z.enum(DEMO_DURATION_KEYS).nullab
 // carries a reason, stored in the audit row (never a credential).
 const platformReasonSchema = z.object({ reason: z.string().trim().min(5).max(500) })
 
+// CON-9B: the password the owner dictates. No message carries the value.
+const setOwnerPasswordSchema = platformReasonSchema.extend({
+  password: z.string().min(8, 'Password minimal 8 karakter').max(120, 'Password maksimal 120 karakter')
+})
+
 // CON-4: PATCH /platform/tenants/:id — edit name, city, phone (main outlet).
 // At least one of the three must be present; every edit carries a reason.
 const updateTenantSchema = z
@@ -183,6 +188,7 @@ module.exports = {
   resetPinSchema,
   demoSettingSchema,
   platformReasonSchema,
+  setOwnerPasswordSchema,
   updateTenantSchema,
   BUSINESS_TYPES,
   SERVICE_MODELS,
