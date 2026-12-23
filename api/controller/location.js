@@ -407,6 +407,9 @@ exports.generateLocationId = async (req, res) => {
   }
 }
 
+// PPN charged by a PKP business; the owner can change it on the tax page.
+const PKP_PPN_RATE = 11
+
 exports.addNewLocation = async (req, res) => {
   let bodyData = req.body
   if (req.body.data) {
@@ -446,6 +449,7 @@ exports.addNewLocation = async (req, res) => {
     timezone,
     businessType,
     laundrySettings,
+    isPkp,
     tenantId: requestedTenantId,
     _createdBy
   } = bodyData
@@ -573,7 +577,8 @@ exports.addNewLocation = async (req, res) => {
       imageUrl = url
     }
 
-    const newLocation = await Location.create({
+    const hashedLaundrySettings = await hashOwnerPinIfPresent(laundrySettings, null)
+    const locationValues = {
       id: nextId,
       store: nextId,
       tenantId: lifecycle.tenantId ?? null,
@@ -599,8 +604,27 @@ exports.addNewLocation = async (req, res) => {
       socialMedia: socialMedia || [],
       timezone: timezone || undefined,
       businessType: tenantBusinessType || businessType || 'fnb',
-      laundrySettings: await hashOwnerPinIfPresent(laundrySettings, null),
+      laundrySettings: hashedLaundrySettings,
       createdBy: req.user?.id || null
+    }
+    // FL-04: the outlet and its PPN answer are stored together, so an outlet
+    // whose owner said "not PKP" can never end up charging the global PPN.
+    const newLocation = await db.sequelize.transaction(async (transaction) => {
+      const outlet = await Location.create(locationValues, { transaction })
+      if (typeof isPkp === 'boolean') {
+        await db.taxConfig.create(
+          {
+            store: outlet.id,
+            name: isPkp ? `PPN ${PKP_PPN_RATE}%` : 'Non-PKP (tanpa PPN)',
+            rate: isPkp ? PKP_PPN_RATE : 0,
+            type: 'ppn',
+            status: 'active',
+            createdBy: req.user?.id || null
+          },
+          { transaction }
+        )
+      }
+      return outlet
     })
 
     const newLocationId = `loc-${String(newLocation.id).padStart(3, '0')}`
