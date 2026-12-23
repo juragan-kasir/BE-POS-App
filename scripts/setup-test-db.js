@@ -738,7 +738,9 @@ module.exports = async () => {
     // CON-9A: creates password_link (B39).
     '20261223000001-owner-credential-link',
     // Registering a tenant without an outlet (B40).
-    '20261224000001-provision-without-outlet'
+    '20261224000001-provision-without-outlet',
+    // location.posSettings: owner PIN of an F&B / Retail outlet (B41).
+    '20261224000002-location-pos-settings'
   ]
   try {
     const { Sequelize } = require('sequelize')

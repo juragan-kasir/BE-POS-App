@@ -45,7 +45,7 @@ const MENU_WRITE_GATED_ROUTES = Object.freeze({
   'goodsRequest.js': gate('/goods-request', CRUD),
   'ingredient.js': gate('/ingredient', CRUD),
   'ingredientCategory.js': gate('/ingredient-category', ALL6),
-  'location.js': gate('/location-list', ALL6, { exclude: ['/store-configuration'] }),
+  'location.js': gate('/location-list', ALL6, { exclude: ['/store-configuration', '/owner-pin'] }),
   'product.js': gate('/product-list', ALL6),
   'productBundle.js': gate('/bundle', CRUD),
   'productionOrder.js': gate('/production-order', CRUD),

@@ -16,7 +16,8 @@ const { validate } = require('../middleware/validate')
 const {
   createLocationSchema,
   updateLocationSchema,
-  storeConfigurationSchema
+  storeConfigurationSchema,
+  setOwnerPinSchema
 } = require('../validation/schemas')
 const fs = require('fs')
 const multer = require('multer')
@@ -94,6 +95,17 @@ router.put(
   upload,
   validate(updateLocationSchema),
   locationController.editLocationById
+)
+
+// Owner PIN of an F&B / Retail outlet (FL-13) - owner only
+router.get('/owner-pin', authorization, validateStoreAccess, requireRole('super_admin'), locationController.getOwnerPinStatus)
+router.put(
+  '/owner-pin',
+  authorization,
+  validateStoreAccess,
+  requireRole('super_admin'),
+  validate(setOwnerPinSchema),
+  locationController.setOwnerPin
 )
 
 // W3 store configuration - canonical tenant/store scope only. No legacy
