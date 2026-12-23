@@ -938,7 +938,11 @@ exports.createLocationSchema = z.object({
   // salon: owner hierarchy vertical (spec 2026-11-16). No default here: the
   // controller inherits the tenant's businessType, else falls back to fnb.
   businessType: z.enum(['fnb', 'retail', 'laundry', 'salon', 'bakery', 'booking']).optional(),
-  laundrySettings: jsonField().optional().nullable()
+  laundrySettings: jsonField().optional().nullable(),
+  // FL-04: "is this business PKP?" asked on the outlet form. false gives the
+  // outlet its own 0% PPN row, true its own 11% row; omitted keeps following
+  // the global PPN. Only read on create.
+  isPkp: z.boolean().optional()
 })
 
 // ponytail: passthrough preserves locationId, id, storeId, coordinates, etc.
