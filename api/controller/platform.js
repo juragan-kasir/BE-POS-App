@@ -15,6 +15,7 @@ const { createMembership } = require('../service/membershipAssignmentService')
 const { revokeAllUserSessions } = require('../../utils/authorizationContextMiddleware')
 const { disconnectUser } = require('../service/socket')
 const { lockUserMemberships } = require('../../utils/membershipLocks')
+const { issueLink, closeOpenLinks } = require('../service/passwordLink')
 
 const IDEMPOTENCY_KEY_MAX = 255
 
@@ -794,6 +795,27 @@ const isPlatformAccount = async (user, transaction) => {
   return grant != null
 }
 
+// The ACTIVE owner a credential action targets, with the locks it needs.
+// Lock order follows utils/membershipLocks: membership set, then user row.
+const lockTenantOwner = async (id, rawOwnerId, transaction) => {
+  const tenant = await db.tenant.findByPk(id, { transaction })
+  if (!tenant) return { missing: 'Tenant not found' }
+  const ownerId = positiveInt(rawOwnerId !== undefined ? rawOwnerId : tenant.ownerId, null)
+  if (!ownerId) return { missing: 'Owner not found' }
+  const memberships = await lockUserMemberships(db, ownerId, transaction)
+  const membership = memberships.get(id)
+  if (!membership || membership.role !== 'tenant_admin' || membership.status !== 'ACTIVE') {
+    return { missing: 'Owner not found' }
+  }
+  const otherTenantIds = [...memberships.values()]
+    .filter((m) => Number(m.tenantId) !== id && m.status === 'ACTIVE')
+    .map((m) => Number(m.tenantId))
+  const user = await db.user.findByPk(ownerId, { transaction, lock: transaction.LOCK.UPDATE })
+  if (!user) return { missing: 'Owner not found' }
+  if (await isPlatformAccount(user, transaction)) return { forbidden: true }
+  return { tenant, user, otherTenantIds }
+}
+
 // POST /platform/tenants/:id/owners/:ownerId/reset-password  (VC-01 G6)
 // POST /platform/tenants/:id/owner/reset-password  (primary owner)
 // { reason } → { password }. The server makes the password; it is returned
@@ -802,7 +824,6 @@ const isPlatformAccount = async (user, transaction) => {
 // running login stop at once. The password belongs to the account, so an
 // owner who is also a member of other tenants changes there too: those
 // tenants are returned (otherTenantCount) and kept in the audit metadata.
-// Lock order follows utils/membershipLocks: membership set, then user row.
 async function resetOwnerPassword(req, res) {
   const id = positiveInt(req.params.id, null)
   if (!id) return notFound(res)
@@ -811,27 +832,16 @@ async function resetOwnerPassword(req, res) {
 
   try {
     const outcome = await db.sequelize.transaction(async (transaction) => {
-      const tenant = await db.tenant.findByPk(id, { transaction })
-      if (!tenant) return { missing: 'Tenant not found' }
-      const ownerId = req.params.ownerId !== undefined ? positiveInt(req.params.ownerId, null) : positiveInt(tenant.ownerId, null)
-      if (!ownerId) return { missing: 'Owner not found' }
-      const memberships = await lockUserMemberships(db, ownerId, transaction)
-      const membership = memberships.get(id)
-      if (!membership || membership.role !== 'tenant_admin' || membership.status !== 'ACTIVE') {
-        return { missing: 'Owner not found' }
-      }
-      const otherTenantIds = [...memberships.values()]
-        .filter((m) => Number(m.tenantId) !== id && m.status === 'ACTIVE')
-        .map((m) => Number(m.tenantId))
-      const user = await db.user.findByPk(ownerId, { transaction, lock: transaction.LOCK.UPDATE })
-      if (!user) return { missing: 'Owner not found' }
-      if (await isPlatformAccount(user, transaction)) return { forbidden: true }
+      const owner = await lockTenantOwner(id, req.params.ownerId, transaction)
+      if (owner.missing || owner.forbidden) return owner
+      const { tenant, user, otherTenantIds } = owner
 
       const password = generatePassword()
       user.password = password
       user.resetToken = null
       user.resetTokenExpires = null
       await user.save({ transaction })
+      await closeOpenLinks(db, user.id, transaction)
       await revokeAllUserSessions(db, user.id, { transaction })
       await recordAudit({
         actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
@@ -858,6 +868,56 @@ async function resetOwnerPassword(req, res) {
     return res.status(200).json({ password: outcome.password, otherTenantCount: outcome.otherTenantCount })
   } catch (err) {
     return internalError(res, 'reset owner password', err)
+  }
+}
+
+// POST /platform/tenants/:id/owners/:ownerId/password-link  (CON-9A)
+// { reason } → { url, expiresAt, otherTenantCount }. The owner opens the link
+// and chooses a password nobody else sees. The link works once, for 15
+// minutes; a newer link or a reset closes it. Nothing about the account
+// changes until the owner uses it.
+async function createPasswordLink(req, res) {
+  const id = positiveInt(req.params.id, null)
+  if (!id) return notFound(res)
+  const parsed = platformReasonSchema.safeParse(req.body || {})
+  if (!parsed.success) return validationFailed(res, parsed.error)
+
+  try {
+    const outcome = await db.sequelize.transaction(async (transaction) => {
+      const owner = await lockTenantOwner(id, req.params.ownerId, transaction)
+      if (owner.missing || owner.forbidden) return owner
+      const { tenant, user, otherTenantIds } = owner
+      if (tenant.status !== 'active' || isDemoExpired(tenant)) return { inactive: true }
+
+      const link = await issueLink(db, { userId: user.id, tenant, createdBy: req.user?.id ?? null, transaction })
+      if (!link) return { inactive: true }
+      await recordAudit({
+        actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
+        req,
+        action: 'password_link',
+        entity: 'user',
+        entityId: user.id,
+        description: `password_link: owner ${user.userName} of tenant ${tenant.code}`,
+        tenantId: tenant.id,
+        reason: parsed.data.reason,
+        metadata: { otherTenantIds, expiresAt: link.expiresAt },
+        result: 'SUCCESS',
+        source: 'platform-console',
+        transaction
+      })
+      return { link, otherTenantCount: otherTenantIds.length }
+    })
+    if (outcome.missing) return notFound(res, outcome.missing)
+    if (outcome.forbidden) {
+      return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Platform accounts cannot be reset here' })
+    }
+    if (outcome.inactive) {
+      return res.status(409).json({ success: false, code: 'INVALID_STATE', message: 'Tenant is not active' })
+    }
+    res.set('Cache-Control', 'no-store')
+    return res.status(200).json({ ...outcome.link, otherTenantCount: outcome.otherTenantCount })
+  } catch (err) {
+    return internalError(res, 'create password link', err)
   }
 }
 
@@ -1030,5 +1090,6 @@ module.exports = {
   suspendTenant: setTenantStatus('suspended'),
   reactivateTenant: setTenantStatus('active'),
   resetOwnerPassword,
+  createPasswordLink,
   resetOwnerPin
 }

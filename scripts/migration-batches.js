@@ -502,6 +502,14 @@ const E2_BATCHES = Object.freeze({
     // DR-34: the tenant model reads both columns (every authenticated request
     // loads tenants through it), so run B38 BEFORE the merge.
     openGates: []
+  }),
+  B39: deepFreeze({
+    id: 'B39',
+    title: 'password_link (CON-9A one-time link to set a password)',
+    expectedCount: 1,
+    migrations: ['20261223000001-owner-credential-link.js'],
+    // An owner password reset also closes open links, so run B39 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -542,7 +550,8 @@ const BATCH_ORDER = Object.freeze([
   'B34',
   'B35',
   'B36',
-  'B38'
+  'B38',
+  'B39'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

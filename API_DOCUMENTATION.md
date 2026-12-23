@@ -355,6 +355,9 @@ Key errors: 401 `{ message: "User Belum Login", code: "UNAUTHENTICATED" }`.
 
 ---
 
+### POST `/auth/password-link/consume`
+No auth required (rate limited: 10 requests / 15 min per IP → `429 RATE_LIMITED`). Redeems the one-time link a platform admin created with `POST /platform/tenants/:id/owners/:ownerId/password-link` (CON-9A). Body `{ token, newPassword }`; `newPassword` 8–120 characters and different from the username, otherwise `400 VALIDATION_FAILED` (the link stays usable). Unknown, used, replaced or expired token → `400 TOKEN_INVALID`. Success `{ success: true }` revokes every session of the account.
+
 ### POST `/auth/reset-password/request`
 No auth. Sends a one-time password-reset link (15-minute TTL) to the address if it is registered; always returns the same message so registered accounts are not disclosed. Rate limited: 5 requests / 15 min.
 
@@ -9133,6 +9136,7 @@ A tenant owns modules (groups of menus) = plan preset ± overrides. `plan: null`
 
 - `GET /platform/modules?businessType=` — `200 { businessType, defaultPlan, plans: [{ key, label }], core: [{ href, label }], modules: [{ key, label, plans, menus: [{ href, label }], phase2 }] }`; unknown `businessType` → `400`. Core menus are always on.
 - `GET /platform/tenants/:id/modules` — `200 { businessType, plan, overrides, effective: ["<module key>"] }`.
+- `POST /platform/tenants/:id/owners/:ownerId/password-link` — body `{ reason }` (5–500 characters) → `{ url, expiresAt, otherTenantCount }`. The link works once, for 15 minutes; a new link or an owner password reset closes the previous one. Only the hash of the token is stored. Inactive tenant → `409 INVALID_STATE`. Audited (`password_link`, then `owner_set_password` when it is used).
 - `PUT /platform/tenants/:id/modules` — body `{ plan: "small" | "medium" | "full" | null, overrides: { "<module key>": true | false }, reason }` (the full new setting; `reason` 5–500 characters). Overrides equal to the plan are dropped. Unknown or core key → `400 VALIDATION_FAILED` with the path. Audited (`update_modules`, `source: platform-console`); saving the same setting writes no audit row.
 - `POST /platform/tenants/provision` — `tenant.plan` (default `medium`) and `tenant.moduleOverrides` are optional.
 - `GET /platform/tenants` — every item carries `plan` and `modulesCustomized`; filter `plan=small|medium|full|none`.

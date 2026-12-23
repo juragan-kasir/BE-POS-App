@@ -734,7 +734,9 @@ module.exports = async () => {
     // DR-33: adds tenant.demoExpiresAt, absent from the committed snapshot.
     '20261219000001-tenant-demo-expiry',
     // DR-34: adds tenant.plan + tenant.moduleOverrides (B38).
-    '20261221000001-tenant-modules'
+    '20261221000001-tenant-modules',
+    // CON-9A: creates password_link (B39).
+    '20261223000001-owner-credential-link'
   ]
   try {
     const { Sequelize } = require('sequelize')
