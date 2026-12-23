@@ -66,6 +66,105 @@ const linkedProductCount = async (product, ingredient, transaction) => {
   return null
 }
 
+class OpnameInputError extends Error {
+  constructor(statusCode, message) {
+    super(message)
+    this.statusCode = statusCode
+  }
+}
+
+// The products an outlet may count: those of its own tenant, plus legacy rows
+// without a tenant that are sold by one of the tenant's outlets or by none.
+// Names (and SKUs) repeat across businesses, so an unscoped lookup writes
+// one business's count onto another business's product.
+const opnameProductFinder = async (store, transaction) => {
+  const tenantId = await storeTenantId(store)
+  const outlets =
+    tenantId === null
+      ? [Number(store)]
+      : (
+          await db.location.findAll({
+            where: { tenantId },
+            attributes: ['id'],
+            paranoid: false,
+            raw: true,
+            transaction
+          })
+        ).map((l) => l.id)
+
+  const mayCount = async (product) => {
+    if (!product) return false
+    if (product.tenantId !== null && product.tenantId !== undefined) {
+      return product.tenantId === tenantId
+    }
+    const links = await db.product_store.findAll({
+      where: { product: product.id },
+      attributes: ['store'],
+      raw: true,
+      transaction
+    })
+    return links.length === 0 || links.some((l) => outlets.includes(Number(l.store)))
+  }
+
+  const byId = async (id) => {
+    if (!id) return null
+    const product = await db.product.findByPk(id, { transaction })
+    return (await mayCount(product)) ? product : null
+  }
+
+  const byName = async (name) => {
+    if (!name || !name.trim()) return null
+    const rows = await db.product.findAll({
+      where: {
+        nameProduct: { [Op.iLike]: name.trim() },
+        [Op.or]: [{ tenantId }, { tenantId: null }]
+      },
+      order: [
+        [db.sequelize.literal('("product"."tenantId" IS NULL)'), 'ASC'],
+        ['id', 'ASC']
+      ],
+      transaction
+    })
+    for (const row of rows) if (await mayCount(row)) return row
+    return null
+  }
+
+  return { byId, byName }
+}
+
+// Refuse a line that names a product the outlet may not count.
+const assertOpnameProducts = async (items, store) => {
+  const finder = await opnameProductFinder(store)
+  for (const item of items) {
+    const id = item?.product || item?.productId
+    if (id && !(await finder.byId(id))) {
+      throw new OpnameInputError(404, `Produk #${id} tidak ditemukan`)
+    }
+  }
+}
+
+// The physical count of a request line; null = not counted yet, never 0.
+const physicalCount = (item) => {
+  const value = item.stokFisikJumlah ?? item.actualStock
+  return value === undefined || value === '' ? null : value
+}
+
+// `count` reads the count of one line. A stored line has only stokFisikJumlah:
+// its actualStock column is NOT NULL and holds 0 for an uncounted line.
+const assertCounted = (items, count) => {
+  const missing = items.filter((item) => count(item) === null)
+  if (missing.length > 0) {
+    const names = missing.map((i) => i.namaBarang || i.ingredientName || `#${i.product || i.productId}`)
+    throw new OpnameInputError(422, `Stok fisik belum diisi: ${names.join(', ')}`)
+  }
+}
+
+// An Excel cell as a number (a formula cell holds its result), else NaN.
+const excelNumber = (cell) => {
+  const value = cell !== null && typeof cell === 'object' ? cell.result : cell
+  return typeof value === 'number' ? value : parseFloat(value)
+}
+
 const lockIngredientRow = async (ingredient, transaction) => {
   if (!ingredient) return null
   return db.ingredient.findByPk(ingredient.id, {
@@ -341,6 +440,8 @@ const stockOpnameController = {
 
       try {
         validateOpnameItemQuantities(items)
+        if (reqStatus === 'completed') assertCounted(items, physicalCount)
+        await assertOpnameProducts(items, effectiveStore)
       } catch (err) {
         return res.status(err.statusCode || 422).json({
           success: false,
@@ -401,7 +502,7 @@ const stockOpnameController = {
           barangMasukJumlah: item.barangMasukJumlah || 0,
           barangKeluarJumlah: item.barangKeluarJumlah || 0,
           stokAkhirJumlah: item.stokAkhirJumlah || 0,
-          stokFisikJumlah: item.stokFisikJumlah || 0,
+          stokFisikJumlah: physicalCount(item),
           selisihJumlah: item.selisihJumlah || 0,
           keterangan: item.keterangan || null
         }))
@@ -413,24 +514,20 @@ const stockOpnameController = {
           transaction: t
         })
 
+        const products = await opnameProductFinder(effectiveStore, t)
         for (const item of created.items) {
           let product = null
           let ingredient = null
 
           if (item.product) {
-            product = await db.product.findByPk(item.product, {
-              transaction: t
-            })
+            product = await products.byId(item.product)
           }
 
           if (!product && item.namaBarang) {
-            product = await db.product.findOne({
-              where: { nameProduct: { [Op.iLike]: item.namaBarang.trim() } },
-              transaction: t
-            })
+            product = await products.byName(item.namaBarang)
           }
 
-          if (product && !item.product) {
+          if (product && item.product !== product.id) {
             await item.update({ product: product.id }, { transaction: t })
           }
 
@@ -537,16 +634,11 @@ const stockOpnameController = {
         for (const item of created.items) {
           let minStock = Infinity
           if (item.product) {
-            const p = await db.product.findByPk(item.product, {
-              transaction: t
-            })
+            const p = await products.byId(item.product)
             if (p) minStock = Number(p.minStock) || Infinity
           }
           if ((minStock === Infinity || minStock === 0) && item.namaBarang) {
-            const p = await db.product.findOne({
-              where: { nameProduct: { [Op.iLike]: item.namaBarang.trim() } },
-              transaction: t
-            })
+            const p = await products.byName(item.namaBarang)
             if (p) minStock = Number(p.minStock) || Infinity
           }
           if (
@@ -609,6 +701,11 @@ const stockOpnameController = {
         throw err
       }
     } catch (error) {
+      if (error instanceof OpnameInputError) {
+        return res
+          .status(error.statusCode)
+          .json({ success: false, message: error.message })
+      }
       if (error instanceof InventoryLinkError) {
         return res.status(error.statusCode).json(inventoryLinkErrorBody(error))
       }
@@ -649,6 +746,7 @@ const stockOpnameController = {
       if (items) {
         try {
           validateOpnameItemQuantities(items)
+          await assertOpnameProducts(items, opname.store)
         } catch (err) {
           return res.status(err.statusCode || 422).json({
             success: false,
@@ -692,7 +790,7 @@ const stockOpnameController = {
             barangMasukJumlah: item.barangMasukJumlah || 0,
             barangKeluarJumlah: item.barangKeluarJumlah || 0,
             stokAkhirJumlah: item.stokAkhirJumlah || 0,
-            stokFisikJumlah: item.stokFisikJumlah || 0,
+            stokFisikJumlah: physicalCount(item),
             selisihJumlah: item.selisihJumlah || 0,
             keterangan: item.keterangan || null
           }))
@@ -869,24 +967,21 @@ const stockOpnameController = {
             transaction: t
           })
 
+          assertCounted(updated.items, (line) => line.stokFisikJumlah)
+          const products = await opnameProductFinder(opname.store, t)
           for (const item of updated.items) {
             let product = null
             let ingredient = null
 
             if (item.product) {
-              product = await db.product.findByPk(item.product, {
-                transaction: t
-              })
+              product = await products.byId(item.product)
             }
 
             if (!product && item.namaBarang) {
-              product = await db.product.findOne({
-                where: { nameProduct: { [Op.iLike]: item.namaBarang.trim() } },
-                transaction: t
-              })
+              product = await products.byName(item.namaBarang)
             }
 
-            if (product && !item.product) {
+            if (product && item.product !== product.id) {
               await item.update({ product: product.id }, { transaction: t })
             }
 
@@ -974,16 +1069,11 @@ const stockOpnameController = {
           for (const item of updated.items) {
             let minStock = Infinity
             if (item.product) {
-              const p = await db.product.findByPk(item.product, {
-                transaction: t
-              })
+              const p = await products.byId(item.product)
               if (p) minStock = Number(p.minStock) || Infinity
             }
             if ((minStock === Infinity || minStock === 0) && item.namaBarang) {
-              const p = await db.product.findOne({
-                where: { nameProduct: { [Op.iLike]: item.namaBarang.trim() } },
-                transaction: t
-              })
+              const p = await products.byName(item.namaBarang)
               if (p) minStock = Number(p.minStock) || Infinity
             }
             if (
@@ -1082,6 +1172,11 @@ const stockOpnameController = {
         data: updated
       })
     } catch (error) {
+      if (error instanceof OpnameInputError) {
+        return res
+          .status(error.statusCode)
+          .json({ success: false, message: error.message })
+      }
       if (error instanceof InventoryLinkError) {
         return res.status(error.statusCode).json(inventoryLinkErrorBody(error))
       }
@@ -1306,7 +1401,9 @@ const stockOpnameController = {
       }
 
       const locationMap = {}
+      // Outlet names repeat across businesses: match the caller's outlet's own.
       const allLocations = await db.location.findAll({
+        where: { tenantId: await storeTenantId(effectiveStore) },
         attributes: ['id', 'name']
       })
       allLocations.forEach((loc) => {
@@ -1329,13 +1426,20 @@ const stockOpnameController = {
         const stokAkhirVal = !isNaN(stokAkhir)
           ? stokAkhir
           : stokAwal + barangMasuk - barangKeluar
-        const stokFisik = parseFloat(v[10]) || 0
+        const stokFisik = excelNumber(v[10])
         const selisih = parseFloat(v[11])
         const selisihVal = !isNaN(selisih) ? selisih : stokFisik - stokAkhirVal
         const keterangan = v[12] ? String(v[12]).trim() : null
 
         if (!namaBarang) {
           errors.push(`Baris ${rowNumber}: Nama barang wajib diisi`)
+          return
+        }
+
+        if (!Number.isFinite(stokFisik)) {
+          errors.push(
+            `Baris ${rowNumber}: Stok Fisik "${namaBarang}" wajib diisi angka (isi 0 kalau memang habis)`
+          )
           return
         }
 
