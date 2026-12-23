@@ -1,6 +1,7 @@
 const express = require('express')
 const rateLimit = require('express-rate-limit')
 const authController = require('../controller/auth')
+const { consumePasswordLink } = require('../controller/passwordLink')
 
 // ponytail: 30 login attempts per 15min window (per-IP; POS terminals behind
 // NAT share one IP, so a store-wide shift change must not lock everyone out)
@@ -138,6 +139,18 @@ router.post(
 
 // Reset Password - step 2: redeem the emailed token (public, rate-limited)
 router.post('/reset-password', resetLimiter, authController.resetPassword)
+
+// CON-9A: the owner redeems a one-time link (public, rate-limited)
+const passwordLinkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: {
+    success: false,
+    code: 'RATE_LIMITED',
+    message: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.'
+  }
+})
+router.post('/password-link/consume', passwordLinkLimiter, consumePasswordLink)
 
 // Edit User - based on role
 router.put('/edit-user', authorization, upload, authController.editUser)
