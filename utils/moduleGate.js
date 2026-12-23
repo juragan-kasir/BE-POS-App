@@ -5,6 +5,7 @@
 // canonical `authorization` middleware, so no route can forget it; which paths
 // belong to which module lives in utils/moduleCatalog.js.
 
+const { tenantOfStorelessOwner } = require('./ownerAccounts')
 const { effectiveModules, moduleForRequest, moduleKeys, modulePathExists } = require('./moduleCatalog')
 
 const MODULE_DISABLED_MESSAGE = 'Fitur belum aktif untuk usaha ini. Hubungi Juragan Kasir.'
@@ -38,7 +39,8 @@ const tenantOf = async (db, account, activeTenantId = null) => {
     const outlet = await db.location.findByPk(homeStore, { attributes: ['id', 'tenantId'] })
     if (outlet?.tenantId != null) return db.tenant.findByPk(outlet.tenantId, options)
   }
-  return db.tenant.findOne({ where: { ownerId: account.id }, ...options })
+  const owned = await db.tenant.findOne({ where: { ownerId: account.id }, ...options })
+  return owned || tenantOfStorelessOwner(account, options)
 }
 
 /** Enabled module keys for the apps; null = no tenant, nothing is restricted. */

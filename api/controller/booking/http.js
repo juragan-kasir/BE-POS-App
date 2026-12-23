@@ -1,7 +1,6 @@
 'use strict'
 
 const { ZodError } = require('zod')
-const { hasBookingPermission } = require('../../../utils/bookingCapabilities')
 const { BookingError, resolveBookingActor, resolveBookingStore } = require('../../service/bookingContext')
 
 // One wrapper for every /booking/* handler (pattern of controller/salon/http.js):
@@ -20,7 +19,7 @@ const bookingRoute = ({ perm = null, store = false } = {}, handler) => async (re
   try {
     if (!req.user) return fail(res, 401, 'UNAUTHENTICATED', 'Sesi berakhir, silakan masuk lagi')
     const booking = await resolveBookingActor(req)
-    if (perm && !hasBookingPermission(req.user, perm)) {
+    if (perm && ![perm].flat().some((p) => booking.permissions.includes(p))) {
       return fail(res, 403, 'FORBIDDEN', 'Kamu tidak punya akses untuk aksi ini', {
         required: Array.isArray(perm) ? perm : [perm]
       })

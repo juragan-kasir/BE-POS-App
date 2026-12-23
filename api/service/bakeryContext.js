@@ -1,6 +1,7 @@
 'use strict'
 
 const db = require('../../db/models')
+const { tenantOfStorelessOwner } = require('../../utils/ownerAccounts')
 const { bakeryRoleOf, bakeryPermissionsOf } = require('../../utils/bakeryCapabilities')
 
 // Who is calling /bakery/*: the bakery tenant, the canonical role, the
@@ -60,16 +61,19 @@ const findTenantOf = async (user) => {
 const resolveBakeryActor = async (req) => {
   if (req.bakery) return req.bakery
   const user = req.user
-  const canonicalRole = bakeryRoleOf(user)
+  // Before the first outlet an owner is still a store-less admin.
+  const newOwnerTenant = await tenantOfStorelessOwner(user)
+  const actor = newOwnerTenant ? { roleType: 'super_admin' } : user
+  const canonicalRole = bakeryRoleOf(actor)
   if (!canonicalRole) throw new BakeryError('FORBIDDEN', 'Akun ini tidak punya akses bakery', 403)
-  const tenant = await findTenantOf(user)
+  const tenant = newOwnerTenant || (await findTenantOf(user))
   if (!tenant || tenant.businessType !== 'bakery') {
     throw new BakeryError('FORBIDDEN', 'Akun ini bukan milik usaha bakery', 403)
   }
   const tenantStores = await db.location.findAll({ where: { tenantId: tenant.id }, order: [['id', 'ASC']] })
   // Owner: every outlet of the tenant. Admin / kasir / staff: their own outlet.
   const stores = canonicalRole === 'owner' ? tenantStores : tenantStores.filter((s) => Number(s.id) === Number(user.store))
-  req.bakery = { user, tenant, canonicalRole, permissions: [...bakeryPermissionsOf(user)], stores }
+  req.bakery = { user, tenant, canonicalRole, permissions: [...bakeryPermissionsOf(actor)], stores }
   return req.bakery
 }
 

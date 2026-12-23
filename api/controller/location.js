@@ -51,6 +51,7 @@ const { assertOperationalStoreTenant, resolveRequestedLifecycleStatus } = requir
 const { normalizeLaundrySettings, publicLaundrySettings, LAUNDRY_TENANT_SETTING_KEYS } = require('../service/laundryPricing')
 const bcrypt = require('bcrypt')
 const { bindFirstOutlet } = require('../../utils/firstOutletOwner')
+const { bindTenantOwners, isStorelessAdmin } = require('../../utils/ownerAccounts')
 
 const hashOwnerPinIfPresent = async (rawSettings, existingSettings) => {
   if (rawSettings === undefined) return undefined
@@ -607,11 +608,17 @@ exports.addNewLocation = async (req, res) => {
 
     // A store-less owner's first outlet becomes their home outlet.
     let ownerBound = false
-    if (req.firstOutletOwner) {
+    const waitingOwner = Boolean(req.firstOutletOwner) || isStorelessAdmin(req.user)
+    if (waitingOwner) {
       ownerBound = await bindFirstOutlet({ userId: req.user.id, storeId: newLocation.id })
       if (ownerBound) {
         createAudit(req, 'update', 'user', req.user.id, `Owner bound to first outlet: ${name}`)
       }
+    }
+
+    // Co-owners (and the owners of a tenant whose outlet the platform makes).
+    if (newLocation.tenantId != null) {
+      await bindTenantOwners({ tenantId: newLocation.tenantId, storeId: newLocation.id })
     }
 
     createNotification({
@@ -638,7 +645,7 @@ exports.addNewLocation = async (req, res) => {
         locationId: newLocationId,
         storeId,
         ...publicLocationValues(newLocation.dataValues),
-        ...(req.firstOutletOwner ? { ownerBound } : {})
+        ...(waitingOwner ? { ownerBound } : {})
       }
     })
   } catch (error) {

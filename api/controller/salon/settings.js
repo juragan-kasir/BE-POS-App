@@ -2,6 +2,7 @@
 
 const { Op } = require('sequelize')
 const db = require('../../../db/models')
+const { bindTenantOwners } = require('../../../utils/ownerAccounts')
 const { salonRoute, withStatus } = require('./http')
 const { SalonError, publicTenant, publicStore } = require('../../service/salonContext')
 const { SettingsInput, StoreInput, OwnerPinInput } = require('../../validation/salonSchemas')
@@ -80,7 +81,8 @@ exports.createStore = salonRoute({ perm: 'outlet.manage' }, async ({ req, salon,
     }
     // Onboarding: an owner without a home outlet gets this one, so the
     // outlet-scoped shared flows (cash register, attendance) have a store.
-    await db.user.update({ store: id }, { where: { id: user.id, store: null }, transaction: t })
+    await db.user.update({ store: id }, { where: { id: user.id, store: null, roleType: 'super_admin' }, transaction: t })
+    await bindTenantOwners({ tenantId: salon.tenant.id, storeId: id, transaction: t })
     return created
   })
   req.salon = null

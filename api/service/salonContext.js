@@ -1,6 +1,7 @@
 'use strict'
 
 const db = require('../../db/models')
+const { tenantOfStorelessOwner } = require('../../utils/ownerAccounts')
 const { salonRoleOf, salonPermissionsOf } = require('../../utils/salonCapabilities')
 
 // Who is calling a /salon/* route: their salon tenant, canonical role,
@@ -76,9 +77,12 @@ const findTenantOf = async (user) => {
 const resolveSalonActor = async (req) => {
   if (req.salon) return req.salon
   const user = req.user
-  const canonicalRole = salonRoleOf(user)
+  // Before the first outlet an owner is still a store-less admin.
+  const newOwnerTenant = await tenantOfStorelessOwner(user)
+  const actor = newOwnerTenant ? { roleType: 'super_admin' } : user
+  const canonicalRole = salonRoleOf(actor)
   if (!canonicalRole) throw new SalonError('FORBIDDEN', 'Akun ini tidak punya akses salon', 403)
-  const tenant = await findTenantOf(user)
+  const tenant = newOwnerTenant || (await findTenantOf(user))
   if (!tenant || tenant.businessType !== 'salon') {
     throw new SalonError('FORBIDDEN', 'Akun ini bukan milik usaha salon', 403)
   }
@@ -94,7 +98,7 @@ const resolveSalonActor = async (req) => {
     user,
     tenant,
     canonicalRole,
-    permissions: [...salonPermissionsOf(user)],
+    permissions: [...salonPermissionsOf(actor)],
     stores
   }
   return req.salon

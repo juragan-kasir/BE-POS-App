@@ -1,7 +1,7 @@
 'use strict'
 
 // VC-01 G1: atomic tenant provisioning. One transaction creates the tenant,
-// its first outlet, the owner account, up to 4 extra owners (BR-PLT-013) and
+// its first outlet when one is sent, the owner account, up to 4 extra owners (BR-PLT-013) and
 // their tenant_admin memberships, writes audit rows and records the
 // Idempotency-Key. Nothing is committed if
 // any step fails, so a half-provisioned tenant never exists.
@@ -18,6 +18,7 @@ const { recordAudit } = require('../../utils/auditLog')
 const { appUrlFor } = require('../../utils/appUrl')
 const { demoExpiresAtFor } = require('../../utils/demoExpiry')
 const { DEFAULT_PLAN, normalizeOverrides } = require('../../utils/moduleCatalog')
+const { ownerAccountFields } = require('../../utils/ownerAccounts')
 const { createMembership } = require('./membershipAssignmentService')
 const { createOutletForTenant } = require('./outletProvisioning')
 
@@ -64,15 +65,20 @@ function normalizePayload(input) {
       ...(plan ? { plan } : {}),
       ...(moduleOverrides ? { moduleOverrides } : {})
     },
-    outlet: {
-      name: String(input.outlet.name).trim(),
-      address: input.outlet.address ? String(input.outlet.address).trim() : null,
-      timezone: String(input.outlet.timezone).trim(),
-      openTime: String(input.outlet.openTime),
-      closeTime: String(input.outlet.closeTime),
-      laundry: input.outlet.laundry ? { serviceModel: String(input.outlet.laundry.serviceModel) } : null,
-      salon: input.outlet.salon ? { salonProfile: String(input.outlet.salon.salonProfile) } : null
-    },
+    // Only present when sent, so older requests keep their hash.
+    ...(input.outlet
+      ? {
+          outlet: {
+            name: String(input.outlet.name).trim(),
+            address: input.outlet.address ? String(input.outlet.address).trim() : null,
+            timezone: String(input.outlet.timezone).trim(),
+            openTime: String(input.outlet.openTime),
+            closeTime: String(input.outlet.closeTime),
+            laundry: input.outlet.laundry ? { serviceModel: String(input.outlet.laundry.serviceModel) } : null,
+            salon: input.outlet.salon ? { salonProfile: String(input.outlet.salon.salonProfile) } : null
+          }
+        }
+      : {}),
     owner: { ...normalizeOwner(input.owner), withOwnerPin: input.owner.withOwnerPin === true },
     // Only present when sent, for the same hash reason as plan above.
     ...(input.coOwners?.length ? { coOwners: input.coOwners.map(normalizeOwner) } : {})
@@ -94,12 +100,12 @@ function buildResponse(tenant, outlet, owner, businessType, credentials, coOwner
       demoExpiresAt: tenant.demoExpiresAt || null,
       plan: tenant.plan || null,
       modulesCustomized: tenant.moduleOverrides != null,
-      outletCount: 1,
+      outletCount: outlet ? 1 : 0,
       owner: { id: owner.id, fullName: owner.fullName, userName: owner.userName },
       createdAt: tenant.createdAt,
       lastActivityAt: null
     },
-    outlet: { id: outlet.id, name: outlet.name, businessType: outlet.businessType },
+    outlet: outlet ? { id: outlet.id, name: outlet.name, businessType: outlet.businessType } : null,
     owner: presentOwner(owner),
     coOwners: coOwners.map(presentOwner),
     appUrl: appUrlFor(businessType)
@@ -117,9 +123,9 @@ function buildResponse(tenant, outlet, owner, businessType, credentials, coOwner
 
 async function presentReplay(row) {
   const tenant = await db.tenant.findByPk(row.tenantId)
-  const outlet = await db.location.findByPk(row.outletId)
+  const outlet = row.outletId ? await db.location.findByPk(row.outletId) : null
   const owner = await db.user.findByPk(row.ownerId)
-  if (!tenant || !outlet || !owner) {
+  if (!tenant || !owner || (row.outletId && !outlet)) {
     throw fail(409, 'IDEMPOTENCY_STALE', { message: 'Provision result no longer resolvable' })
   }
   // Accounts are inserted in username order, memberships in form order: sort by
@@ -250,7 +256,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
           plan: payload.tenant.plan ?? DEFAULT_PLAN,
           moduleOverrides: payload.tenant.moduleOverrides ?? null,
           salonSettings:
-            payload.businessType === 'salon'
+            payload.businessType === 'salon' && payload.outlet
               ? { salonProfile: payload.outlet.salon.salonProfile }
               : null,
           ownerId: null
@@ -258,24 +264,19 @@ async function provision({ req, actor, idempotencyKey, input }) {
         { transaction: t }
       )
 
-      const outlet = await createOutletForTenant({
-        tenantId: tenant.id,
-        businessType: payload.businessType,
-        outlet: payload.outlet,
-        city: payload.tenant.city,
-        phone: payload.tenant.phone,
-        pinHash,
-        transaction: t
-      })
+      const outlet = payload.outlet
+        ? await createOutletForTenant({
+            tenantId: tenant.id,
+            businessType: payload.businessType,
+            outlet: payload.outlet,
+            city: payload.tenant.city,
+            phone: payload.tenant.phone,
+            pinHash,
+            transaction: t
+          })
+        : null
 
-      let roleId = null
-      const superAdminRole = await db.role.findOne({
-        where: { roleType: 'super_admin', store: null },
-        attributes: ['id'],
-        order: [['id', 'ASC']],
-        transaction: t
-      })
-      if (superAdminRole) roleId = superAdminRole.id
+      const accountFields = await ownerAccountFields(outlet?.id, t)
 
       // Insert in username order: two requests naming the same people in a
       // different order then wait for each other instead of deadlocking.
@@ -284,17 +285,14 @@ async function provision({ req, actor, idempotencyKey, input }) {
         insertingField = entry.field
         const user = await db.user.create(
           {
-            roleType: 'super_admin',
-            roleId,
-            userType: 'admin',
+            ...accountFields,
             fullName: entry.account.fullName,
             userName: entry.account.userName,
             password: entry.password,
             email: entry.account.email,
             phoneNumber: entry.account.phone,
             employeeID: generateEmployeeId(),
-            status: 'active',
-            store: outlet.id
+            status: 'active'
           },
           { transaction: t }
         )
@@ -323,7 +321,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
         entityId: tenant.id,
         description: `create: provision tenant ${tenant.code}`,
         tenantId: tenant.id,
-        storeId: outlet.id,
+        storeId: outlet?.id ?? null,
         previousState: null,
         newState: {
           code: tenant.code,
@@ -348,7 +346,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
           entityId: user.id,
           description: `add_owner: owner ${user.userName} of tenant ${tenant.code}`,
           tenantId: tenant.id,
-          storeId: outlet.id,
+          storeId: outlet?.id ?? null,
           previousState: null,
           newState: { ownerId: user.id, fullName: user.fullName, userName: user.userName, email: user.email, role: 'tenant_admin' },
           reason: 'provisioning',
@@ -363,7 +361,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
           idempotencyKey,
           requestHash,
           tenantId: tenant.id,
-          outletId: outlet.id,
+          outletId: outlet?.id ?? null,
           ownerId: owner.id
         },
         { transaction: t }

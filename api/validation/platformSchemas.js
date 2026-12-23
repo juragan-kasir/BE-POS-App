@@ -4,8 +4,8 @@ const { z } = require('zod')
 const { PLANS, unknownModuleKeys } = require('../../utils/moduleCatalog')
 
 // VC-01 G1 — POST /platform/tenants/provision payload.
-// Required: businessType, tenant{code,name}, outlet{name,timezone,openTime,closeTime},
-// owner{fullName,userName}. Laundry needs outlet.laundry.serviceModel; salon
+// Required: businessType, tenant{code,name}, owner{fullName,userName}. An
+// outlet{name,timezone,openTime,closeTime} is optional; with one, laundry needs outlet.laundry.serviceModel; salon
 // needs outlet.salon.salonProfile. Everything else is optional.
 const BUSINESS_TYPES = ['fnb', 'retail', 'laundry', 'salon', 'bakery', 'booking']
 const SERVICE_MODELS = ['full', 'self', 'hybrid']
@@ -94,7 +94,8 @@ const provisionTenantSchema = z
       plan: z.enum(PLANS).optional(),
       moduleOverrides: moduleOverridesSchema.optional()
     }),
-    outlet: provisionOutletSchema,
+    // Optional: a tenant can be registered alone; its owner adds the outlets.
+    outlet: provisionOutletSchema.optional(),
     owner: z.object({
       fullName: z.string().trim().min(1).max(100),
       userName: ownerUserNameSchema,
@@ -108,7 +109,7 @@ const provisionTenantSchema = z
     for (const issue of duplicateOwnerIssues([value.owner, ...(value.coOwners ?? [])])) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, ...issue })
     }
-    if (value.businessType === 'laundry' && !value.outlet.laundry) {
+    if (value.businessType === 'laundry' && value.outlet && !value.outlet.laundry) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'laundry'], message: 'laundry.serviceModel is required for laundry' })
     }
     if (value.tenant.demoDuration && value.tenant.isDemo !== true) {
@@ -117,7 +118,10 @@ const provisionTenantSchema = z
     for (const issue of moduleOverrideIssues(value.businessType, value.tenant.moduleOverrides, ['tenant', 'moduleOverrides'])) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, ...issue })
     }
-    if (value.businessType === 'salon' && !value.outlet.salon) {
+    if (value.owner.withOwnerPin && !value.outlet) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['owner', 'withOwnerPin'], message: 'an owner PIN belongs to an outlet' })
+    }
+    if (value.businessType === 'salon' && value.outlet && !value.outlet.salon) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['outlet', 'salon'], message: 'salon.salonProfile is required for salon' })
     }
   })

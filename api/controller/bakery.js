@@ -5,6 +5,7 @@ const { Op } = require('sequelize')
 const { ZodError } = require('zod')
 const { effectiveModules } = require('../../utils/moduleCatalog')
 const db = require('../../db/models')
+const { bindTenantOwners } = require('../../utils/ownerAccounts')
 const orderController = require('./order')
 const {
   BakeryError,
@@ -32,7 +33,6 @@ const { normalizePaymentMethod, requireTenderReference } = require('../service/c
 const { resolvePaymentMethodName } = require('../service/paymentTypeName')
 const { resolveAttributedRegister } = require('../service/settlementAttribution')
 const { assertSettlementReferenceUnused } = require('../service/settlementReference')
-const { hasBakeryPermission } = require('../../utils/bakeryCapabilities')
 const { getEffectivePriceMap } = require('../../utils/outletPricing')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { zonedToUtc, localDate, addDays, toIso } = require('../service/salonTime')
@@ -56,7 +56,7 @@ const bakeryRoute = ({ perm = null, store = false } = {}, handler) => async (req
   try {
     if (!req.user) return fail(res, 401, 'UNAUTHENTICATED', 'Sesi berakhir, silakan masuk lagi')
     const bakery = await resolveBakeryActor(req)
-    if (perm && !hasBakeryPermission(req.user, perm)) {
+    if (perm && ![perm].flat().some((p) => bakery.permissions.includes(p))) {
       return fail(res, 403, 'FORBIDDEN', 'Kamu tidak punya akses untuk aksi ini', { required: Array.isArray(perm) ? perm : [perm] })
     }
     const activeStore = store ? resolveBakeryStore(bakery, req.query?.store ?? req.body?.store) : undefined
@@ -168,7 +168,8 @@ exports.createStore = bakeryRoute({ perm: 'outlet.manage' }, async ({ req, baker
     )
     // An owner without a home outlet gets this one, so the outlet-scoped
     // shared flows (cash register) have a store.
-    await db.user.update({ store: id }, { where: { id: user.id, store: null }, transaction: t })
+    await db.user.update({ store: id }, { where: { id: user.id, store: null, roleType: 'super_admin' }, transaction: t })
+    await bindTenantOwners({ tenantId: bakery.tenant.id, storeId: id, transaction: t })
     return created
   })
   req.bakery = null

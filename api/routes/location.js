@@ -66,12 +66,11 @@ router.get(
   locationController.getLocationById
 )
 
-// Generate location ID - Super Admin only
+// Generate location ID - whoever may create an outlet (same gate as below)
 router.get(
   '/generate-id',
   authorization,
-  validateStoreAccess,
-  requireRole('super_admin'),
+  requireOutletCreator,
   locationController.generateLocationId
 )
 
