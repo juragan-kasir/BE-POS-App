@@ -12,6 +12,7 @@ const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision, generatePassword, generatePin, generateEmployeeId } = require('../service/tenantProvisioningService')
 const { createOutletForTenant } = require('../service/outletProvisioning')
 const { createOwnerPinService } = require('../service/ownerPin')
+const { bindTenantOwners, ownerAccountFields } = require('../../utils/ownerAccounts')
 const { createMembership } = require('../service/membershipAssignmentService')
 const { revokeAllUserSessions } = require('../../utils/authorizationContextMiddleware')
 const { disconnectUser } = require('../service/socket')
@@ -499,6 +500,7 @@ async function createOutlet(req, res) {
         outlet,
         transaction
       })
+      await bindTenantOwners({ tenantId: tenant.id, storeId: created.id, transaction })
       await recordAudit({
         actor: { type: 'USER', id: req.user?.id, name: req.user?.userName },
         req,
@@ -541,7 +543,8 @@ async function createOutlet(req, res) {
 
 // POST /platform/tenants/:id/owners  (CON-6) — add an owner: a new account
 // with the same role/fields as the provisioning owner (home store = main
-// outlet), tenant_admin membership via createMembership, server-generated
+// outlet, or none while the tenant has no outlet yet), tenant_admin membership
+// via createMembership, server-generated
 // password returned once (no-store), max 5 ACTIVE owners, audit add_owner.
 const MAX_ACTIVE_OWNERS = 5
 
@@ -576,7 +579,8 @@ async function addOwner(req, res) {
         order: [['id', 'ASC']],
         transaction
       })
-      if (!outlet) return { inactive: true }
+      // No outlet yet is fine; outlets that are all inactive are not.
+      if (!outlet && (await db.location.count({ where: { tenantId: id }, transaction }))) return { inactive: true }
 
       if (await db.user.findOne({ where: { userName }, paranoid: false, transaction })) {
         return { usernameTaken: true }
@@ -585,28 +589,16 @@ async function addOwner(req, res) {
         return { emailTaken: true }
       }
 
-      let roleId = null
-      const superAdminRole = await db.role.findOne({
-        where: { roleType: 'super_admin', store: null },
-        attributes: ['id'],
-        order: [['id', 'ASC']],
-        transaction
-      })
-      if (superAdminRole) roleId = superAdminRole.id
-
       const user = await db.user.create(
         {
-          roleType: 'super_admin',
-          roleId,
-          userType: 'admin',
+          ...(await ownerAccountFields(outlet?.id, transaction)),
           fullName,
           userName,
           password,
           email,
           phoneNumber: phone,
           employeeID: generateEmployeeId(),
-          status: 'active',
-          store: outlet.id
+          status: 'active'
         },
         { transaction }
       )
@@ -634,7 +626,7 @@ async function addOwner(req, res) {
         entityId: user.id,
         description: `add_owner: owner ${user.userName} of tenant ${tenant.code}`,
         tenantId: id,
-        storeId: outlet.id,
+        storeId: outlet?.id ?? null,
         previousState: null,
         newState: {
           ownerId: user.id,

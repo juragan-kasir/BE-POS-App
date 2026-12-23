@@ -1,6 +1,7 @@
 'use strict'
 
 const db = require('../../db/models')
+const { tenantOfStorelessOwner } = require('../../utils/ownerAccounts')
 const { bookingRoleOf, bookingPermissionsOf } = require('../../utils/bookingCapabilities')
 
 // Who is calling a /booking/* route (BOOKING-BA DR-BKG-01, -14): their booking
@@ -76,9 +77,12 @@ const findTenantOf = async (user) => {
 const resolveBookingActor = async (req) => {
   if (req.booking) return req.booking
   const user = req.user
-  const canonicalRole = bookingRoleOf(user)
+  // Before the first outlet an owner is still a store-less admin.
+  const newOwnerTenant = await tenantOfStorelessOwner(user)
+  const actor = newOwnerTenant ? { roleType: 'super_admin' } : user
+  const canonicalRole = bookingRoleOf(actor)
   if (!canonicalRole) throw new BookingError('FORBIDDEN', 'Akun ini tidak punya akses booking', 403)
-  const tenant = await findTenantOf(user)
+  const tenant = newOwnerTenant || (await findTenantOf(user))
   if (!tenant) throw new BookingError('FORBIDDEN', 'Akun ini belum terhubung ke usaha', 403)
   if (tenant.businessType !== 'booking') {
     throw new BookingError('NOT_BOOKING_STORE', 'Akun ini bukan milik usaha booking', 409, {
@@ -96,7 +100,7 @@ const resolveBookingActor = async (req) => {
     user,
     tenant,
     canonicalRole,
-    permissions: [...bookingPermissionsOf(user)],
+    permissions: [...bookingPermissionsOf(actor)],
     stores
   }
   return req.booking

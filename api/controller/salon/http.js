@@ -1,7 +1,6 @@
 'use strict'
 
 const { ZodError } = require('zod')
-const { hasSalonPermission } = require('../../../utils/salonCapabilities')
 const { SalonError, resolveSalonActor, resolveSalonStore } = require('../../service/salonContext')
 
 // One wrapper for every /salon/* handler, so each route states its permission
@@ -19,7 +18,7 @@ const salonRoute = ({ perm = null, store = false } = {}, handler) => async (req,
   try {
     if (!req.user) return fail(res, 401, 'UNAUTHENTICATED', 'Sesi berakhir, silakan masuk lagi')
     const salon = await resolveSalonActor(req)
-    if (perm && !hasSalonPermission(req.user, perm)) {
+    if (perm && ![perm].flat().some((p) => salon.permissions.includes(p))) {
       return fail(res, 403, 'FORBIDDEN', 'Kamu tidak punya akses untuk aksi ini', {
         required: Array.isArray(perm) ? perm : [perm]
       })

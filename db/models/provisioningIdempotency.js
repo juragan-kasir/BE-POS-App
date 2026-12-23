@@ -26,7 +26,7 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false
       },
       tenantId: { type: DataTypes.INTEGER, allowNull: false },
-      outletId: { type: DataTypes.INTEGER, allowNull: false },
+      outletId: { type: DataTypes.INTEGER, allowNull: true },
       ownerId: { type: DataTypes.INTEGER, allowNull: false }
     },
     {

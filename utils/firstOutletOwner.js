@@ -18,8 +18,7 @@ const db = require('../db/models')
 const { resolveAuthorizationContext } = require('./authContext')
 const { validateStoreAccess } = require('./storeValidation')
 const { requireRole } = require('./authorization')
-
-const isStorelessAdmin = (user) => user?.roleType === 'admin' && user.store == null
+const { isStorelessAdmin, bindOwners } = require('./ownerAccounts')
 
 // Server-derived context only (never body/JWT): the caller must be an
 // effective tenant_admin of exactly the active tenant, and not a platform actor.
@@ -66,17 +65,7 @@ const requireStoreCreator = (req, res, next) => {
 // Binds the owner to the outlet just created. Conditional on the account
 // still being store-less, so two concurrent first-outlet requests bind once.
 const bindFirstOutlet = async ({ userId, storeId, transaction } = {}) => {
-  const role = await db.role.findOne({
-    where: { roleType: 'super_admin', store: null },
-    order: [['id', 'ASC']],
-    attributes: ['id'],
-    transaction
-  })
-  const [count] = await db.user.update(
-    { store: storeId, roleType: 'super_admin', ...(role ? { roleId: role.id } : {}) },
-    { where: { id: userId, roleType: 'admin', store: null }, transaction }
-  )
-  return count === 1
+  return (await bindOwners([userId], storeId, transaction)) === 1
 }
 
 module.exports = { isStorelessAdmin, resolveFirstOutletOwner, requireStoreCreator, bindFirstOutlet }

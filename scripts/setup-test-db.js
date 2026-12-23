@@ -736,7 +736,9 @@ module.exports = async () => {
     // DR-34: adds tenant.plan + tenant.moduleOverrides (B38).
     '20261221000001-tenant-modules',
     // CON-9A: creates password_link (B39).
-    '20261223000001-owner-credential-link'
+    '20261223000001-owner-credential-link',
+    // Registering a tenant without an outlet (B40).
+    '20261224000001-provision-without-outlet'
   ]
   try {
     const { Sequelize } = require('sequelize')

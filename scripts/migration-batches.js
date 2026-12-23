@@ -510,6 +510,14 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20261223000001-owner-credential-link.js'],
     // An owner password reset also closes open links, so run B39 BEFORE the merge.
     openGates: []
+  }),
+  B40: deepFreeze({
+    id: 'B40',
+    title: 'provisioning_idempotency.outletId nullable (register a tenant without an outlet)',
+    expectedCount: 1,
+    migrations: ['20261224000001-provision-without-outlet.js'],
+    // Old code keeps working after it, so run B40 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -551,7 +559,8 @@ const BATCH_ORDER = Object.freeze([
   'B35',
   'B36',
   'B38',
-  'B39'
+  'B39',
+  'B40'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members
