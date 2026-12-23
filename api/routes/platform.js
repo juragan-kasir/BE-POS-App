@@ -24,6 +24,7 @@ router.use(authorization, authorizationContextMiddleware, requirePlatformAdmin)
 
 router.get('/availability', availabilityLimiter, controller.availability)
 router.get('/tenants', controller.listTenants)
+router.get('/owners', controller.listOwners)
 router.post('/tenants/provision', controller.provisionTenant)
 router.post('/tenants/:id/demo', controller.setDemo)
 // VC-01 G5/G6: detail, suspend/reactivate, owner password reset.
