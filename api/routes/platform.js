@@ -28,6 +28,8 @@ router.post('/tenants/provision', controller.provisionTenant)
 router.post('/tenants/:id/demo', controller.setDemo)
 // VC-01 G5/G6: detail, suspend/reactivate, owner password reset.
 router.get('/tenants/:id', controller.getTenant)
+// CON-1: links of the vertical apps, from the same source as provisioning.
+router.get('/apps', controller.listApps)
 // ENT-1 (DR-34): module catalogue and the modules a tenant owns.
 router.get('/modules', controller.moduleCatalog)
 router.get('/tenants/:id/modules', controller.getTenantModules)
