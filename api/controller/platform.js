@@ -183,23 +183,21 @@ async function summariesFor(rows) {
   })
 }
 
-async function listTenants(req, res) {
-  const page = positiveInt(req.query.page, 1)
-  const pageSize = Math.min(PAGE_SIZE_MAX, positiveInt(req.query.pageSize, PAGE_SIZE_DEFAULT))
-
+// The filters shared by the per-business and per-owner lists.
+async function tenantWhere(query) {
   const where = {}
-  const status = typeof req.query.status === 'string' ? req.query.status : ''
+  const status = typeof query.status === 'string' ? query.status : ''
   if (status === 'active' || status === 'suspended') where.status = status
-  const businessType = typeof req.query.businessType === 'string' ? req.query.businessType : ''
+  const businessType = typeof query.businessType === 'string' ? query.businessType : ''
   if (BUSINESS_TYPES.includes(businessType)) where.businessType = businessType
-  const isDemo = parseIsDemo(req.query.isDemo)
+  const isDemo = parseIsDemo(query.isDemo)
   if (isDemo !== undefined) where.isDemo = isDemo
   // DR-34: 'none' = tenants without a plan (every module on).
-  const plan = typeof req.query.plan === 'string' ? req.query.plan : ''
+  const plan = typeof query.plan === 'string' ? query.plan : ''
   if (PLANS.includes(plan)) where.plan = plan
   else if (plan === 'none') where.plan = null
 
-  const search = typeof req.query.search === 'string' ? req.query.search.trim() : ''
+  const search = typeof query.search === 'string' ? query.search.trim() : ''
   if (search) {
     const like = { [Op.iLike]: `%${search}%` }
     const ownerMatches = await db.user.findAll({
@@ -213,6 +211,13 @@ async function listTenants(req, res) {
       { ownerId: { [Op.in]: ownerMatches.map((row) => row.id) } }
     ]
   }
+  return where
+}
+
+async function listTenants(req, res) {
+  const page = positiveInt(req.query.page, 1)
+  const pageSize = Math.min(PAGE_SIZE_MAX, positiveInt(req.query.pageSize, PAGE_SIZE_DEFAULT))
+  const where = await tenantWhere(req.query)
 
   const { rows, count } = await db.tenant.findAndCountAll({
     where,
@@ -223,6 +228,57 @@ async function listTenants(req, res) {
 
   const items = await summariesFor(rows)
   return res.status(200).json({ items, page, pageSize, total: count })
+}
+
+// GET /platform/owners — same filters as /tenants, one item per owner, so an
+// owner's businesses are never split across pages. The filters pick which
+// businesses are listed; tenantCount and outletCount are the owner's full
+// totals. A tenant without an owner is an item of its own.
+async function listOwners(req, res) {
+  const page = positiveInt(req.query.page, 1)
+  const pageSize = Math.min(PAGE_SIZE_MAX, positiveInt(req.query.pageSize, PAGE_SIZE_DEFAULT))
+
+  const matches = await db.tenant.findAll({
+    where: await tenantWhere(req.query),
+    attributes: ['id', 'ownerId'],
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
+    raw: true
+  })
+  const groups = new Map()
+  for (const row of matches) {
+    const key = row.ownerId == null ? `tenant-${row.id}` : `owner-${row.ownerId}`
+    if (!groups.has(key)) groups.set(key, { key, ownerId: row.ownerId, ids: [] })
+    groups.get(key).ids.push(row.id)
+  }
+  const shown = [...groups.values()].slice((page - 1) * pageSize, page * pageSize)
+  const ownerIds = shown.map((g) => g.ownerId).filter((id) => id != null)
+
+  const [rows, owned] = await Promise.all([
+    db.tenant.findAll({ where: { id: { [Op.in]: shown.flatMap((g) => g.ids) } } }),
+    db.tenant.findAll({ where: { ownerId: { [Op.in]: ownerIds } }, attributes: ['id', 'ownerId'], raw: true })
+  ])
+  const outletCounts = countByTenant(
+    await db.location.findAll({
+      attributes: ['tenantId', [db.sequelize.fn('COUNT', db.sequelize.col('id')), 'count']],
+      where: { tenantId: { [Op.in]: [...rows, ...owned].map((t) => t.id) } },
+      group: ['tenantId'],
+      raw: true
+    })
+  )
+  const summaries = new Map((await summariesFor(rows)).map((t) => [t.id, t]))
+
+  const items = shown.map(({ key, ownerId, ids }) => {
+    const tenants = ids.map((id) => summaries.get(id)).filter(Boolean)
+    const allIds = ownerId == null ? ids : owned.filter((t) => t.ownerId === ownerId).map((t) => t.id)
+    return {
+      key,
+      owner: tenants[0]?.owner || null,
+      tenantCount: allIds.length,
+      outletCount: allIds.reduce((sum, id) => sum + (outletCounts.get(id) || 0), 0),
+      tenants
+    }
+  })
+  return res.status(200).json({ items, page, pageSize, total: groups.size, tenantTotal: matches.length })
 }
 
 // POST /platform/tenants/:id/demo  (DR-33, BR-ORG-008/012)
@@ -1113,6 +1169,7 @@ module.exports = {
   provisionTenant,
   availability,
   listTenants,
+  listOwners,
   setDemo,
   getTenant,
   updateTenant,
