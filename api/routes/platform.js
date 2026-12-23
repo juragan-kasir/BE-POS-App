@@ -25,6 +25,8 @@ router.use(authorization, authorizationContextMiddleware, requirePlatformAdmin)
 router.get('/availability', availabilityLimiter, controller.availability)
 router.get('/tenants', controller.listTenants)
 router.get('/owners', controller.listOwners)
+// VC-01 G4: cross-tenant audit trail + filters for the Console.
+router.get('/audit', controller.listAudit)
 router.post('/tenants/provision', controller.provisionTenant)
 router.post('/tenants/:id/demo', controller.setDemo)
 // VC-01 G5/G6: detail, suspend/reactivate, owner password reset.
