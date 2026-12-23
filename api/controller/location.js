@@ -50,6 +50,7 @@ const { page: pageOf, paginated } = require('../service/scopeVisibilityService')
 const { assertOperationalStoreTenant, resolveRequestedLifecycleStatus } = require('../validation/schemas')
 const { normalizeLaundrySettings, publicLaundrySettings, LAUNDRY_TENANT_SETTING_KEYS } = require('../service/laundryPricing')
 const bcrypt = require('bcrypt')
+const posOwnerPin = require('../service/posOwnerPin')
 const { bindFirstOutlet } = require('../../utils/firstOutletOwner')
 const { bindTenantOwners, isStorelessAdmin } = require('../../utils/ownerAccounts')
 
@@ -89,10 +90,15 @@ const hashOwnerPinIfPresent = async (rawSettings, existingSettings) => {
 // target-tenant candidate, validated against the resolved context below.
 // Responses that spread raw dataValues bypass the model getter; route them
 // through the public laundry view so the owner-PIN hash never leaves the API.
-const publicLocationValues = (values) =>
-  values && values.laundrySettings !== undefined
-    ? { ...values, laundrySettings: publicLaundrySettings(values.laundrySettings) }
-    : values
+// Salon and POS settings hold a PIN hash too.
+const publicLocationValues = (values) => {
+  if (!values) return values
+  const out = { ...values }
+  for (const key of ['laundrySettings', 'salonSettings', 'posSettings']) {
+    if (out[key] !== undefined) out[key] = publicLaundrySettings(out[key])
+  }
+  return out
+}
 
 const resolveStoreLifecycleContext = (req) =>
   resolveAuthorizationContext(db, { userId: req.user?.id })
@@ -404,6 +410,43 @@ exports.generateLocationId = async (req, res) => {
     return res
       .status(500)
       .json({ success: false, message: 'Internal server error' })
+  }
+}
+
+// GET/PUT /location/owner-pin — the PIN a cashier needs for a discount above
+// the limit. Only whether one is set is ever returned.
+const ownerPinOutlet = (req) => {
+  const id = Number(req.storeId)
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+exports.getOwnerPinStatus = async (req, res) => {
+  try {
+    const outlet = await Location.findByPk(ownerPinOutlet(req), { attributes: ['id', 'posSettings'] })
+    if (!outlet) return res.status(404).json({ success: false, message: 'Outlet tidak ditemukan' })
+    return res.status(200).json({ success: true, data: { hasOwnerPin: Boolean(outlet.posSettings?.hasOwnerPin) } })
+  } catch (error) {
+    console.error('Error:', error)
+    return res.status(500).json({ success: false, message: 'Internal server error' })
+  }
+}
+
+exports.setOwnerPin = async (req, res) => {
+  const { pin } = req.body
+  try {
+    const outlet = await db.sequelize.transaction(async (transaction) => {
+      const row = await Location.findByPk(ownerPinOutlet(req), { transaction, lock: transaction.LOCK.UPDATE })
+      if (!row) return null
+      if (pin === null) await posOwnerPin.clearOwnerPin(row, req.user?.id ?? null, transaction)
+      else await posOwnerPin.setOwnerPin(row, pin, req.user?.id ?? null, transaction)
+      return row
+    })
+    if (!outlet) return res.status(404).json({ success: false, message: 'Outlet tidak ditemukan' })
+    createAudit(req, 'update', 'location', outlet.id, pin === null ? 'Owner PIN removed' : 'Owner PIN set')
+    return res.status(200).json({ success: true, data: { hasOwnerPin: pin !== null } })
+  } catch (error) {
+    console.error('Error:', error)
+    return res.status(500).json({ success: false, message: 'Internal server error' })
   }
 }
 

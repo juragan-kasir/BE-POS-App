@@ -518,6 +518,14 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20261224000001-provision-without-outlet.js'],
     // Old code keeps working after it, so run B40 BEFORE the merge.
     openGates: []
+  }),
+  B41: deepFreeze({
+    id: 'B41',
+    title: 'location.posSettings (owner PIN of an F&B / Retail outlet)',
+    expectedCount: 1,
+    migrations: ['20261224000002-location-pos-settings.js'],
+    // The location model selects this column: run B41 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -560,7 +568,8 @@ const BATCH_ORDER = Object.freeze([
   'B36',
   'B38',
   'B39',
-  'B40'
+  'B40',
+  'B41'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

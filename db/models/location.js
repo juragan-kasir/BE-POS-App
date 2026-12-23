@@ -169,6 +169,15 @@ module.exports = (sequelize, DataTypes) => {
         get() {
           return publicLaundrySettingsView(this.getDataValue('salonSettings'))
         }
+      },
+      // F&B / Retail outlet settings (B41): { ownerPinHash }. Same public view;
+      // the PIN approves a cashier discount above the limit (service/posOwnerPin).
+      posSettings: {
+        type: DataTypes.JSONB,
+        allowNull: true,
+        get() {
+          return publicLaundrySettingsView(this.getDataValue('posSettings'))
+        }
       }
     },
     {

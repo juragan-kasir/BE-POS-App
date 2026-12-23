@@ -381,6 +381,8 @@ exports.addCustomerOrderItemsSchema = z.object({
   idempotencyKey: z.string().max(255).optional().nullable()
 })
 
+const ownerPinField = z.string().regex(/^\d{4,6}$/, 'PIN harus 4 sampai 6 angka')
+
 exports.createOrderSchema = z.object({
   store: strToNum().optional(),
   tableId: strToNum().optional().nullable(),
@@ -447,6 +449,9 @@ exports.createOrderSchema = z.object({
     .refine((v) => Number.isInteger(v) && v >= 0, {
       message: 'manualDiscount must be an integer >= 0'
     }),
+  // FL-13: the outlet's owner PIN, typed when a cashier's manualDiscount is
+  // above the limit. Verified, never stored.
+  ownerPin: ownerPinField.optional().nullable(),
   // DR-23 §M TOTAL_CHANGED: optional payable the client showed the customer
   // (e.g. its server quote's totalPrice). Comparison-only, never persisted:
   // a differing server payable is refused with 409 before any write.
@@ -916,6 +921,11 @@ const assertSellableProductAssignment = (productInput) => {
 }
 
 // ===================== Location =====================
+exports.setOwnerPinSchema = z.object({
+  store: strToNum().optional().nullable(),
+  pin: ownerPinField.nullable()
+})
+
 exports.createLocationSchema = z.object({
   name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Location name is required'),
   store: strToNum().optional().nullable(),

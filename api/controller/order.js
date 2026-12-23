@@ -19,6 +19,7 @@ const {
   auditCapabilityDenial,
   denialBody
 } = require('../../utils/financialCapabilities')
+const { verifyOwnerPin } = require('../service/posOwnerPin')
 const { emitItemStatusUpdate, emitNewOrder, emitOrderUpdate } = require('../service/socket')
 const batchService = require('../service/batchService')
 const { adjustMemberPoints, maybeUpgradeMemberTier, computeEarnedPoints, awardEarnedPointsOnce, reverseEarnedPoints, restoreRedeemedPoints } = require('../service/loyaltyService')
@@ -1432,7 +1433,8 @@ const priceCounterOrder = async ({
   promoCode,
   customerId,
   redeemedPoints,
-  manualDiscount = 0
+  manualDiscount = 0,
+  ownerPin = null
 }) => {
   const resolved = await resolveOrderDiscount({
     // A manual discount replaces every other order discount (voucher, promo
@@ -1472,9 +1474,26 @@ const priceCounterOrder = async ({
   })
 
   const refusal = manualDiscountRefusal(manualDiscount, final.totals.subTotal, user)
-  if (refusal) return { ok: false, ...refusal }
+  let approvedByOwnerPin = false
+  if (refusal) {
+    const withinSale = manualDiscount <= final.totals.subTotal
+    if (refusal.body.code !== 'MANUAL_DISCOUNT_LIMIT' || !ownerPin || !withinSale) {
+      return { ok: false, ...refusal }
+    }
+    try {
+      await verifyOwnerPin(store, ownerPin)
+      approvedByOwnerPin = true
+    } catch (error) {
+      if (!error.isOwnerPinError) throw error
+      return {
+        ok: false,
+        status: error.statusCode,
+        body: { error: error.message, code: error.code, ...error.details, maxAmount: refusal.body.maxAmount }
+      }
+    }
+  }
 
-  return { ok: true, discount, pricing, taxRate, serviceChargeRate, ...final }
+  return { ok: true, approvedByOwnerPin, discount, pricing, taxRate, serviceChargeRate, ...final }
 }
 
 // Which rule produced the order-level discount, in resolveOrderDiscount /
@@ -1495,7 +1514,7 @@ exports.quoteOrder = async (req, res) => {
   const scope = resolveCounterStore(req)
   if (!scope.store) return res.status(scope.status).json(scope.body)
 
-  const { items, discountId, promoCode, customerId, redeemedPoints, manualDiscount } = req.body
+  const { items, discountId, promoCode, customerId, redeemedPoints, manualDiscount, ownerPin } = req.body
   try {
     const priced = await priceCounterOrder({
       items,
@@ -1505,7 +1524,8 @@ exports.quoteOrder = async (req, res) => {
       promoCode,
       customerId,
       redeemedPoints,
-      manualDiscount
+      manualDiscount,
+      ownerPin
     })
     if (!priced.ok) return res.status(priced.status).json(priced.body)
 
@@ -1633,7 +1653,8 @@ exports.createOrder = async (req, res) => {
     changeAmount,
     referenceNumber,
     expectedTotal,
-    manualDiscount
+    manualDiscount,
+    ownerPin
   } = req.body
 
   // BA gap 005 (DR-23 §K): a counter sale is money-producing, so it needs
@@ -1682,7 +1703,8 @@ exports.createOrder = async (req, res) => {
       promoCode,
       customerId,
       redeemedPoints,
-      manualDiscount
+      manualDiscount,
+      ownerPin
     })
     if (!priced.ok) return res.status(priced.status).json(priced.body)
     const {
@@ -1946,6 +1968,15 @@ exports.createOrder = async (req, res) => {
         order.id,
         `Created order: ${orderNumber}`
       )
+      if (priced.approvedByOwnerPin) {
+        createAudit(
+          req,
+          'approve',
+          'order',
+          order.id,
+          `Diskon manual Rp ${manualDiscount} disetujui dengan PIN owner: ${orderNumber}`
+        )
+      }
       // Price override audit — transient, per-order, admin-only override
       const overriddenItems = items.filter((i) => i._priceOverridden)
       if (overriddenItems.length) {
