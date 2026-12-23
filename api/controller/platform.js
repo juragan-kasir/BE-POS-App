@@ -1161,6 +1161,106 @@ async function setTenantModules(req, res) {
   }
 }
 
+// GET /platform/audit?tenantId=&actor=&action=&from=&to=&page=&pageSize=
+// (VC-01 G4) — cross-tenant audit trail for the Console. Only rows attached
+// to an existing tenant are returned; internal audit payloads never leave
+// the server. Filters mirror the Console AuditPage contract.
+const parseAuditDate = (value) => {
+  if (typeof value !== 'string' || !value.trim()) return undefined
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+async function listAudit(req, res) {
+  const page = positiveInt(req.query.page, 1)
+  const pageSize = Math.min(PAGE_SIZE_MAX, positiveInt(req.query.pageSize, PAGE_SIZE_DEFAULT))
+  const where = {}
+
+  const rawTenantId = typeof req.query.tenantId === 'string' ? req.query.tenantId.trim() : ''
+  if (rawTenantId) {
+    const tenantId = positiveInt(rawTenantId, null)
+    if (!tenantId) {
+      return validationFailed(res, {
+        issues: [{ path: ['tenantId'], message: 'tenantId must be a positive integer' }]
+      })
+    }
+    where.tenantId = tenantId
+  }
+
+  const rawActorId = typeof req.query.actorId === 'string' ? req.query.actorId.trim() : ''
+  if (rawActorId) {
+    const actorId = positiveInt(rawActorId, null)
+    if (!actorId) {
+      return validationFailed(res, {
+        issues: [{ path: ['actorId'], message: 'actorId must be a positive integer' }]
+      })
+    }
+    where.userId = actorId
+  }
+
+  const actor = typeof req.query.actor === 'string' ? req.query.actor.trim() : ''
+  if (actor) where.userName = { [Op.iLike]: `%${actor}%` }
+
+  const action = typeof req.query.action === 'string' ? req.query.action.trim() : ''
+  if (action) where.action = action
+
+  const from = parseAuditDate(req.query.from)
+  const to = parseAuditDate(req.query.to)
+  if (from === null || to === null) {
+    return validationFailed(res, {
+      issues: [
+        ...(from === null ? [{ path: ['from'], message: 'from must be an ISO date' }] : []),
+        ...(to === null ? [{ path: ['to'], message: 'to must be an ISO date' }] : [])
+      ]
+    })
+  }
+  if (from || to) {
+    where.createdAt = {}
+    if (from) where.createdAt[Op.gte] = from
+    if (to) where.createdAt[Op.lte] = to
+  }
+
+  try {
+    const { rows, count } = await db.auditLog.findAndCountAll({
+      where,
+      include: [
+        {
+          model: db.tenant,
+          as: 'tenant',
+          attributes: ['id', 'code', 'name'],
+          required: true
+        }
+      ],
+      order: [
+        ['createdAt', 'DESC'],
+        ['id', 'DESC']
+      ],
+      limit: pageSize,
+      offset: (page - 1) * pageSize
+    })
+
+    const items = rows.map((row) => {
+      const audit = row.get({ plain: true })
+      const tenant = audit.tenant
+      return {
+        id: audit.id,
+        at: audit.createdAt,
+        actor: audit.userName || (audit.userId != null ? `user#${audit.userId}` : 'system'),
+        action: audit.action,
+        reason: audit.reason || null,
+        result: audit.result || 'SUCCESS',
+        tenantId: tenant.id,
+        tenantCode: tenant.code,
+        tenantName: tenant.name
+      }
+    })
+
+    return res.status(200).json({ items, page, pageSize, total: count })
+  } catch (err) {
+    return internalError(res, 'list platform audit', err)
+  }
+}
+
 module.exports = {
   listApps,
   moduleCatalog,
@@ -1180,5 +1280,6 @@ module.exports = {
   resetOwnerPassword,
   setOwnerPassword,
   createPasswordLink,
-  resetOwnerPin
+  resetOwnerPin,
+  listAudit
 }
