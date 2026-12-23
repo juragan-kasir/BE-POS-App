@@ -18,6 +18,9 @@ const CAPABILITY_ROLES = Object.freeze({
   // with a reason. It decides which record is true, so it is never granted
   // to a cashier.
   'order.reconcile': Object.freeze(['super_admin', 'admin']),
+  // FL-01/FL-13: a rupiah discount typed at the counter. A cashier may give up
+  // to MANUAL_DISCOUNT_CASHIER_PERCENT of the subtotal; above it needs this.
+  'discount.manual_unlimited': Object.freeze(['super_admin', 'admin']),
   'refund.request': Object.freeze(['super_admin', 'admin', 'kasir']),
   'refund.approve': Object.freeze(['super_admin', 'admin'])
 })

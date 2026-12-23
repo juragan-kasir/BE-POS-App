@@ -1202,7 +1202,8 @@ const calculateFinalTotals = async ({
   appliedDiscountMeta,
   pointDiscountAmount,
   taxRate,
-  serviceChargeRate
+  serviceChargeRate,
+  isManual = false
 }) => {
   let rawSubTotal = 0
   items.forEach((item) => {
@@ -1225,7 +1226,7 @@ const calculateFinalTotals = async ({
   let appliedCampaignId = null
 
   // Use campaign discount if no manual discount applied and campaign gives a better deal
-  if (!appliedDiscountId && campaignWithSubtotal.discountAmount > 0) {
+  if (!appliedDiscountId && !isManual && campaignWithSubtotal.discountAmount > 0) {
     promoDiscountAmount = campaignWithSubtotal.discountAmount
     appliedCampaignId = campaignWithSubtotal.campaignId
     totals = calculateOrderTotals(items, 0, 'none', taxRate, serviceChargeRate)
@@ -1391,6 +1392,38 @@ const pricingRefusal = (pricing) => {
   }
 }
 
+// FL-01 / FL-13: the share of the subtotal a cashier may give away by hand.
+// Whoever holds discount.manual_unlimited (owner, admin) is not limited.
+const MANUAL_DISCOUNT_CASHIER_PERCENT = 10
+
+// Refusal for a manual discount the seller may not give, or null.
+const manualDiscountRefusal = (manualDiscount, subTotal, user) => {
+  if (manualDiscount <= 0) return null
+  const unlimited = hasCapability(user, 'discount.manual_unlimited')
+  const maxAmount = unlimited
+    ? subTotal
+    : Math.floor((subTotal * MANUAL_DISCOUNT_CASHIER_PERCENT) / 100)
+  if (manualDiscount <= maxAmount) return null
+  return unlimited
+    ? {
+        status: 422,
+        body: {
+          error: 'Diskon melebihi total belanja',
+          code: 'MANUAL_DISCOUNT_EXCEEDS_SUBTOTAL',
+          maxAmount
+        }
+      }
+    : {
+        status: 403,
+        body: {
+          error: `Diskon kasir maksimal ${MANUAL_DISCOUNT_CASHIER_PERCENT}% dari belanja. Minta owner atau admin untuk diskon lebih besar`,
+          code: 'MANUAL_DISCOUNT_LIMIT',
+          maxAmount,
+          maxPercent: MANUAL_DISCOUNT_CASHIER_PERCENT
+        }
+      }
+}
+
 const priceCounterOrder = async ({
   items,
   store,
@@ -1398,15 +1431,22 @@ const priceCounterOrder = async ({
   discountId,
   promoCode,
   customerId,
-  redeemedPoints
+  redeemedPoints,
+  manualDiscount = 0
 }) => {
-  const discount = await resolveOrderDiscount({
-    discountId,
-    promoCode,
+  const resolved = await resolveOrderDiscount({
+    // A manual discount replaces every other order discount (voucher, promo
+    // campaign, member tier); it is never stacked. Points stay on top.
+    discountId: manualDiscount > 0 ? null : discountId,
+    promoCode: manualDiscount > 0 ? null : promoCode,
     customerId,
     redeemedPoints,
     store
   })
+  const discount =
+    manualDiscount > 0
+      ? { ...resolved, discountValue: manualDiscount, discountType: 'nominal', isManual: true }
+      : resolved
 
   const pricing = await loadAndPriceOrderItems(items, store, user)
   if (!pricing.ok) return { ok: false, ...pricingRefusal(pricing) }
@@ -1427,16 +1467,21 @@ const priceCounterOrder = async ({
     appliedDiscountMeta: discount.appliedDiscountMeta,
     pointDiscountAmount: discount.pointDiscountAmount,
     taxRate,
-    serviceChargeRate
+    serviceChargeRate,
+    isManual: discount.isManual
   })
+
+  const refusal = manualDiscountRefusal(manualDiscount, final.totals.subTotal, user)
+  if (refusal) return { ok: false, ...refusal }
 
   return { ok: true, discount, pricing, taxRate, serviceChargeRate, ...final }
 }
 
 // Which rule produced the order-level discount, in resolveOrderDiscount /
-// calculateFinalTotals precedence: explicit discount or promo code, else a
+// calculateFinalTotals precedence: manual discount, else explicit discount or promo code, else a
 // promo campaign, else the member's tier.
 const discountSourceOf = (priced) => {
+  if (priced.discount.isManual) return 'manual'
   if (priced.discount.appliedDiscountId) return 'discount'
   if (priced.appliedCampaignId) return 'campaign'
   if (Number(priced.discount.discountValue) > 0) return 'tier'
@@ -1450,7 +1495,7 @@ exports.quoteOrder = async (req, res) => {
   const scope = resolveCounterStore(req)
   if (!scope.store) return res.status(scope.status).json(scope.body)
 
-  const { items, discountId, promoCode, customerId, redeemedPoints } = req.body
+  const { items, discountId, promoCode, customerId, redeemedPoints, manualDiscount } = req.body
   try {
     const priced = await priceCounterOrder({
       items,
@@ -1459,7 +1504,8 @@ exports.quoteOrder = async (req, res) => {
       discountId,
       promoCode,
       customerId,
-      redeemedPoints
+      redeemedPoints,
+      manualDiscount
     })
     if (!priced.ok) return res.status(priced.status).json(priced.body)
 
@@ -1586,7 +1632,8 @@ exports.createOrder = async (req, res) => {
     cashAmount,
     changeAmount,
     referenceNumber,
-    expectedTotal
+    expectedTotal,
+    manualDiscount
   } = req.body
 
   // BA gap 005 (DR-23 §K): a counter sale is money-producing, so it needs
@@ -1634,7 +1681,8 @@ exports.createOrder = async (req, res) => {
       discountId,
       promoCode,
       customerId,
-      redeemedPoints
+      redeemedPoints,
+      manualDiscount
     })
     if (!priced.ok) return res.status(priced.status).json(priced.body)
     const {

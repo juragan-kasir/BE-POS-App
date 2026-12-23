@@ -204,6 +204,12 @@ const counterOrderMismatches = (
     else if (hadDiscount !== null && codeOrNull(body.promoCode) === null) fields.push('discountId')
   }
 
+  // Manual discount (FL-01): persisted as a nominal discount without an id —
+  // the only path that writes that combination.
+  const hadManual =
+    order.discountType === 'nominal' && hadDiscount === null ? intOrZero(order.discountValue) : 0
+  if (intOrZero(body.manualDiscount) !== hadManual) fields.push('manualDiscount')
+
   // Tax mode (DR-24 D-01): the cashier tax toggle is removed, so a body
   // that still carries useTax is ignored — pricing always uses the resolved
   // outlet rate. The only tax mismatch left is the provable legacy waiver:
