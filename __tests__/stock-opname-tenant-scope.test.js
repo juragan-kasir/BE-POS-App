@@ -154,3 +154,14 @@ describe('a missing physical count is never read as 0', () => {
     expect(await stockOf('A')).toEqual(counted('A', 6))
   })
 })
+
+test('the list says who made and who last changed a count', async () => {
+  const id = (await create([{ productId: String(biz.A.product.id), stokFisikJumlah: 5 }])).body.data.id
+  expect((await complete(id)).status).toBe(200)
+  expect(await stockOf('A')).toEqual(counted('A', 5))
+  const r = await auth(request(app).get('/stock-opname/get-all')).query({ location: biz.A.store.id, limit: 100 })
+  expect(r.status).toBe(200)
+  const row = r.body.data.find((o) => o.id === id)
+  expect(row.createdByUser).toMatchObject({ id: biz.A.userId, fullName: 'A' })
+  expect(row.modifiedByUser).toMatchObject({ id: biz.A.userId, fullName: 'A' })
+})

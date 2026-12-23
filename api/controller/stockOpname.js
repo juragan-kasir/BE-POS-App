@@ -298,6 +298,8 @@ const stockOpnameController = {
             selisihJumlah: item.selisihJumlah,
             keterangan: item.keterangan
           })),
+          createdByUser: opname.dataValues?.createdByUser || null,
+          modifiedByUser: opname.dataValues?.modifiedByUser || null,
           createdAt: opname.createdAt,
           updatedAt: opname.updatedAt
         }
