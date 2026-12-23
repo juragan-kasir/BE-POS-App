@@ -437,6 +437,16 @@ exports.createOrderSchema = z.object({
   // create body shape), but it is no longer read — pricing always uses the
   // resolved outlet PPN rate (DR-17).
   useTax: z.boolean().optional().default(true),
+  // FL-01: rupiah discount typed by the cashier (counter sale and quote).
+  // Separate from the legacy discountType/discountValue, which are never read.
+  // The limit depends on who sells (priceCounterOrder).
+  manualDiscount: z
+    .any()
+    .optional()
+    .transform((v) => (v === undefined || v === null || v === '' ? 0 : Number(v)))
+    .refine((v) => Number.isInteger(v) && v >= 0, {
+      message: 'manualDiscount must be an integer >= 0'
+    }),
   // DR-23 §M TOTAL_CHANGED: optional payable the client showed the customer
   // (e.g. its server quote's totalPrice). Comparison-only, never persisted:
   // a differing server payable is refused with 409 before any write.
