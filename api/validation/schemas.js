@@ -1783,11 +1783,13 @@ exports.decideVarianceSchema = z.object({
 })
 
 // ===================== BOM =====================
+// Counted in the product's own sold unit: 10 portions, or 20 liters of a
+// drink sold per ml = 20000. Up to one million (1.000 liters in ml).
 const bomYield = z.coerce
   .number()
   .int('Recipe yield must be a whole number of portions')
   .min(1, 'Recipe yield must be at least 1 portion')
-  .max(10000, 'Recipe yield must be at most 10000 portions')
+  .max(1000000, 'Recipe yield must be at most 1000000')
 exports.createBomSchema = z.object({
   productId: strToNum(),
   name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).optional().default(''),
@@ -1795,7 +1797,7 @@ exports.createBomSchema = z.object({
   // Only an 'active' recipe deducts at sale; 'draft'/'inactive' never do.
   // An unknown value (a typo) is refused instead of silently disabling it.
   status: statusEnumBase.optional().default('active'),
-  // Recipe yield: portions the lines make (bom_header.totalQty).
+  // Recipe yield: sold units the lines make (bom_header.totalQty).
   totalQty: bomYield.optional(),
   createdBy: strToNum().optional(),
   lines: z

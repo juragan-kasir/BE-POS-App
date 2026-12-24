@@ -341,3 +341,63 @@ describe('costing endpoint scope', () => {
     expect((await request(app).get('/bom/costing/999999999').set(as())).status).toBe(404)
   })
 })
+
+// Client note 2026-12-25 (Jahe Merah): 1 kg of ginger is cooked into 10–20
+// liters and sold per ml, so the yield is counted in the product's own unit.
+describe('a recipe measured in ml', () => {
+  let product
+  let ginger
+
+  beforeAll(async () => {
+    ginger = await makeIngredient('Jahe', { unit: 'kg', baseUnit: 'gram', conversionFactor: 1000, costPrice: 25000 })
+    product = await makeProduct('Jahe Merah', 50)
+    await product.update({ unit: 'ml' })
+  })
+
+  test('20 liters (20.000 ml) from 2 kg is accepted and costs Rp2,50 per ml', async () => {
+    const res = await addBom(product, [[ginger, 2000]], 20000)
+    expect(res.status).toBe(201)
+    const data = await costingOf(product)
+    expect(data.unit).toBe('ml')
+    expect(data.recipes[0]).toMatchObject({ yieldQty: 20000, recipeTotalCost: 50000, hppPerPortion: 2.5, marginPercent: 95 })
+    // The stored snapshot keeps the cents too (it used to round to Rp3).
+    await product.reload()
+    expect(Number(product.hppPerPorsi)).toBe(2.5)
+    expect(Number(product.foodCostPersen)).toBe(5)
+  })
+
+  test('the costing lists every ingredient with its quantity and cost', async () => {
+    const [recipe] = (await costingOf(product)).recipes
+    expect(recipe.lines).toEqual([
+      { ingredientId: ginger.id, name: ginger.name, qty: 2000, unit: 'gram', unitCost: 25, cost: 50000 }
+    ])
+  })
+
+  test('selling 250 ml uses 25 gram of ginger', async () => {
+    const before = Number((await ginger.reload()).stock)
+    const res = await sell([{ product: product.id, quantity: 250, price: 50 }])
+    expect([200, 201]).toContain(res.status)
+    expect(before - Number((await ginger.reload()).stock)).toBe(25)
+  })
+
+  test('a recipe without a purchase price lists the line with an unknown cost', async () => {
+    const water = await makeIngredient('Air', { unit: 'liter', baseUnit: 'ml', conversionFactor: 1000, costPrice: 0 })
+    const other = await makeProduct('Wedang', 50)
+    expect((await addBom(other, [[water, 500]], 500)).status).toBe(201)
+    expect((await costingOf(other)).recipes[0].lines[0]).toMatchObject({ name: water.name, unitCost: null, cost: null })
+  })
+
+  test('the recipe list and detail carry the unit the product is sold in', async () => {
+    const bom = await db.bom_header.findOne({ where: { productId: product.id } })
+    const detail = await request(app).get(`/bom/get-by-id/${bom.id}`).set(as())
+    expect(detail.body.data.productData.unit).toBe('ml')
+    const list = await request(app).get(`/bom/get-all?search=${encodeURIComponent(product.nameProduct)}`).set(as())
+    expect(list.body.data[0].productData.unit).toBe('ml')
+  })
+
+  test('a yield above one million is refused', async () => {
+    const bom = await db.bom_header.findOne({ where: { productId: product.id } })
+    const res = await request(app).put(`/bom/edit/${bom.id}`).set(as()).send({ totalQty: 1000001 })
+    expect(res.status).toBe(400)
+  })
+})
