@@ -37,6 +37,7 @@ const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
 const { validate } = require('../middleware/validate')
+const { createUserEndpointLimiter } = require('../../utils/rateLimiters')
 const { loginSchema, registerSchema, changePasswordSchema } = require('../validation/schemas')
 
 const fs = require('fs')
@@ -153,9 +154,19 @@ const passwordLinkLimiter = rateLimit({
 router.post('/password-link/consume', passwordLinkLimiter, consumePasswordLink)
 
 // CON-2 (G7) — authenticated password change (clears mustChangePassword).
+const changePasswordLimiter = createUserEndpointLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: {
+    success: false,
+    code: 'RATE_LIMITED',
+    message: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.'
+  }
+})
 router.post(
   '/change-password',
   authorization,
+  changePasswordLimiter,
   validate(changePasswordSchema),
   authController.changePassword
 )

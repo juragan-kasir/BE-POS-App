@@ -831,6 +831,7 @@ exports.changePassword = async (req, res) => {
       if (!current) return { missing: true }
       const valid = await bcrypt.compare(String(currentPassword || ''), current.password || '')
       if (!valid) return { wrongCurrent: true }
+      if (newPassword === currentPassword) return { unchanged: true }
       const otherSessions = await db.authorizationContextSession.findAll({
         where: { userId, revokedAt: null, sessionId: { [Op.ne]: sessionId } },
         attributes: ['sessionId'],
@@ -860,10 +861,18 @@ exports.changePassword = async (req, res) => {
       return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'User tidak ditemukan' })
     }
     if (outcome.wrongCurrent) {
-      return res.status(401).json({
+      // Not 401: every app reads that as "session gone" and signs the user out.
+      return res.status(400).json({
         success: false,
         code: 'INVALID_PASSWORD',
         message: 'Password saat ini salah'
+      })
+    }
+    if (outcome.unchanged) {
+      return res.status(400).json({
+        success: false,
+        code: 'VALIDATION_FAILED',
+        message: 'Password baru harus berbeda dari password saat ini'
       })
     }
     for (const id of outcome.otherSessionIds) disconnectSession(id)

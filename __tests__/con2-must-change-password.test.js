@@ -145,11 +145,31 @@ test('change-password validation: wrong current password, short or username pass
   const call = (body) =>
     request(app).post('/auth/change-password').set('Authorization', `Bearer ${first.body.token}`).send(body)
 
-  expect((await call({ currentPassword: 'salah-password', newPassword: NEW_PASSWORD })).status).toBe(401)
+  // 401 means "session gone" to every app and would sign the owner out.
+  const wrong = await call({ currentPassword: 'salah-password', newPassword: NEW_PASSWORD })
+  expect(wrong.status).toBe(400)
+  expect(wrong.body.code).toBe('INVALID_PASSWORD')
+  const same = await call({ currentPassword: p.credentials.password, newPassword: p.credentials.password })
+  expect(same.status).toBe(400)
+  expect(same.body.message).toBe('Password baru harus berbeda dari password saat ini')
   expect((await call({ currentPassword: p.credentials.password, newPassword: 'pendek' })).status).toBe(400)
   expect((await call({ currentPassword: p.credentials.password, newPassword: p.owner.userName })).status).toBe(400)
   expect((await request(app).post('/auth/change-password').send({ currentPassword: p.credentials.password, newPassword: NEW_PASSWORD })).status).toBe(401)
   expect((await db.user.findByPk(p.owner.id)).mustChangePassword).toBe(true)
+})
+
+test('guessing the current password is limited per account', async () => {
+  const p = await provision()
+  const { body } = await login(p.owner.userName, p.credentials.password)
+  const guess = () =>
+    request(app)
+      .post('/auth/change-password')
+      .set('Authorization', `Bearer ${body.token}`)
+      .send({ currentPassword: 'salah-password', newPassword: NEW_PASSWORD })
+  for (let i = 0; i < 10; i++) expect((await guess()).status).toBe(400)
+  const blocked = await guess()
+  expect(blocked.status).toBe(429)
+  expect(blocked.body.code).toBe('RATE_LIMITED')
 })
 
 test('random platform reset sets mustChangePassword; admin-set (CON-9B) and one-time link do not', async () => {
