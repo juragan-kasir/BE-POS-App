@@ -4,9 +4,10 @@ const db = require('../../db/models')
 const { isDemoExpired, demoExpiredBody } = require('../../utils/demoExpiry')
 const { moduleDisabledBody, outletHasModule } = require('../../utils/moduleGate')
 
-// DR-33 (BR-ORG-011): customer QR ordering (/order/customer-*, BISA) for an
-// outlet of an expired demo tenant is refused with 403 DEMO_EXPIRED. The
-// outlet comes from ?store= / body.store, or from the QR order's public
+// DR-33 (BR-ORG-011) and G-15: customer QR ordering (/order/customer-*, BISA)
+// for an outlet of an expired demo tenant is refused with 403 DEMO_EXPIRED, and
+// of a suspended or deleted tenant with 403 OUTLET_CLOSED: nobody can log in
+// there to cook the order. The outlet comes from ?store= / body.store, or from the QR order's public
 // token. An outlet that cannot be resolved here is left to the handler,
 // which validates it anyway.
 
@@ -36,7 +37,7 @@ const tenantOfRequest = async (req, attributes) => {
   if (!storeId) return null
   const location = await db.location.findByPk(storeId, { attributes: ['id', 'tenantId'] })
   if (!location || location.tenantId == null) return null
-  return db.tenant.findByPk(location.tenantId, { attributes })
+  return db.tenant.findByPk(location.tenantId, { attributes, paranoid: false })
 }
 
 // DR-34: a customer cannot order by QR or call a waiter at an outlet whose
@@ -53,9 +54,12 @@ async function refuseDisabledQr(req, res, next) {
   }
 }
 
-async function refuseExpiredDemoStore(req, res, next) {
+async function refuseClosedTenantStore(req, res, next) {
   try {
-    const tenant = await tenantOfRequest(req, ['id', 'isDemo', 'demoExpiresAt'])
+    const tenant = await tenantOfRequest(req, ['id', 'status', 'deletedAt', 'isDemo', 'demoExpiresAt'])
+    if (tenant && (tenant.deletedAt != null || tenant.status !== 'active')) {
+      return res.status(403).json({ message: OUTLET_CLOSED_MESSAGE, code: 'OUTLET_CLOSED' })
+    }
     if (isDemoExpired(tenant)) {
       return res.status(403).json(demoExpiredBody(tenant.demoExpiresAt, OUTLET_CLOSED_MESSAGE))
     }
@@ -65,4 +69,4 @@ async function refuseExpiredDemoStore(req, res, next) {
   }
 }
 
-module.exports = { refuseExpiredDemoStore, refuseDisabledQr, OUTLET_CLOSED_MESSAGE }
+module.exports = { refuseClosedTenantStore, refuseDisabledQr, OUTLET_CLOSED_MESSAGE }

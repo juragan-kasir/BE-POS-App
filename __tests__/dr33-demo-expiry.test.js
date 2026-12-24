@@ -219,6 +219,29 @@ test('a suspended tenant keeps the generic 403 (G-15), never DEMO_EXPIRED', asyn
   expect(ctx.body.code).toBeUndefined()
 })
 
+test('customer QR ordering stops while the tenant is suspended, and returns with it', async () => {
+  const res = track(await provision({ isDemo: false }))
+  const store = res.body.outlet.id
+  const setStatus = (status) => db.tenant.update({ status }, { where: { id: res.body.tenant.id } })
+  const menu = () => request(app).get(`/order/customer-menu?store=${store}`)
+  expect((await menu()).status).toBe(200)
+
+  await setStatus('suspended')
+  const refused = [
+    await menu(),
+    await request(app).post('/order/customer-create').send({ store, items: [] }),
+    await request(app).post('/order/customer-quote').send({ store, items: [] }),
+    await request(app).post('/waiter-request/customer-create').send({ store, tableNumber: '1' })
+  ]
+  for (const r of refused) {
+    expect(r.status).toBe(403)
+    expect(r.body).toEqual({ message: 'Outlet sedang tidak menerima pesanan', code: 'OUTLET_CLOSED' })
+  }
+
+  await setStatus('active')
+  expect((await menu()).status).toBe(200)
+})
+
 test('a demo tenant without an end date never expires', async () => {
   const res = track(await provision({ isDemo: true }))
   const row = await db.tenant.findByPk(res.body.tenant.id)
