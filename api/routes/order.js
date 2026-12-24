@@ -7,7 +7,7 @@ const authorization = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
 const { requireCapability } = require('../../utils/financialCapabilities')
 const { validate } = require('../middleware/validate')
-const { refuseExpiredDemoStore, refuseDisabledQr } = require('../middleware/demoStoreGate')
+const { refuseClosedTenantStore, refuseDisabledQr } = require('../middleware/demoStoreGate')
 const {
   createOrderSchema,
   updateOrderStatusSchema,
@@ -165,7 +165,8 @@ router.put(
   orderController.updateOrderItemStatus
 )
 // Customer-facing (no auth)
-// DR-33: an outlet of an expired demo tenant takes no customer orders.
+// DR-33 / G-15: an outlet of an expired demo or suspended tenant takes no
+// customer orders.
 router.use(
   [
     '/customer-table',
@@ -177,9 +178,9 @@ router.use(
     '/customer-reviews',
     '/customer-review'
   ],
-  refuseExpiredDemoStore
+  refuseClosedTenantStore
 )
-router.use('/customer-order/:token', refuseExpiredDemoStore)
+router.use('/customer-order/:token', refuseClosedTenantStore)
 router.use(['/customer-menu', '/customer-create', '/customer-quote', '/customer-order/:token/items'], refuseDisabledQr)
 router.get('/customer-table', orderController.getCustomerTable)
 router.get('/customer-menu', orderController.getCustomerMenu)
