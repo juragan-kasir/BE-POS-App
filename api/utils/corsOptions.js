@@ -18,6 +18,8 @@ const allowedOrigins = (
     // Bakery app (FE-BAKERY-App) and Platform Admin console (FE-PLATFORM-ADMIN-App)
     'https://fe-bakery-app.vercel.app',
     'https://fe-platform-admin-app.vercel.app',
+    // Booking app (FE-BOOKING-App)
+    'https://fe-booking-app-three.vercel.app',
     // Local Development Admin Website
     'http://localhost:3000',
     'http://localhost:3001',

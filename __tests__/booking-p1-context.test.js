@@ -123,7 +123,7 @@ describe('GET /booking/context', () => {
       id: String(provisioned.body.tenant.id),
       name: 'Usaha booking',
       profile: 'mixed',
-      settings: { dpPercentDefault: 30, cancelCutoffHours: 72, currency: 'IDR' }
+      settings: { dpPercentDefault: 30, cancelCutoffHours: 72, holdHours: 24, currency: 'IDR' }
     })
     expect(res.body.permissions).toEqual([...BOOKING_PERMISSIONS])
     expect(res.body.stores).toEqual([

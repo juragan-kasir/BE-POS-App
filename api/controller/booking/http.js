@@ -1,6 +1,7 @@
 'use strict'
 
 const { ZodError } = require('zod')
+const { RuleError } = require('../../service/bookingRules')
 const { BookingError, resolveBookingActor, resolveBookingStore } = require('../../service/bookingContext')
 
 // One wrapper for every /booking/* handler (pattern of controller/salon/http.js):
@@ -42,9 +43,11 @@ const bookingRoute = ({ perm = null, store = false } = {}, handler) => async (re
     }
     return res.status(200).json(result ?? { ok: true })
   } catch (err) {
-    if (err instanceof BookingError) return fail(res, err.status, err.code, err.message, err.details)
+    if (err instanceof BookingError || err instanceof RuleError) return fail(res, err.status, err.code, err.message, err.details)
     if (err instanceof ZodError) {
-      return fail(res, 400, 'VALIDATION_FAILED', 'Data tidak valid', {
+      // Our own messages are Indonesian; zod's defaults are not for end users.
+      const own = err.issues.find((i) => i.code === 'custom')?.message
+      return fail(res, 400, 'VALIDATION_FAILED', own || 'Data tidak valid', {
         issues: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message }))
       })
     }

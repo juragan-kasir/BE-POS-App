@@ -195,9 +195,9 @@ const CATALOG = {
       menu('/me', 'Saya (staf)')
     ],
     modules: [
-      mod('crm', 'Pelanggan', ALL, [menu('/customers', 'Pelanggan')]),
-      mod('booking.resources', 'Sumber daya & tim', MEDIUM_UP, [menu('/resources', 'Sumber daya')]),
-      mod('reports', 'Laporan', MEDIUM_UP, [menu('/reports', 'Laporan')])
+      mod('crm', 'Pelanggan', ALL, [menu('/customers', 'Pelanggan')], { api: ['/booking/customers'], sharedReads: ['/booking/customers'] }),
+      mod('booking.resources', 'Sumber daya & tim', MEDIUM_UP, [menu('/resources', 'Sumber daya')], { api: ['/booking/resources'], sharedReads: ['/booking/resources'] }),
+      mod('reports', 'Laporan', MEDIUM_UP, [menu('/reports', 'Laporan')], { api: ['/booking/reports'] })
     ]
   }
 }
