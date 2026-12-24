@@ -74,7 +74,7 @@ const csrfOriginRejected = (req, source) =>
 const SESSION_INVALID = { message: 'Session revoked or expired', code: 'SESSION_INVALID' }
 
 // Account columns legacy authorization reads; hydrated into req.user.
-const ACCOUNT_ATTRIBUTES = ['id', 'userName', 'fullName', 'roleType', 'roleId', 'store', 'status', 'disabledAt', 'deletedAt']
+const ACCOUNT_ATTRIBUTES = ['id', 'userName', 'fullName', 'roleType', 'roleId', 'store', 'status', 'disabledAt', 'deletedAt', 'mustChangePassword']
 
 // G-15: a suspended (or soft-deleted) tenant authorizes nothing — including
 // through the legacy routes that only run `authorization` and never resolve a
@@ -261,6 +261,7 @@ const authenticateCredential = async (token) => {
       status: account.status,
       disabledAt: account.disabledAt,
       deletedAt: account.deletedAt,
+      mustChangePassword: Boolean(account.mustChangePassword),
       sessionId
     }
   }

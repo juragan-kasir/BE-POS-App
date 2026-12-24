@@ -89,6 +89,13 @@ module.exports = (sequelize, DataTypes) => {
         type: DataTypes.STRING(20),
         defaultValue: 'active'
       },
+      // CON-2 (G7): a server-generated password must be changed on first
+      // login. Cleared by POST /auth/change-password.
+      mustChangePassword: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false
+      },
       // P1-3: authoritative account-disablement state, separate from the
       // presence/session `status` above. NULL = enabled; non-NULL (timestamp
       // of disablement) = disabled and barred from authentication. Legacy

@@ -11,6 +11,7 @@ exports.getContext = bookingRoute({}, async ({ user, booking }) => ({
     id: String(user.id),
     name: user.fullName || user.userName,
     username: user.userName,
+    mustChangePassword: Boolean(user.mustChangePassword),
     role: booking.canonicalRole,
     storeIds: booking.stores.map((s) => String(s.id))
   },

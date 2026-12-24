@@ -42,6 +42,7 @@ async function consumePasswordLink(req, res) {
       if (newPassword.trim().toLowerCase() === String(user.userName).toLowerCase()) return { sameAsUserName: true }
 
       user.password = newPassword
+      user.mustChangePassword = false
       user.resetToken = null
       user.resetTokenExpires = null
       await user.save({ transaction })

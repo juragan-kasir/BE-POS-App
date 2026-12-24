@@ -56,6 +56,8 @@ exports.getContext = async (req, res) => {
         permissions: ctx.permissions,
         // DR-34: modules the tenant owns; null = no tenant, nothing restricted.
         modules: await modulesFor(db, req.user, ctx.activeTenantId ?? session?.activeTenantId),
+        // CON-2 (G7): first-login password change.
+        mustChangePassword: Boolean(req.user?.mustChangePassword),
         assignedStoreIds: ctx.assignedStoreIds,
         isPlatformAdmin: ctx.isPlatformAdmin,
         // 'all' (platform), 'own' (a client's super admin: its own tenants

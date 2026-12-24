@@ -114,7 +114,7 @@ const invalidTransition = (from, to, message = 'Perubahan status tidak valid') =
 
 exports.getContext = bakeryRoute({}, async ({ user, bakery }) => ({
   tenant: publicTenant(bakery.tenant),
-  user: { id: String(user.id), name: user.fullName || user.userName, email: user.email || null },
+  user: { id: String(user.id), name: user.fullName || user.userName, email: user.email || null, mustChangePassword: Boolean(user.mustChangePassword) },
   canonicalRole: bakery.canonicalRole,
   permissions: bakery.permissions,
   modules: effectiveModules(bakery.tenant),

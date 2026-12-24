@@ -16,7 +16,8 @@ exports.getContext = salonRoute({}, async ({ user, salon }) => {
     user: {
       id: String(user.id),
       name: user.fullName || user.userName,
-      username: user.userName
+      username: user.userName,
+      mustChangePassword: Boolean(user.mustChangePassword)
     },
     tenant: publicTenant(salon.tenant),
     canonicalRole: salon.canonicalRole,

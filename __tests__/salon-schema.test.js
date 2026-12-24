@@ -147,7 +147,7 @@ describe('GET /salon/context', () => {
       businessType: 'salon',
       settings: { salonProfile: 'barbershop', slotStepMin: 15, depositDefault: 0, pointsPer: 10000 }
     })
-    expect(res.body.user).toEqual({ id: String(users.owner.id), name: 'Salon owner', username: users.owner.userName })
+    expect(res.body.user).toEqual({ id: String(users.owner.id), name: 'Salon owner', username: users.owner.userName, mustChangePassword: false })
     expect(res.body.staffUserId).toBe(String(users.owner.id))
     expect(res.body.onboardingRequired).toBe(false)
   })

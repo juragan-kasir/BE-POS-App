@@ -8,7 +8,8 @@ const { setSessionCookie, clearSessionCookie } = require('../../utils/sessionCoo
 const {
   createContextSession,
   revokeContextSession,
-  revokeAllUserSessions
+  revokeAllUserSessions,
+  revokeOtherUserSessions
 } = require('../../utils/authorizationContextMiddleware')
 const { disconnectSession, disconnectUser } = require('../service/socket')
 const bcrypt = require('bcrypt')
@@ -801,6 +802,79 @@ exports.login = async (req, res) => {
   }
 }
 
+// CON-2 (G7) — POST /auth/change-password { currentPassword, newPassword }.
+// Clears the forced first-login flag and revokes every other session, while
+// the caller's current session stays valid. Never stores or audits the
+// password in clear.
+exports.changePassword = async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {}
+  const userId = req.user?.id
+  const sessionId = req.authSession?.sessionId
+  if (!userId || !sessionId) {
+    return res.status(401).json({ success: false, code: 'UNAUTHENTICATED', message: 'User Belum Login' })
+  }
+  if (String(newPassword || '').trim().toLowerCase() === String(req.user.userName || '').toLowerCase()) {
+    return res.status(400).json({
+      success: false,
+      code: 'VALIDATION_FAILED',
+      message: 'Password tidak boleh sama dengan username'
+    })
+  }
+  try {
+    const outcome = await db.sequelize.transaction(async (t) => {
+      const current = await User.scope('withCredentials').findOne({
+        where: { id: userId },
+        paranoid: false,
+        transaction: t,
+        lock: t.LOCK.UPDATE
+      })
+      if (!current) return { missing: true }
+      const valid = await bcrypt.compare(String(currentPassword || ''), current.password || '')
+      if (!valid) return { wrongCurrent: true }
+      const otherSessions = await db.authorizationContextSession.findAll({
+        where: { userId, revokedAt: null, sessionId: { [Op.ne]: sessionId } },
+        attributes: ['sessionId'],
+        transaction: t
+      })
+      current.password = newPassword
+      current.mustChangePassword = false
+      current.resetToken = null
+      current.resetTokenExpires = null
+      await current.save({ transaction: t })
+      await revokeOtherUserSessions(db, userId, sessionId, { transaction: t })
+      await recordAudit({
+        actor: { id: current.id, name: current.userName },
+        req,
+        action: 'change_password',
+        entity: 'user',
+        entityId: current.id,
+        description: `change_password: user ${current.userName}`,
+        tenantId: req.authSession?.activeTenantId ?? null,
+        result: 'SUCCESS',
+        source: 'password',
+        transaction: t
+      })
+      return { otherSessionIds: otherSessions.map((row) => row.sessionId) }
+    })
+    if (outcome.missing) {
+      return res.status(404).json({ success: false, code: 'NOT_FOUND', message: 'User tidak ditemukan' })
+    }
+    if (outcome.wrongCurrent) {
+      return res.status(401).json({
+        success: false,
+        code: 'INVALID_PASSWORD',
+        message: 'Password saat ini salah'
+      })
+    }
+    for (const id of outcome.otherSessionIds) disconnectSession(id)
+    res.set('Cache-Control', 'no-store')
+    return res.status(200).json({ success: true })
+  } catch (error) {
+    console.error('ERROR changePassword =>', error)
+    return res.status(500).json({ success: false, code: 'INTERNAL_ERROR', message: 'Terjadi Kesalahan Internal Server' })
+  }
+}
+
 // Register (public, unauthenticated)
 // CRIT-1: caller-controlled `store`/`userType`/`shift`/`position`/`accessMenu`
 // are stripped by registerSchema. This endpoint ALWAYS creates an unassigned
@@ -1091,6 +1165,7 @@ exports.resetPassword = async (req, res) => {
     }
 
     existingUser.password = body.newPassword
+    existingUser.mustChangePassword = false
     existingUser.resetToken = null
     existingUser.resetTokenExpires = null
     // AUTH-1 P3: a credential change invalidates every existing session in

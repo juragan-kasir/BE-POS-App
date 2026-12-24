@@ -654,7 +654,9 @@ async function addOwner(req, res) {
           email,
           phoneNumber: phone,
           employeeID: generateEmployeeId(),
-          status: 'active'
+          status: 'active',
+          // CON-2 (G7): the server-generated password must be changed.
+          mustChangePassword: true
         },
         { transaction }
       )
@@ -878,6 +880,7 @@ async function resetOwnerPassword(req, res) {
   return changeOwnerPassword(req, res, parsed, {
     action: 'reset_password',
     password: generatePassword(),
+    mustChangePassword: true,
     respond: ({ password, otherTenantCount }) => ({ password, otherTenantCount })
   })
 }
@@ -891,11 +894,12 @@ async function setOwnerPassword(req, res) {
   return changeOwnerPassword(req, res, parsed, {
     action: 'set_password',
     password: parsed.data?.password,
+    mustChangePassword: false,
     respond: ({ otherTenantCount }) => ({ ok: true, otherTenantCount })
   })
 }
 
-async function changeOwnerPassword(req, res, parsed, { action, password, respond }) {
+async function changeOwnerPassword(req, res, parsed, { action, password, mustChangePassword = false, respond }) {
   const id = positiveInt(req.params.id, null)
   if (!id) return notFound(res)
   if (!parsed.success) return validationFailed(res, parsed.error)
@@ -908,6 +912,7 @@ async function changeOwnerPassword(req, res, parsed, { action, password, respond
       if (password.trim().toLowerCase() === String(user.userName).toLowerCase()) return { sameAsUserName: true }
 
       user.password = password
+      user.mustChangePassword = Boolean(mustChangePassword)
       user.resetToken = null
       user.resetTokenExpires = null
       await user.save({ transaction })

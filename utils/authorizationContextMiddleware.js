@@ -111,6 +111,19 @@ async function revokeAllUserSessions(database, userId, { transaction } = {}) {
   return count
 }
 
+// Revokes every other live session of one user, keeping keepSessionId live.
+async function revokeOtherUserSessions(database, userId, keepSessionId, { transaction } = {}) {
+  const db = database || require('../db/models')
+  const { Op } = require('sequelize')
+  const where = { userId, revokedAt: null }
+  if (keepSessionId) where.sessionId = { [Op.ne]: keepSessionId }
+  const [count] = await db.authorizationContextSession.update(REVOKE_VALUES(db), {
+    where,
+    transaction
+  })
+  return count
+}
+
 // Locked-session ownership/liveness checks shared by both switches.
 const assertSwitchableSession = (row, userId) => {
   if (!row || row.revokedAt != null) throw new Error('CONTEXT_SESSION_NOT_FOUND')
@@ -255,6 +268,7 @@ module.exports = {
   loadContextSession,
   revokeContextSession,
   revokeAllUserSessions,
+  revokeOtherUserSessions,
   switchSessionTenant,
   switchSessionStore
 }

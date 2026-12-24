@@ -37,7 +37,7 @@ const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
 const { validate } = require('../middleware/validate')
-const { loginSchema, registerSchema } = require('../validation/schemas')
+const { loginSchema, registerSchema, changePasswordSchema } = require('../validation/schemas')
 
 const fs = require('fs')
 const multer = require('multer')
@@ -151,6 +151,14 @@ const passwordLinkLimiter = rateLimit({
   }
 })
 router.post('/password-link/consume', passwordLinkLimiter, consumePasswordLink)
+
+// CON-2 (G7) — authenticated password change (clears mustChangePassword).
+router.post(
+  '/change-password',
+  authorization,
+  validate(changePasswordSchema),
+  authController.changePassword
+)
 
 // Edit User - based on role
 router.put('/edit-user', authorization, upload, authController.editUser)
