@@ -93,6 +93,12 @@ module.exports = (sequelize, DataTypes) => {
       bakerySettings: {
         type: DataTypes.JSONB,
         allowNull: true
+      },
+      // Booking-only tenant settings (B43): { profile, dpPercentDefault,
+      // cancelCutoffHours, holdHours }. Null = the defaults.
+      bookingSettings: {
+        type: DataTypes.JSONB,
+        allowNull: true
       }
     },
     {

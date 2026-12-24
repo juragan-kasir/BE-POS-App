@@ -121,7 +121,9 @@ const KNOWN_E2 = [
   // location.posSettings (B41).
   '20261224000002-location-pos-settings.js',
   // user.mustChangePassword (B42).
-  '20261225000001-user-must-change-credential.js'
+  '20261225000001-user-must-change-credential.js',
+  // Booking domain (B43).
+  '20261226000001-booking-domain.js'
 ]
 
 // Locked intentional staging/production divergence (D-06 manifest
@@ -310,7 +312,7 @@ describe('W-02R.4 staging manifest (locked rehearsal contract)', () => {
     expect(r.approved).toBe(false)
   })
 
-  test('derived E2 set equals the locked 57 and partitions 280 = 197 + 26 + 57', () => {
+  test('derived E2 set equals the locked 58 and partitions 281 = 197 + 26 + 58', () => {
     const staging = STAGING_MANIFEST()
     const ledger = harness.fixtureLedgerNames(FILES)
     expect(ledger).toHaveLength(26)
@@ -865,9 +867,9 @@ describe('W-02R.4 full rehearsal integration (disposable database)', () => {
     expect(ev.result).toBe('rehearsal-pass-blocked')
     expect(ev.target).toBe('staging')
     expect(ev.stagingDb).toBe(DB)
-    expect(ev.steps.plan.e2Candidates).toHaveLength(57)
+    expect(ev.steps.plan.e2Candidates).toHaveLength(58)
     expect(ev.steps.stamp.inserted).toHaveLength(197)
-    expect(ev.steps.e2.executed).toHaveLength(57)
+    expect(ev.steps.e2.executed).toHaveLength(58)
     expect(ev.steps.e2.missingAfterRun).toEqual([])
     // D-05: the snapshot's target indexes are dropped before E2 (production
     // has member_pkey only), so the D-05 migration genuinely creates them.
@@ -888,7 +890,7 @@ describe('W-02R.4 full rehearsal integration (disposable database)', () => {
     }
     expect(ev.steps.d05Indexes.present.sort()).toEqual([...harness.MEMBER_INDEXES_AFTER_E2].sort())
     expect(ev.steps.d05Indexes.missing).toEqual([])
-    expect(ev.steps.verify.metaCount).toBe(280)
+    expect(ev.steps.verify.metaCount).toBe(281)
     expect(ev.steps.verify.failures).toEqual([])
     expect(ev.steps.verify.status).toBe('BLOCKED')
     expect(ev.steps.verify.blocked).toHaveLength(3)

@@ -535,6 +535,16 @@ const E2_BATCHES = Object.freeze({
     // The user model selects this column on every authenticated request, so
     // run B42 BEFORE the merge.
     openGates: []
+  }),
+  B43: deepFreeze({
+    id: 'B43',
+    title: 'Booking domain: booking* tables (double-booking EXCLUDE gist), tenant.bookingSettings',
+    expectedCount: 1,
+    migrations: ['20261226000001-booking-domain.js'],
+    // The tenant model selects bookingSettings on every login, so run B43
+    // BEFORE the merge. (B37, once reserved for this, stays unused: its place
+    // in the order was before batches that already ran.)
+    openGates: []
   })
 })
 
@@ -579,7 +589,8 @@ const BATCH_ORDER = Object.freeze([
   'B39',
   'B40',
   'B41',
-  'B42'
+  'B42',
+  'B43'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

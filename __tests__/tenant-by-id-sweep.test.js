@@ -104,6 +104,10 @@ const PREFIX_MODEL = {
   // Bakery pre-orders (B28): outlets are location rows, orders bakery_order.
   '/bakery/stores/': 'location',
   '/bakery/orders/': 'bakery_order',
+  // Booking (B43): customers are member rows.
+  '/booking/resources/': 'booking_resource',
+  '/booking/packages/': 'booking_package',
+  '/booking/bookings/': 'booking',
   // DR-33: platform console routes take a tenant id (platform admins only).
   '/platform/tenants/': 'tenant'
 }
@@ -345,6 +349,31 @@ beforeAll(async () => {
     { hooks: false }
   )
   created.push(['salon_appointment', victims.salon_appointment.id])
+  // booking_resource.type is a CHECKed list; booking needs endAt > startAt.
+  victims.booking_resource = await db.booking_resource.create(
+    {
+      tenantId: victimTenant.id,
+      store: victimStore.id,
+      type: 'unit',
+      name: `${MARK}-RES`.slice(0, 60)
+    },
+    { hooks: false }
+  )
+  created.push(['booking_resource', victims.booking_resource.id])
+  victims.booking = await db.booking.create(
+    {
+      tenantId: victimTenant.id,
+      store: victimStore.id,
+      code: `${MARK}-BKG`.slice(0, 30),
+      status: 'pending_payment',
+      customerPhone: '081200000000',
+      customerName: `${MARK}-C`.slice(0, 60),
+      startAt: new Date(Date.now() + 3600000),
+      endAt: new Date(Date.now() + 7200000)
+    },
+    { hooks: false }
+  )
+  created.push(['booking', victims.booking.id])
 
   const owner = await db.user.create({
     userName: `sweep_owner_${RUN}`,

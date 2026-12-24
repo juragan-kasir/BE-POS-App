@@ -18,23 +18,28 @@ class BookingError extends Error {
   }
 }
 
-// DR-BKG-07/-08/-10 defaults. Stored per tenant from migration B36 (P3);
-// until then every booking tenant uses these.
+// DR-BKG-07/-08/-10 defaults, for what tenant.bookingSettings (B43) leaves out.
 const DEFAULT_TENANT_SETTINGS = Object.freeze({
   dpPercentDefault: 30,
   cancelCutoffHours: 72,
+  holdHours: 24,
   currency: 'IDR'
 })
 const DEFAULT_PROFILE = 'mixed'
 const DEFAULT_OPEN_TIME = '09:00'
 const DEFAULT_CLOSE_TIME = '21:00'
 
+const settingsOf = (tenant) => {
+  const { profile: _profile, ...stored } = tenant.bookingSettings || {}
+  return { ...DEFAULT_TENANT_SETTINGS, ...stored }
+}
+
 /** Contract `Tenant` (FE-BOOKING-App src/api/contract.ts). */
 const publicTenant = (tenant) => ({
   id: String(tenant.id),
   name: tenant.name,
-  profile: DEFAULT_PROFILE,
-  settings: { ...DEFAULT_TENANT_SETTINGS }
+  profile: tenant.bookingSettings?.profile || DEFAULT_PROFILE,
+  settings: settingsOf(tenant)
 })
 
 // Provisioning writes one {open, close} per weekday; the first open day is
@@ -126,6 +131,7 @@ module.exports = {
   BookingError,
   DEFAULT_TENANT_SETTINGS,
   DEFAULT_PROFILE,
+  settingsOf,
   publicTenant,
   publicStore,
   resolveBookingActor,

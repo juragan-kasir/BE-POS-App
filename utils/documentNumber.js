@@ -45,8 +45,9 @@ const storeKey = (store) => {
 // stays short ("Q001") because it is called out and printed for the guest,
 // the salon booking number ("BK-261121-001", counted per booking day) and
 // the salon invoice ("INV-12-261124-001": order.orderNumber is unique across
-// outlets, so the outlet id is part of it).
-const COUNTER_TYPES = new Set([...Object.keys(PREFIX), 'queue', 'salon_booking', 'salon_order'])
+// outlets, so the outlet id is part of it), and the booking code
+// ("BKG-261226-001", unique per outlet).
+const COUNTER_TYPES = new Set([...Object.keys(PREFIX), 'queue', 'salon_booking', 'salon_order', 'booking'])
 
 // Next value of the (outlet, type, outlet-local business day) counter.
 const nextDailySequence = async (type, store, { transaction, now = new Date() } = {}) => {
