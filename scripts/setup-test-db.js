@@ -740,7 +740,9 @@ module.exports = async () => {
     // Registering a tenant without an outlet (B40).
     '20261224000001-provision-without-outlet',
     // location.posSettings: owner PIN of an F&B / Retail outlet (B41).
-    '20261224000002-location-pos-settings'
+    '20261224000002-location-pos-settings',
+    // CON-2 G7: user.mustChangePassword (B42).
+    '20261225000001-user-must-change-credential'
   ]
   try {
     const { Sequelize } = require('sequelize')

@@ -204,6 +204,12 @@ exports.resetPasswordSchema = z.object({
   userName: z.string().optional()
 })
 
+// CON-2 (G7): authenticated password change (first-login forced change).
+exports.changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, 'Password saat ini wajib diisi').max(120, 'Password maksimal 120 karakter'),
+  newPassword: z.string().min(8, 'Password minimal 8 karakter').max(120, 'Password maksimal 120 karakter')
+})
+
 // ===================== Product =====================
 exports.createProductSchema = z.object({
   nameProduct: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).optional().default(''),

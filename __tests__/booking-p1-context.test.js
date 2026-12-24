@@ -115,6 +115,7 @@ describe('GET /booking/context', () => {
       id: String(provisioned.body.owner.id),
       name: 'Owner Booking',
       username: provisioned.body.owner.userName,
+      mustChangePassword: true,
       role: 'owner',
       storeIds: [outletId]
     })

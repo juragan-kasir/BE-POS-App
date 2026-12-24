@@ -526,6 +526,15 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20261224000002-location-pos-settings.js'],
     // The location model selects this column: run B41 BEFORE the merge.
     openGates: []
+  }),
+  B42: deepFreeze({
+    id: 'B42',
+    title: 'user.mustChangePassword (CON-2/G7 force password change on first login)',
+    expectedCount: 1,
+    migrations: ['20261225000001-user-must-change-credential.js'],
+    // The user model selects this column on every authenticated request, so
+    // run B42 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -569,7 +578,8 @@ const BATCH_ORDER = Object.freeze([
   'B38',
   'B39',
   'B40',
-  'B41'
+  'B41',
+  'B42'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

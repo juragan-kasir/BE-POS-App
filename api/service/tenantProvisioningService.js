@@ -292,7 +292,9 @@ async function provision({ req, actor, idempotencyKey, input }) {
             email: entry.account.email,
             phoneNumber: entry.account.phone,
             employeeID: generateEmployeeId(),
-            status: 'active'
+            status: 'active',
+            // CON-2 (G7): the server-generated first password must be changed.
+            mustChangePassword: true
           },
           { transaction: t }
         )
