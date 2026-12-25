@@ -51,6 +51,7 @@ describe('ck_<table>_store_tenant', () => {
   // the CHECK (and attachStoreTenant) or excluded here on purpose.
   const EXCLUDED = {
     auditLog: 'not business data; 10 UAT rows have a store and no tenant (W3-z discovery)',
+    ingredient_processing: 'tenantId is NOT NULL in the table (batch B45), stricter than the CHECK',
     laundry_order: 'tenant set by the laundry service, no attachStoreTenant hook yet',
     laundry_turnaround: 'tenant set by the laundry service, no attachStoreTenant hook yet',
     location: 'the outlet itself'
@@ -63,6 +64,14 @@ describe('ck_<table>_store_tenant', () => {
       .filter((name) => db[name].rawAttributes.tenantId && db[name].rawAttributes.tenantId.allowNull !== false)
       .map((name) => db[name].getTableName())
     expect([...new Set(tables)].sort()).toEqual([...migration.TABLES].sort())
+  })
+
+  test('ingredient_processing cannot be stored without a tenant at all', async () => {
+    const [[column]] = await q(
+      `SELECT is_nullable FROM information_schema.columns
+        WHERE table_name = 'ingredient_processing' AND column_name = 'tenantId'`
+    )
+    expect(column.is_nullable).toBe('NO')
   })
 
   test('raw SQL with an outlet and no tenant is refused by the database', async () => {
