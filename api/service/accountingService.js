@@ -1172,6 +1172,7 @@ async function postOvertimePayrollJournal({
   store,
   period,
   lines,
+  batchId = null,
   date,
   createdBy,
   transaction
@@ -1197,12 +1198,19 @@ async function postOvertimePayrollJournal({
     description: `Hutang lembur periode ${period}`
   })
 
+  // The first posting of a month is keyed by the period (202611). Overtime
+  // approved later needs its own key, or createJournalEntry would hand back
+  // the first entry and the late hours would never reach the ledger. Negative
+  // batch ids cannot meet a period key.
+  const periodRef = toNumber(period.replace('-', '')) || null
+  const isLate = batchId != null && (await existingEntry(store, 'overtime_payroll', periodRef, transaction))
+
   return createJournalEntry({
     store,
     date,
-    description: `Payroll lembur ${period}`,
+    description: `Payroll lembur ${period}${isLate ? ' (susulan)' : ''}`,
     sourceType: 'overtime_payroll',
-    referenceId: toNumber(period.replace('-', '')) || null,
+    referenceId: isLate ? -batchId : periodRef,
     lines: journalLines,
     createdBy,
     transaction

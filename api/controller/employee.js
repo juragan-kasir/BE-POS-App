@@ -314,6 +314,7 @@ exports.addEmployee = async (req, res) => {
       endDate: body?.endDate || null,
       monthlySalary: body?.monthlySalary || null,
       dailySalary: body?.dailySalary || null,
+      overtimeRate: body?.overtimeRate || 0,
       documents: documentUrls.length > 0 ? JSON.stringify(documentUrls) : null,
       createdBy: req.user?.id || null
     })
@@ -367,7 +368,7 @@ exports.addEmployee = async (req, res) => {
 
 // Salary is payroll data: only admins see it. A kasir/staff account can still
 // list colleagues (e.g. shift pickers) but never their pay.
-const SALARY_FIELDS = ['monthlySalary', 'dailySalary']
+const SALARY_FIELDS = ['monthlySalary', 'dailySalary', 'overtimeRate']
 const STAFF_VISIBLE_FIELDS = [
   'id',
   'image',
@@ -806,6 +807,8 @@ exports.updateEmployee = async (req, res) => {
       endDate: dateOrNull(body?.endDate, employee.endDate),
       monthlySalary: body?.monthlySalary ?? employee.monthlySalary,
       dailySalary: body?.dailySalary ?? employee.dailySalary,
+      // '' clears the rate: overtime falls back to the daily salary ÷ 8.
+      overtimeRate: body?.overtimeRate === '' ? 0 : body?.overtimeRate ?? employee.overtimeRate,
       documents:
         deletedDocuments.length > 0 || documentFiles.length > 0
           ? JSON.stringify(documentUrls)
