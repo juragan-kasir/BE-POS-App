@@ -2769,6 +2769,37 @@ const attemptOrderAccountingEntries = async ({ orderJournalJob, cogsJournalJob }
   }
 }
 
+// The register history lists how each order was paid, from its payments (a
+// split bill has no method of its own), and for cash what the customer handed
+// over and got back; an order paid without cash reads null there.
+const withPayments = async (orders) => {
+  if (orders.length === 0) return orders
+  const rows = await db.sequelize.query(
+    `SELECT t."order" AS id,
+            ARRAY_AGG(DISTINCT UPPER(t."typePayment")) AS methods,
+            SUM(COALESCE(t."cashReceived", t.amount))
+              FILTER (WHERE UPPER(t."typePayment") = 'CASH')::float8 AS received,
+            SUM(COALESCE(t."changeGiven", 0))
+              FILTER (WHERE UPPER(t."typePayment") = 'CASH')::float8 AS change
+       FROM "transaction" t
+      WHERE t."order" IN (:ids) AND t.amount > 0 AND t."deletedAt" IS NULL
+      GROUP BY t."order"`,
+    {
+      replacements: { ids: orders.map((order) => order.id) },
+      type: db.sequelize.QueryTypes.SELECT
+    }
+  )
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  return orders.map((order) => {
+    const paid = byId.get(order.id)
+    return {
+      ...order.toJSON(),
+      paymentMethods: paid?.methods ?? [],
+      cashTender: paid?.received != null ? { received: paid.received, change: paid.change } : null
+    }
+  })
+}
+
 exports.getOrdersByStore = async (req, res) => {
   const { store, status, date, table, startDate, endDate, page, limit, cashRegisterId, window } =
     req.query
@@ -2905,7 +2936,7 @@ exports.getOrdersByStore = async (req, res) => {
 
     return res.status(200).json({
       message: 'Success',
-      data: orders,
+      data: cashRegisterId ? await withPayments(orders) : orders,
       pagination: {
         total,
         page: pageNum,
