@@ -1,7 +1,7 @@
 'use strict'
 const db = require('../../../db/models')
 const { completedSaleSql } = require('../../../utils/completedSaleSql')
-const { refundNetOfTaxSql, refundTaxSql, REFUND_ORDER_JOIN } = require('../../../utils/refundSql')
+const { lineHppSql, refundLinesSql } = require('../../../utils/refundSql')
 const { assertReportStore, getReportStores } = require('./getReportStore')
 const { getStoreDayBounds, DEFAULT_TIMEZONE } = require('../../../utils/businessDate')
 
@@ -87,7 +87,7 @@ const getData = async (req) => {
   )
 
   const rows = []
-  if (dailyOrders.length) {
+  {
     // F6-01: hppSnapshot is a PER-UNIT figure — it must be multiplied by
     // quantity, exactly like accountingService.computeOrderCogs already does
     // for the GL. Summing it alone silently understates COGS for every line
@@ -96,7 +96,7 @@ const getData = async (req) => {
     // 100 % food cost — and its quantity is reported as qtyTanpaHpp.
     const dailyHpp = await db.sequelize.query(
       `SELECT DATE(o."createdAt" AT TIME ZONE :storeTimezone) as tanggal,
-              COALESCE(SUM(COALESCE(oi."hppSnapshot", 0) * oi."quantity"), 0) as "totalHpp",
+              COALESCE(SUM(${lineHppSql()}), 0) as "totalHpp",
               COALESCE(SUM(oi."quantity") FILTER (WHERE oi."hppSnapshot" IS NULL), 0) as "qtyTanpaHpp"
        FROM order_item oi
        JOIN "order" o ON o.id = oi."order"
@@ -112,7 +112,7 @@ const getData = async (req) => {
     }
 
     let expenseConditions = `"status" = 'approved'`
-    const expReplacements = {}
+    const expReplacements = { storeTimezone }
     if (stores.length) { expenseConditions += ` AND "store" IN (:storeIds)`; expReplacements.storeIds = stores }
     if (startDate) { expenseConditions += ` AND "date" >= :startDate`; expReplacements.startDate = replacements.startDate }
     if (endDate) { expenseConditions += ` AND "date" <= :endDate`; expReplacements.endDate = replacements.endDate }
@@ -120,10 +120,10 @@ const getData = async (req) => {
     let dailyExpenses = []
     if (startDate || endDate || stores.length) {
       dailyExpenses = await db.sequelize.query(
-        `SELECT DATE("date") as tanggal, COALESCE(SUM("amount"), 0) as "totalExpense"
+        `SELECT DATE("date" AT TIME ZONE :storeTimezone) as tanggal, COALESCE(SUM("amount"), 0) as "totalExpense"
          FROM expense
          WHERE ${expenseConditions}
-         GROUP BY DATE("date")`,
+         GROUP BY DATE("date" AT TIME ZONE :storeTimezone)`,
         { replacements: expReplacements, type: db.sequelize.QueryTypes.SELECT }
       )
     }
@@ -139,45 +139,52 @@ const getData = async (req) => {
     // (F6 §8: a January sale returned in February reduces February's
     // figures, not January's — matches this report's pre-existing
     // convention).
-    let refundConditions = `sr.status = 'approved' AND sr."approvedAt" IS NOT NULL`
+    let refundConditions = 'TRUE'
+    let refundStore = ''
     const refundReplacements = { storeTimezone }
-    if (stores.length) { refundConditions += ` AND sr."store" IN (:storeIds)`; refundReplacements.storeIds = stores }
-    if (startDate) { refundConditions += ` AND sr."approvedAt" >= :startDate`; refundReplacements.startDate = replacements.startDate }
-    if (endDate) { refundConditions += ` AND sr."approvedAt" <= :endDate`; refundReplacements.endDate = replacements.endDate }
+    if (stores.length) { refundStore = ' AND sr."store" IN (:storeIds)'; refundReplacements.storeIds = stores }
+    if (startDate) { refundConditions += ` AND rl."approvedAt" >= :startDate`; refundReplacements.startDate = replacements.startDate }
+    if (endDate) { refundConditions += ` AND rl."approvedAt" <= :endDate`; refundReplacements.endDate = replacements.endDate }
 
-    // F6-03: aggregated independently of dailyOrders/dailyHpp above so
-    // neither side's rows can multiply the other's — sales_return_item ->
-    // sales_return and sales_return_item -> order_item (via .orderItem)
-    // are both many-to-one, so this join produces at most one row per
-    // sales_return_item; multiple approved returns against the same
-    // order_item simply add more (already-1:1) rows here, correctly
-    // summed once each by GROUP BY.
+    // Whole-rupiah shares per return line, one row each (utils/refundSql.js),
+    // aggregated apart from dailyOrders/dailyHpp so neither side's rows can
+    // multiply the other's.
     const dailyRefunds = await db.sequelize.query(
-      `SELECT DATE(sr."approvedAt" AT TIME ZONE :storeTimezone) as tanggal,
-              COALESCE(SUM(sri."qty" * sri."price"), 0) as "totalRefund",
-              COALESCE(SUM(${refundNetOfTaxSql()}), 0) as "totalRefundNet",
-              COALESCE(SUM(${refundTaxSql()}), 0) as "totalRefundTax",
-              COALESCE(SUM(sri."qty" * COALESCE(oi."hppSnapshot", 0)) FILTER (WHERE sr."restock"), 0) as "totalReturnedHpp"
-       FROM sales_return_item sri
-       JOIN sales_return sr ON sr.id = sri."salesReturn"
-       JOIN order_item oi ON oi.id = sri."orderItem"
-       ${REFUND_ORDER_JOIN}
+      `SELECT DATE(rl."approvedAt" AT TIME ZONE :storeTimezone) as tanggal,
+              COALESCE(SUM(rl.amount), 0) as "totalRefund",
+              COALESCE(SUM(rl.net), 0) as "totalRefundNet",
+              COALESCE(SUM(rl.tax), 0) as "totalRefundTax",
+              COALESCE(SUM(rl.service), 0) as "totalRefundService",
+              COALESCE(SUM(rl.hpp), 0) as "totalReturnedHpp"
+       FROM ${refundLinesSql(refundStore)} rl
        WHERE ${refundConditions}
-       GROUP BY DATE(sr."approvedAt" AT TIME ZONE :storeTimezone)`,
+       GROUP BY DATE(rl."approvedAt" AT TIME ZONE :storeTimezone)`,
       { replacements: refundReplacements, type: db.sequelize.QueryTypes.SELECT }
     )
     const refundMap = {}
     const refundNetMap = {}
     const refundTaxMap = {}
+    const refundServiceMap = {}
     const returnedHppMap = {}
     for (const row of dailyRefunds) {
       refundMap[row.tanggal] = Number(row.totalRefund || 0)
       refundNetMap[row.tanggal] = Number(row.totalRefundNet || 0)
       refundTaxMap[row.tanggal] = Number(row.totalRefundTax || 0)
+      refundServiceMap[row.tanggal] = Number(row.totalRefundService || 0)
       returnedHppMap[row.tanggal] = Number(row.totalReturnedHpp || 0)
     }
 
-    for (const row of dailyOrders) {
+    // A day with only a refund or an expense still has figures: leaving it
+    // out made the period's profit higher than the dashboard's.
+    const orderDays = new Set(dailyOrders.map((r) => r.tanggal))
+    const otherDays = [...new Set([...Object.keys(refundMap), ...Object.keys(expenseMap)])]
+      .filter((tanggal) => !orderDays.has(tanggal))
+      .map((tanggal) => ({ tanggal }))
+    const days = [...dailyOrders, ...otherDays].sort((a, b) =>
+      String(b.tanggal).localeCompare(String(a.tanggal))
+    )
+
+    for (const row of days) {
       const tanggal = row.tanggal
       const totalPenjualan = Number(row.totalPenjualan || 0)
       const totalDiscount = Number(row.totalDiscount || 0)
@@ -198,7 +205,7 @@ const getData = async (req) => {
         totalPenjualanKotor: totalPenjualan,
         diskon: totalDiscount,
         pajak: Number(row.totalTax || 0) - (refundTaxMap[tanggal] || 0),
-        serviceCharge: Number(row.totalServiceCharge || 0),
+        serviceCharge: Number(row.totalServiceCharge || 0) - (refundServiceMap[tanggal] || 0),
         operationalExpense: totalExpense,
         totalPenjualanBersih: netRevenue,
         totalRefund,

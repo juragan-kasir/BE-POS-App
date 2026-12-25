@@ -77,7 +77,7 @@ module.exports = (sequelize, DataTypes) => {
         defaultValue: 0
       },
       hppSnapshot: {
-        type: DataTypes.DECIMAL(15, 2),
+        type: DataTypes.DECIMAL(20, 8),
         allowNull: true
       },
       stationDapur: {

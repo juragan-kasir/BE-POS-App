@@ -581,6 +581,16 @@ module.exports = async () => {
     )
   }
 
+  // B44 (migration 20261227000001): the unit cost of a sale keeps eight
+  // decimals (a drink sold per ml).
+  try {
+    psqlTest('ALTER TABLE "order_item" ALTER COLUMN "hppSnapshot" TYPE NUMERIC(20,8)')
+  } catch (error) {
+    throw new Error(
+      `[setup-test-db] failed to provision the HPP snapshot precision: ${error.message}`
+    )
+  }
+
   // BA DR-28 step 4 (migration 20261024000001, batch B5): widen the columns
   // narrower than the field-length standard, for snapshot-built test DBs.
   // Widen only — a no-op once a column is as wide.

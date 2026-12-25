@@ -56,6 +56,7 @@ const receiptController = {
         subtotal: order.subTotal || 0,
         discount: order.discountAmount || 0,
         tax: order.taxAmount || 0,
+        serviceCharge: order.serviceChargeAmount || 0,
         total: order.totalPrice || order.finalAmount || 0,
         paymentMethod: order.paymentMethodName || order.paymentMethod || order.typePayment || 'Tunai',
         cashAmount: order.cashAmount || order.total || 0,

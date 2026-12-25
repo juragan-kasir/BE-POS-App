@@ -101,6 +101,7 @@ class ThermalPrinter {
       subtotal,
       discount = 0,
       tax = 0,
+      serviceCharge = 0,
       total,
       paymentMethod,
       amountPaid,
@@ -150,7 +151,7 @@ class ThermalPrinter {
       const qty = item.qty || item.quantity || 1
       const price = this.formatNumber(item.price || item.sellingPrice || 0)
       const total = this.formatNumber(
-        (item.price || item.sellingPrice || 0) * qty
+        item.totalPrice ?? (item.price || item.sellingPrice || 0) * qty
       )
 
       buffers.push(Buffer.from(`${name}\n`))
@@ -172,6 +173,7 @@ class ThermalPrinter {
     buffers.push(this.formatTotalLine('Subtotal', subtotal))
     if (discount > 0) buffers.push(this.formatTotalLine('Diskon', -discount))
     if (tax > 0) buffers.push(this.formatTotalLine('Pajak', tax))
+    if (serviceCharge > 0) buffers.push(this.formatTotalLine('Biaya Layanan', serviceCharge))
     buffers.push(Buffer.from('='.repeat(this.columns) + '\n'))
     buffers.push(ESC_POS.FONT_DOUBLE_HEIGHT)
     buffers.push(this.formatTotalLine('TOTAL', total, true))
@@ -200,7 +202,7 @@ class ThermalPrinter {
     buffers.push(ESC_POS.FEED_TO_CUT)
     buffers.push(ESC_POS.CUT_PARTIAL)
 
-    return Buffer.concat(buffers)
+    return Buffer.concat(buffers.map((part) => Buffer.from(part)))
   }
 
   formatLine(...parts) {
@@ -238,7 +240,7 @@ class ThermalPrinter {
     buffers.push(ESC_POS.QR_ERROR_CORRECTION(0x31)) // Level L
     buffers.push(ESC_POS.QR_STORE_DATA(data))
     buffers.push(ESC_POS.QR_PRINT)
-    return Buffer.concat(buffers)
+    return Buffer.concat(buffers.map((part) => Buffer.from(part)))
   }
 
   // Connect to printer
