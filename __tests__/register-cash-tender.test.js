@@ -92,6 +92,9 @@ test('each order in the register list carries its cash and its change', async ()
   expect(tender[orders.WALLET]).toBeNull()
   expect(tender[orders.SPLIT]).toEqual({ received: 25000, change: 10000 })
   expect(res.body.pagination.total).toBe(4)
+  const split = res.body.data.find((order) => order.id === orders.SPLIT)
+  expect(split.paymentMethod).toBeNull()
+  expect(split.paymentMethods).toEqual(['CASH', 'QRIS'])
 })
 
 test('the open register totals them, and they lead to the drawer cash', async () => {
