@@ -545,6 +545,15 @@ const E2_BATCHES = Object.freeze({
     // BEFORE the merge. (B37, once reserved for this, stays unused: its place
     // in the order was before batches that already ran.)
     openGates: []
+  }),
+  B44: deepFreeze({
+    id: 'B44',
+    title: 'order_item.hppSnapshot numeric(15,2) → numeric(20,8)',
+    expectedCount: 1,
+    migrations: ['20261227000001-hpp-snapshot-precision.js'],
+    // Safe before or after the deploy: without it PostgreSQL rounds the
+    // snapshot to two decimals as before.
+    openGates: []
   })
 })
 
@@ -590,7 +599,8 @@ const BATCH_ORDER = Object.freeze([
   'B40',
   'B41',
   'B42',
-  'B43'
+  'B43',
+  'B44'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

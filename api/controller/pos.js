@@ -150,6 +150,11 @@ function canonicalReturnItem(item) {
   }
 }
 
+// Value of `qty` units of an order line before the order's discount, tax and
+// service charge are shared over it.
+const lineReturnBase = (orderItem, qty) =>
+  (Number(orderItem.totalPrice) * qty) / (Number(orderItem.quantity) || 1)
+
 function salesReturnPayloadMatches(existing, existingItems, incoming) {
   return (
     (existing.reason || '').trim() === (incoming.reason || '').trim() &&
@@ -1701,11 +1706,16 @@ const posController = {
 
           const returnedQtyMap = {}
           let pendingReservedAmount = 0
+          let earlierRefunds = 0
+          let earlierBase = 0
           existingReturns.forEach((ret) => {
+            earlierRefunds += Number(ret.refundAmount) || 0
             ret.items.forEach((item) => {
               if (item.orderItem) {
                 returnedQtyMap[item.orderItem] =
                   (returnedQtyMap[item.orderItem] || 0) + Number(item.qty)
+                const line = order.items.find((oi) => oi.id === item.orderItem)
+                if (line) earlierBase += lineReturnBase(line, Number(item.qty))
               }
             })
             if (ret.status === 'pending') {
@@ -1757,7 +1767,9 @@ const posController = {
             // fresh, locked read above.
             const matchedItem = order.items.find(
               (oi) =>
-                oi.product === reqItem.productId || oi.id === reqItem.orderItemId
+                reqItem.orderItemId
+                  ? oi.id === Number(reqItem.orderItemId) && oi.product === reqItem.productId
+                  : oi.product === reqItem.productId
             )
             if (!matchedItem) {
               const e = new Error(
@@ -1795,8 +1807,10 @@ const posController = {
               throw e
             }
 
-            const rawReturnBase =
-              (Number(matchedItem.totalPrice) / Number(matchedItem.quantity)) * qty
+            // Two lines of one request may name the same order line.
+            returnedQtyMap[matchedItem.id] = roundQty(alreadyReturned + qty)
+
+            const rawReturnBase = lineReturnBase(matchedItem, qty)
 
             rawLines.push({ reqItem, matchedItem, qty, rawReturnBase })
           }
@@ -1804,26 +1818,33 @@ const posController = {
           // Pass 2: allocate the order-level discount/tax/service-charge
           // proportionally via a single collection-ratio correction
           // (order.totalPrice / order.subTotal), then round deterministically
-          // — every line rounds normally except the last (sorted by
-          // orderItem id ascending), which absorbs the residual so the
-          // sum of line refunds always equals the return's total exactly.
+          // on running totals (lines sorted by orderItem id), so the sum of
+          // line refunds always equals the return's total exactly.
           const rawTotal = rawLines.reduce((s, l) => s + l.rawReturnBase, 0)
           const subTotal = Number(order.subTotal) || 0
-          const collectionRatio = subTotal > 0 ? Number(order.totalPrice) / subTotal : 0
-          const targetTotal = subTotal > 0 ? Math.round(rawTotal * collectionRatio) : 0
+          // Rounded on the running total of every return of this order, then
+          // less what the earlier ones already refund: three returns of one
+          // unit each give back exactly what the sale collected, never Rp1
+          // short, and the last one is never refused for being Rp1 over.
+          const targetTotal =
+            subTotal > 0
+              ? Math.max(
+                  0,
+                  Math.round(((earlierBase + rawTotal) * Number(order.totalPrice)) / subTotal) -
+                    earlierRefunds
+                )
+              : 0
 
           const sortedLines = [...rawLines].sort(
             (a, b) => a.matchedItem.id - b.matchedItem.id
           )
           let roundedSum = 0
-          sortedLines.forEach((line, idx) => {
-            if (idx === sortedLines.length - 1) {
-              line.refundAmount = targetTotal - roundedSum
-            } else {
-              line.refundAmount =
-                subTotal > 0 ? Math.round(line.rawReturnBase * collectionRatio) : 0
-              roundedSum += line.refundAmount
-            }
+          let baseSum = 0
+          sortedLines.forEach((line) => {
+            baseSum += line.rawReturnBase
+            const upTo = rawTotal > 0 ? Math.round((targetTotal * baseSum) / rawTotal) : 0
+            line.refundAmount = upTo - roundedSum
+            roundedSum = upTo
           })
 
           const totalRefund = targetTotal
@@ -2737,7 +2758,7 @@ order: [['updatedAt', 'DESC']],
         db.sequelize.query(
           `SELECT
              (SELECT COALESCE(SUM(p.stock * p."costPrice"),0)::bigint FROM "product" p WHERE p.status='active' AND p."deletedAt" IS NULL ${productInScope('p.')}) as "productValue",
-             (SELECT COALESCE(SUM(i.stock * i."costPrice"),0)::bigint FROM "ingredient" i WHERE i.status='active' AND i."deletedAt" IS NULL ${storeCondI}) as "ingredientValue"`,
+             (SELECT COALESCE(SUM(i.stock * i."costPrice" / COALESCE(NULLIF(i."conversionFactor", 0), 1)),0)::bigint FROM "ingredient" i WHERE i.status='active' AND i."deletedAt" IS NULL ${storeCondI}) as "ingredientValue"`,
           { replacements, type: db.sequelize.QueryTypes.SELECT }
         ),
         // 21. Production status counts

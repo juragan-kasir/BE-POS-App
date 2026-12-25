@@ -2,7 +2,7 @@
 
 const db = require('../../db/models')
 const { completedSaleSql } = require('../../utils/completedSaleSql')
-const { refundNetOfTaxSql, REFUND_ORDER_JOIN } = require('../../utils/refundSql')
+const { lineHppSql, refundLinesSql } = require('../../utils/refundSql')
 
 const completedOrderWhere = () => ({
   [db.Sequelize.Op.and]: [db.sequelize.literal(completedSaleSql('"order".'))]
@@ -79,7 +79,7 @@ const profitFigures = async (opts) => {
       repl
     ),
     select(
-      `SELECT COALESCE(SUM(COALESCE(oi."hppSnapshot", 0) * oi."quantity"), 0)::bigint AS cogs,
+      `SELECT COALESCE(SUM(${lineHppSql()}), 0)::bigint AS cogs,
               ROUND(COALESCE(SUM(oi."quantity") FILTER (WHERE oi."hppSnapshot" IS NULL), 0), 3) AS "qtyWithoutCost"
          FROM order_item oi
          JOIN "order" o ON o.id = oi."order"
@@ -88,15 +88,10 @@ const profitFigures = async (opts) => {
       repl
     ),
     select(
-      `SELECT COALESCE(SUM(${refundNetOfTaxSql()}), 0)::bigint AS lines,
-              COALESCE(SUM(sri."qty" * COALESCE(oi."hppSnapshot", 0)) FILTER (WHERE sr."restock"), 0)::bigint AS hpp
-         FROM sales_return_item sri
-         JOIN sales_return sr ON sr.id = sri."salesReturn"
-         JOIN order_item oi ON oi.id = sri."orderItem"
-         ${REFUND_ORDER_JOIN}
-        WHERE sr.status = 'approved' AND sr."approvedAt" IS NOT NULL AND sr."deletedAt" IS NULL
-          ${rangeSql('sr."approvedAt"', opts)}
-          ${storeSql('sr."store"', opts)}`,
+      `SELECT COALESCE(SUM(rl.net), 0)::bigint AS lines,
+              COALESCE(SUM(rl.hpp), 0)::bigint AS hpp
+         FROM ${refundLinesSql(storeSql('sr."store"', opts))} rl
+        WHERE TRUE ${rangeSql('rl."approvedAt"', opts)}`,
       repl
     )
   ])

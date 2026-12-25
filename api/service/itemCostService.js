@@ -37,6 +37,10 @@ const ingredientPurchaseUnitCost = (baseUnitCost, ingredient) => {
 
 const roundCost = (value) => Math.round(value * 100) / 100
 
+// The unit cost a sale is booked at keeps eight decimals: Rp3,3333 per ml
+// rounded to Rp3,33 loses Rp33 on ten liters. Screens show roundCost.
+const roundUnitCost = (value) => Math.round(value * 1e8) / 1e8
+
 // Sold units one recipe makes (bom_header.totalQty): portions, or ml for a
 // product sold per ml. The column predates the
 // yield and was never written by the API, so 0/empty means one portion.
@@ -65,7 +69,7 @@ function recipeUnitCost(lines, ingredientById, yieldQty = 1) {
 //                   product carries an estimate (product.costPrice);
 //   - 'unavailable' neither — there is no HPP to show or snapshot.
 // Food cost and margin are always derived from that same HPP.
-function recipeCosting({ lines = [], ingredientById = new Map(), yieldQty = 1, estimate = 0, price = 0 }) {
+function recipeCosting({ lines = [], ingredientById = new Map(), yieldQty = 1, estimate = 0, price = 0, round = roundCost }) {
   const missingCost = []
   let recipeCost = 0
   for (const line of lines) {
@@ -78,13 +82,13 @@ function recipeCosting({ lines = [], ingredientById = new Map(), yieldQty = 1, e
     recipeCost += cost * Number(line.qty)
   }
   const portions = yieldQty > 0 ? yieldQty : 1
-  const estimateCost = Number(estimate) > 0 ? roundCost(Number(estimate)) : null
+  const estimateCost = Number(estimate) > 0 ? round(Number(estimate)) : null
 
   let status = 'unavailable'
   let hppPerPortion = null
   if (lines.length > 0 && missingCost.length === 0) {
     status = 'auto'
-    hppPerPortion = roundCost(recipeCost / portions)
+    hppPerPortion = round(recipeCost / portions)
   } else if (estimateCost != null) {
     status = 'provisional'
     hppPerPortion = estimateCost
@@ -182,13 +186,14 @@ async function resolveProductUnitCosts(productIds, store, transaction) {
         lines: recipe.lines,
         ingredientById,
         yieldQty: recipeYield(recipe),
-        estimate: product.costPrice
+        estimate: product.costPrice,
+        round: roundUnitCost
       })
       costs.set(product.id, hppPerPortion)
       continue
     }
     const costPrice = Number(product.costPrice || 0)
-    costs.set(product.id, costPrice > 0 ? roundCost(costPrice) : null)
+    costs.set(product.id, costPrice > 0 ? roundUnitCost(costPrice) : null)
   }
   return costs
 }
@@ -202,7 +207,7 @@ function bundleUnitCost(bundle, costs) {
     if (cost == null) return null
     total += cost * (Number(component.quantity) || 1)
   }
-  return roundCost(total)
+  return roundUnitCost(total)
 }
 
 // Every product id whose cost an order needs: lines and bundle components.

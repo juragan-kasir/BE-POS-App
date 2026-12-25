@@ -1,7 +1,7 @@
 'use strict'
 const db = require('../../../db/models')
 const { completedSaleSql } = require('../../../utils/completedSaleSql')
-const { refundNetOfTaxSql, REFUND_ORDER_JOIN } = require('../../../utils/refundSql')
+const { lineHppSql, refundLinesSql, step } = require('../../../utils/refundSql')
 const { assertReportStore, getReportStores } = require('./getReportStore')
 const { DEFAULT_TIMEZONE, getStoreDayBounds } = require('../../../utils/businessDate')
 
@@ -68,61 +68,55 @@ const getData = async (req) => {
     replacements.endDate = endBounds.end
   }
 
-  // F6-01: hppSnapshot is a PER-UNIT cost (see order.js's createOrderItems/
-  // createCustomerOrder — costPrice is a per-unit figure, never multiplied
-  // by quantity before being stored) — it must be multiplied by quantity
-  // here, exactly like accountingService.computeOrderCogs already does for
-  // the GL. Summing hppSnapshot alone silently understates COGS for every
-  // line with quantity > 1.
+  // Line figures in whole rupiah (utils/refundSql.js): the order's discount
+  // is shared over its lines by their price, so Σ products = the daily
+  // report's sales after discount; HPP is unit cost × quantity per line.
   const grossRows = await db.sequelize.query(
-    `SELECT oi."product" as "productId",
-            COALESCE(MAX(oi."productName"), 'Unknown') as "productName",
-            COALESCE(SUM(oi."quantity"), 0) as "qtySold",
-            COALESCE(SUM(oi."totalPrice"), 0) as "grossSales",
-            COALESCE(SUM(COALESCE(oi."hppSnapshot", 0) * oi."quantity"), 0) as "grossHpp",
-            COALESCE(SUM(oi."quantity") FILTER (WHERE oi."hppSnapshot" IS NULL), 0) as "qtyTanpaHpp"
-     FROM order_item oi
-     JOIN "order" o ON o.id = oi."order"
-     WHERE ${orderConditions}
-     GROUP BY oi."product"`,
+    `SELECT l."product" as "productId",
+            COALESCE(MAX(l."productName"), 'Unknown') as "productName",
+            COALESCE(SUM(l."quantity"), 0) as "qtySold",
+            COALESCE(SUM(l."totalPrice"), 0) as "grossSales",
+            COALESCE(SUM(${step('l."priceCum"', 'l."totalPrice"', 'l."discountAmount"', 'l."subTotal"')}), 0) as "discount",
+            COALESCE(SUM(${lineHppSql('l.')}), 0) as "grossHpp",
+            COALESCE(SUM(l."quantity") FILTER (WHERE l."hppSnapshot" IS NULL), 0) as "qtyTanpaHpp"
+     FROM (
+       SELECT oi."product", oi."productName", oi."quantity", oi."totalPrice", oi."hppSnapshot",
+              COALESCE(o."discountAmount", 0) as "discountAmount", o."subTotal",
+              SUM(oi."totalPrice") OVER (PARTITION BY oi."order" ORDER BY oi.id) as "priceCum"
+       FROM order_item oi
+       JOIN "order" o ON o.id = oi."order"
+       WHERE ${orderConditions}
+     ) l
+     GROUP BY l."product"`,
     { replacements, type: db.sequelize.QueryTypes.SELECT }
   )
 
-  // F6-03: approved-return reconciliation, aggregated independently of the
-  // gross query above so neither side's rows can multiply the other's
-  // (see the SQL-safety note in getData's header comment / the F6 report).
-  // sales_return_item -> sales_return is many-to-one and
-  // sales_return_item -> order_item (via .orderItem) is many-to-one, so
-  // this join produces at most one row per sales_return_item — it can
-  // never inflate order_item's own gross totals, and multiple approved
-  // returns against the same order_item simply add more (already-1:1)
-  // rows here, which GROUP BY correctly sums once each.
-  let returnConditions = `sr.status = 'approved' AND sr."approvedAt" IS NOT NULL`
+  // Approved returns, by their own approval date, aggregated apart from the
+  // sales above so neither side's rows can multiply the other's.
+  let returnConditions = 'TRUE'
   const returnReplacements = {}
+  let returnStore = ''
   if (stores.length) {
-    returnConditions += ` AND sr."store" IN (:storeIds)`
+    returnStore = ' AND sr."store" IN (:storeIds)'
     returnReplacements.storeIds = stores
   }
   if (replacements.startDate) {
-    returnConditions += ` AND sr."approvedAt" >= :startDate`
+    returnConditions += ` AND rl."approvedAt" >= :startDate`
     returnReplacements.startDate = replacements.startDate
   }
   if (replacements.endDate) {
-    returnConditions += ` AND sr."approvedAt" <= :endDate`
+    returnConditions += ` AND rl."approvedAt" <= :endDate`
     returnReplacements.endDate = replacements.endDate
   }
 
   const returnRows = await db.sequelize.query(
-    `SELECT sri."product" as "productId",
-            COALESCE(MAX(oi."productName"), 'Unknown') as "productName",
-            COALESCE(SUM(${refundNetOfTaxSql()}), 0) as "returnedRevenue",
-            COALESCE(SUM(sri."qty" * COALESCE(oi."hppSnapshot", 0)) FILTER (WHERE sr."restock"), 0) as "returnedHpp"
-     FROM sales_return_item sri
-     JOIN sales_return sr ON sr.id = sri."salesReturn"
-     JOIN order_item oi ON oi.id = sri."orderItem"
-     ${REFUND_ORDER_JOIN}
+    `SELECT rl."product" as "productId",
+            COALESCE(MAX(rl."productName"), 'Unknown') as "productName",
+            COALESCE(SUM(rl.net), 0) as "returnedRevenue",
+            COALESCE(SUM(rl.hpp), 0) as "returnedHpp"
+     FROM ${refundLinesSql(returnStore)} rl
      WHERE ${returnConditions}
-     GROUP BY sri."product"`,
+     GROUP BY rl."product"`,
     { replacements: returnReplacements, type: db.sequelize.QueryTypes.SELECT }
   )
 
@@ -135,7 +129,7 @@ const getData = async (req) => {
       productId: r.productId,
       productName: r.productName,
       qtySold: Number(r.qtySold || 0),
-      grossSales: Number(r.grossSales || 0),
+      grossSales: Number(r.grossSales || 0) - Number(r.discount || 0),
       grossHpp: Number(r.grossHpp || 0),
       // Units sold with an unknown cost (NULL hppSnapshot): their HPP is
       // missing from totalHpp, so this product's profit is overstated.

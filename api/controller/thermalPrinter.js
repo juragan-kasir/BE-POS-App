@@ -109,6 +109,7 @@ const thermalPrinterController = {
           subtotal: Number(order.subTotal) || 0,
           discount: Number(order.discountAmount) || 0,
           tax: Number(order.taxAmount) || 0,
+          serviceCharge: Number(order.serviceChargeAmount) || 0,
           total,
           paymentMethod: order.paymentMethodName || order.paymentMethod || 'Tunai',
           amountPaid: total,

@@ -2990,20 +2990,26 @@ exports.getOrderById = async (req, res) => {
 
 // Each line carries its product's inventory mode, so the return form can tell
 // a cooked recipe dish (make_to_order) from resellable stock (batch B10
-// restock default). Read-only, one query; a deleted product reads null.
+// restock default), and its sold unit, so a receipt reads "250 ml x Rp50".
+// Read-only, one query; a deleted product reads null.
 const withItemInventoryModes = async (order) => {
   const data = order.toJSON()
   const productIds = [...new Set((data.items || []).map((item) => item.product).filter(Boolean))]
   if (productIds.length === 0) return data
   const products = await db.product.findAll({
     where: { id: productIds },
-    attributes: ['id', 'inventoryMode'],
+    attributes: ['id', 'inventoryMode', 'unit'],
     paranoid: false
   })
+  const unitById = new Map(products.map((product) => [product.id, product.unit]))
   // PGA-17: the mode at the order's outlet (drives the return restock form).
   await applyStoreInventoryModes(products, data.store)
   const modeById = new Map(products.map((product) => [product.id, product.inventoryMode]))
-  data.items = data.items.map((item) => ({ ...item, inventoryMode: modeById.get(item.product) ?? null }))
+  data.items = data.items.map((item) => ({
+    ...item,
+    inventoryMode: modeById.get(item.product) ?? null,
+    unit: unitById.get(item.product) ?? null
+  }))
   return data
 }
 

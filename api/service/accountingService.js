@@ -1,6 +1,7 @@
 'use strict'
 const db = require('../../db/models')
 const { reportingBucket } = require('./canonicalPayment')
+const { lineHppSql, refundLinesSql } = require('../../utils/refundSql')
 
 const DEFAULT_ACCOUNTS = [
   {
@@ -549,13 +550,17 @@ async function postOrderJournal({
 // cost, a bundle's components summed). A line whose cost was unknown
 // (hppSnapshot NULL) books no COGS rather than an invented one; the reports
 // surface those lines.
+// Each line is rounded to the rupiah (lineHppSql), the figure the reports use.
 async function computeOrderCogs(orderId) {
-  const items = await db.order_item.findAll({ where: { order: orderId } })
+  const items = await db.order_item.findAll({
+    where: { order: orderId },
+    attributes: ['quantity', [db.sequelize.literal(lineHppSql('')), 'lineHpp']]
+  })
   let total = 0
   for (const item of items) {
     const qty = Number(item.quantity) || 0
     if (qty <= 0) continue
-    total += (Number(item.hppSnapshot) || 0) * qty
+    total += Number(item.get('lineHpp')) || 0
   }
   return toNumber(total)
 }
@@ -806,7 +811,6 @@ async function postSalesReturnJournal({
   refundAmount,
   refundMethod,
   restock = true,
-  items,
   date,
   createdBy
 }) {
@@ -814,18 +818,19 @@ async function postSalesReturnJournal({
 
   // Batch B10: goods not put back into stock keep their cost as a loss — no
   // inventory debit, no COGS reversal.
-  let cogsReturned = 0
-  for (const it of restock ? items || [] : []) {
-    const qty = Math.floor(Number(it.qty)) || 0
-    if (qty <= 0) continue
-    let hpp = 0
-    if (it.orderItem) {
-      const oi = await db.order_item.findByPk(it.orderItem)
-      hpp = Number(oi?.hppSnapshot) || 0
-    }
-    cogsReturned += hpp * qty
-  }
-  cogsReturned = toNumber(cogsReturned)
+  // The refund carries its share of tax and service charge, so those come off
+  // their own accounts; only the rest reduces sales. Same shares as the
+  // reports (utils/refundSql.js).
+  const [share] = await db.sequelize.query(
+    `SELECT COALESCE(SUM(rl.tax), 0) AS tax, COALESCE(SUM(rl.service), 0) AS service,
+            COALESCE(SUM(rl.hpp), 0) AS hpp
+       FROM ${refundLinesSql(' AND sr."order" = :orderId')} rl
+      WHERE rl."returnId" = :returnId`,
+    { replacements: { orderId, returnId }, type: db.sequelize.QueryTypes.SELECT }
+  )
+  const taxReturned = toNumber(share?.tax)
+  const serviceReturned = toNumber(share?.service)
+  const cogsReturned = restock ? toNumber(share?.hpp) : 0
 
   if (refund <= 0 && cogsReturned <= 0) return null
 
@@ -841,13 +846,22 @@ async function postSalesReturnJournal({
     )
     if (!revenueAcc || !payoutAcc) return null
     const payoutName = isCashRefund ? 'Cash' : 'Bank & E-Wallet'
-    lines.push(
-      {
-        account: revenueAcc.id,
-        debit: refund,
+    for (const [code, amount, what] of [
+      ['4000', toNumber(refund - taxReturned - serviceReturned), 'revenue'],
+      ['2100', taxReturned, 'tax'],
+      ['4100', serviceReturned, 'service charge']
+    ]) {
+      if (amount <= 0) continue
+      const acc = code === '4000' ? revenueAcc : await findOrCreateAccount(store, code)
+      if (!acc) return null
+      lines.push({
+        account: acc.id,
+        debit: amount,
         credit: 0,
-        description: `Refund revenue for ${returnNumber}`
-      },
+        description: `Refund ${what} for ${returnNumber}`
+      })
+    }
+    lines.push(
       {
         account: payoutAcc.id,
         debit: 0,
