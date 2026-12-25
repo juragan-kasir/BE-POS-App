@@ -44,6 +44,8 @@ const MENU_WRITE_GATED_ROUTES = Object.freeze({
   'goodsReceipt.js': gate('/goods-receipt', ['add', 'view', 'delete']),
   'goodsRequest.js': gate('/goods-request', CRUD),
   'ingredient.js': gate('/ingredient', CRUD),
+  // Same menu as production orders: whoever may produce may process.
+  'ingredientProcessing.js': gate('/production-order', CRUD),
   'ingredientCategory.js': gate('/ingredient-category', ALL6),
   'location.js': gate('/location-list', ALL6, { exclude: ['/store-configuration', '/owner-pin'] }),
   'product.js': gate('/product-list', ALL6),

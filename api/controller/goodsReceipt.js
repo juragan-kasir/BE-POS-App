@@ -10,7 +10,7 @@ const batchService = require('../service/batchService')
 const { adjustProductStock } = require('../service/stockMutationService')
 const {
   ingredientBaseUnitCost,
-  ingredientPurchaseUnitCost
+  ingredientCostColumns
 } = require('../service/itemCostService')
 const {
   enqueueAccountingJob,
@@ -249,7 +249,7 @@ const applyCostPrice = async ({ item, qty, store, transaction }) => {
       const newBaseCost =
         (oldStock * oldBaseCost + qtyStock * baseUnitCost) / (oldStock + qtyStock)
       await ingredient.update(
-        { costPrice: ingredientPurchaseUnitCost(newBaseCost, ingredient) },
+        ingredientCostColumns(newBaseCost, ingredient),
         { transaction }
       )
     }

@@ -295,6 +295,7 @@ const routes = [
   { path: '/audit-log', route: auditLogRoutes },
   { path: '/receipt', route: receiptRoutes },
   { path: '/production-order', route: productionOrderRoutes },
+  { path: '/ingredient-processing', route: require('./routes/ingredientProcessing') },
   { path: '/goods-receipt', route: goodsReceiptRoutes },
   { path: '/goods-request', route: goodsRequestRoutes },
   { path: '/business-trip', route: businessTripRoutes },

@@ -754,7 +754,9 @@ module.exports = async () => {
     // CON-2 G7: user.mustChangePassword (B42).
     '20261225000001-user-must-change-credential',
     // Booking domain (B43).
-    '20261226000001-booking-domain'
+    '20261226000001-booking-domain',
+    // Ingredient processing (B45).
+    '20261228000001-ingredient-processing'
   ]
   try {
     const { Sequelize } = require('sequelize')

@@ -22,10 +22,16 @@ const db = require('../../db/models')
  */
 
 // Cost of ONE base unit of an ingredient (e.g. per gram from a per-kg price).
+// costPrice is whole rupiah per purchase unit; exactBaseCost is the same
+// average without that rounding (a meatball of Rp8.571,43). It only counts
+// while both still agree: a price typed by hand replaces it.
 const ingredientBaseUnitCost = (ingredient) => {
   const costPrice = Number(ingredient?.costPrice || 0)
   const factor = Number(ingredient?.conversionFactor)
-  return factor > 0 ? costPrice / factor : costPrice
+  const units = factor > 0 ? factor : 1
+  const exact = Number(ingredient?.exactBaseCost || 0)
+  if (exact > 0 && Math.round(exact * units) === Math.round(costPrice)) return exact
+  return costPrice / units
 }
 
 // Back to the stored convention: price of one purchase unit, whole rupiah
@@ -34,6 +40,12 @@ const ingredientPurchaseUnitCost = (baseUnitCost, ingredient) => {
   const factor = Number(ingredient?.conversionFactor)
   return Math.round(baseUnitCost * (factor > 0 ? factor : 1))
 }
+
+// The columns to write when an average cost changes.
+const ingredientCostColumns = (baseUnitCost, ingredient) => ({
+  costPrice: ingredientPurchaseUnitCost(baseUnitCost, ingredient),
+  exactBaseCost: Math.round(baseUnitCost * 1e8) / 1e8
+})
 
 const roundCost = (value) => Math.round(value * 100) / 100
 
@@ -171,7 +183,7 @@ async function resolveProductUnitCosts(productIds, store, transaction) {
   const ingredients = ingredientIds.length
     ? await db.ingredient.findAll({
         where: { id: ingredientIds },
-        attributes: ['id', 'costPrice', 'conversionFactor'],
+        attributes: ['id', 'costPrice', 'exactBaseCost', 'conversionFactor'],
         transaction
       })
     : []
@@ -262,6 +274,7 @@ module.exports = {
   refreshProductCosting,
   ingredientBaseUnitCost,
   ingredientPurchaseUnitCost,
+  ingredientCostColumns,
   recipeYield,
   recipeUnitCost,
   recipeCosting,

@@ -84,7 +84,7 @@ const costingForBoms = async (boms) => {
     ingredientIds.length
       ? db.ingredient.findAll({
           where: { id: ingredientIds },
-          attributes: ['id', 'name', 'costPrice', 'conversionFactor']
+          attributes: ['id', 'name', 'costPrice', 'exactBaseCost', 'conversionFactor']
         })
       : []
   ])
