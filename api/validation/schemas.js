@@ -1175,6 +1175,49 @@ exports.adjustIngredientStockSchema = z.object({
   idempotencyKey: z.string().max(255).optional().nullable()
 })
 
+// ===================== Ingredient processing =====================
+// Quantities are in the ingredient's base unit; the controller's service
+// checks decimals against that unit.
+const processingQty = z.coerce.number().finite().positive().max(999999.9999)
+exports.createIngredientProcessingSchema = z.object({
+  store: strToNum().optional().nullable(),
+  processDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  // The first input is the main material the yield is measured against.
+  inputs: z
+    .array(z.object({ ingredientId: z.coerce.number().int().positive(), qty: processingQty }))
+    .min(1)
+    .max(50),
+  outputs: z
+    .array(
+      z.object({
+        ingredientId: z.coerce.number().int().positive(),
+        qty: processingQty,
+        rejectQty: z.coerce.number().finite().nonnegative().max(999999.9999).optional().default(0),
+        weight: z.coerce.number().finite().min(0.0001).max(100000).optional().default(1)
+      })
+    )
+    .min(1)
+    .max(20),
+  extraCosts: z
+    .array(
+      z.object({
+        name: z.string().trim().min(1).max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)),
+        amount: z.coerce.number().int().positive().max(1000000000)
+      })
+    )
+    .max(20)
+    .optional()
+    .default([]),
+  notes: z.string().max(500, tooLong(500)).optional().nullable(),
+  allowMissingCost: z.boolean().optional().default(false),
+  idempotencyKey: z.string().min(1).max(100).optional().nullable()
+})
+
+exports.cancelIngredientProcessingSchema = z.object({
+  store: strToNum().optional().nullable(),
+  reason: z.string().trim().min(1).max(200, tooLong(200))
+})
+
 // ===================== User =====================
 const userBaseSchema = z.object({
   userName: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Username is required'),

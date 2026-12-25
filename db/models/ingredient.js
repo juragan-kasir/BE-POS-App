@@ -54,6 +54,12 @@ module.exports = (sequelize, DataTypes) => {
         type: DataTypes.INTEGER,
         defaultValue: 0
       },
+      // Average cost of one BASE unit without the rupiah rounding of
+      // costPrice (itemCostService.ingredientBaseUnitCost). Migration B45.
+      exactBaseCost: {
+        type: DataTypes.DECIMAL(20, 8),
+        allowNull: true
+      },
       status: {
         type: DataTypes.STRING(20),
         defaultValue: 'active'

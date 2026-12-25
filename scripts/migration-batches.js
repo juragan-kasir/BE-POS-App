@@ -554,6 +554,14 @@ const E2_BATCHES = Object.freeze({
     // Safe before or after the deploy: without it PostgreSQL rounds the
     // snapshot to two decimals as before.
     openGates: []
+  }),
+  B45: deepFreeze({
+    id: 'B45',
+    title: 'Ingredient processing tables, ingredient.exactBaseCost',
+    expectedCount: 1,
+    migrations: ['20261228000001-ingredient-processing.js'],
+    // The ingredient model selects exactBaseCost, so run B45 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -600,7 +608,8 @@ const BATCH_ORDER = Object.freeze([
   'B41',
   'B42',
   'B43',
-  'B44'
+  'B44',
+  'B45'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

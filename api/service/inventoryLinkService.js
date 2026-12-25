@@ -252,7 +252,7 @@ async function duplicateInventoryCandidates({ store = null } = {}) {
   }
   const ingredients = await db.ingredient.findAll({
     where: store ? { store } : {},
-    attributes: ['id', 'name', 'store', 'stock', 'minStock', 'baseUnit', 'unit', 'costPrice', 'conversionFactor', 'status']
+    attributes: ['id', 'name', 'store', 'stock', 'minStock', 'baseUnit', 'unit', 'costPrice', 'exactBaseCost', 'conversionFactor', 'status']
   })
   const key = (name) => String(name || '').trim().toLowerCase()
   const ingredientByStoreName = new Map(ingredients.map((i) => [`${i.store}|${key(i.name)}`, i]))

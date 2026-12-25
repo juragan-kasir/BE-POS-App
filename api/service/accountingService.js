@@ -1294,6 +1294,56 @@ async function syncExpenseJournalFromState({ expenseId, transaction }) {
   })
 }
 
+// Grinding, gas and wages of a processing run become part of what the pieces
+// cost: Dr Inventory, Cr Cash. The materials stay inside Inventory, so they
+// need no entry; the sale's COGS journal takes the whole cost out again.
+async function postIngredientProcessingJournal({
+  store,
+  processingId,
+  processNo,
+  amount,
+  date,
+  createdBy,
+  transaction
+}) {
+  const total = toNumber(amount)
+  if (total <= 0) return null
+  const inventoryAcc = await findOrCreateAccount(store, '1200')
+  const cashAcc = await findOrCreateAccount(store, '1000')
+  if (!inventoryAcc || !cashAcc) return null
+  const description = `Biaya olah bahan ${processNo}`
+  return createJournalEntry({
+    store,
+    date,
+    description,
+    sourceType: 'ingredient_processing',
+    referenceId: processingId,
+    lines: [
+      { account: inventoryAcc.id, debit: total, credit: 0, description },
+      { account: cashAcc.id, debit: 0, credit: total, description }
+    ],
+    createdBy,
+    transaction
+  })
+}
+
+async function reverseIngredientProcessingJournal({ store, processingId, createdBy, transaction }) {
+  const originalEntry = await db.journal_entry.findOne({
+    where: { store, sourceType: 'ingredient_processing', referenceId: processingId },
+    transaction
+  })
+  // The original may still be waiting in the queue: retry after it.
+  if (!originalEntry) throw new Error(`Journal of ingredient processing ${processingId} is not posted yet`)
+  return createReversalEntry({
+    store,
+    originalEntry,
+    sourceType: 'ingredient_processing_reversal',
+    referenceId: processingId,
+    createdBy,
+    transaction
+  })
+}
+
 module.exports = {
   DEFAULT_ACCOUNTS,
   ensureDefaultAccounts,
@@ -1316,5 +1366,7 @@ module.exports = {
   deleteExpenseJournal,
   syncExpenseJournal,
   syncExpenseJournalFromState,
-  postOvertimePayrollJournal
+  postOvertimePayrollJournal,
+  postIngredientProcessingJournal,
+  reverseIngredientProcessingJournal
 }

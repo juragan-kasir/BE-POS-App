@@ -252,5 +252,13 @@ module.exports = {
   'roleType tidak valid': 'Invalid roleType',
   'storeId tidak valid': 'Invalid storeId',
   'tenantId tidak valid': 'Invalid tenantId',
-  'Diskon tidak boleh melebihi total harga': 'The discount cannot exceed the total price'
+  'Diskon tidak boleh melebihi total harga': 'The discount cannot exceed the total price',
+  'Bahan tidak ditemukan di outlet ini': 'Ingredient not found in this outlet',
+  'Olahan tidak ditemukan': 'Processing run not found',
+  'Olahan ini sudah dibatalkan': 'This run is already cancelled',
+  'Olahan ini sudah tersimpan dengan isi yang berbeda. Muat ulang halaman.':
+    'This run was already saved with different contents. Reload the page.',
+  'Satu bahan hanya boleh dipakai sekali, sebagai bahan atau sebagai hasil':
+    'An ingredient can be used only once, as a material or as a result',
+  'Tanggal olahan tidak boleh lewat dari hari ini': 'The processing date cannot be in the future'
 }
