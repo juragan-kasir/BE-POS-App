@@ -6,6 +6,7 @@ const Location = db.location
 const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { scalarStoreScope, tenantStoreWhere } = require('../../utils/tenantScope')
+const { reservationSpan, shiftDate, spansOverlap } = require('../../utils/reservationSpan')
 
 exports.getAll = async (req, res) => {
   const store = req.query.store ||
@@ -234,7 +235,7 @@ exports.update = async (req, res) => {
       guestCount: guestCount ?? reservation.guestCount,
       reservationDate: reservationDate ?? reservation.reservationDate,
       startTime: startTime ?? reservation.startTime,
-      endTime: endTime ?? reservation.endTime,
+      endTime: endTime === undefined ? reservation.endTime : endTime || null,
       notes: notes ?? reservation.notes,
       status: status ?? reservation.status,
       tableId: tableId !== undefined ? tableId : reservation.tableId,
@@ -324,33 +325,28 @@ exports.getAvailableTables = async (req, res) => {
       where: { store, status: 'available' }
     })
 
-    const conflictingReservations = await Reservation.findAll({
+    const wanted = reservationSpan({ reservationDate: date, startTime, endTime })
+    if (!wanted) {
+      return res
+        .status(400)
+        .json({ success: false, message: 'date and startTime are required' })
+    }
+
+    // The day before and after too: 23:00-01:00 reaches into the next date.
+    const nearby = await Reservation.findAll({
       where: {
         store,
-        reservationDate: date,
-        status: ['pending', 'confirmed'],
-        [db.Sequelize.Op.or]: endTime
-          ? [
-              {
-                startTime: { [db.Sequelize.Op.lt]: endTime },
-                endTime: { [db.Sequelize.Op.gt]: startTime }
-              },
-              { startTime: { [db.Sequelize.Op.lt]: endTime }, endTime: null }
-            ]
-          : [
-              {
-                startTime: {
-                  [db.Sequelize.Op.lt]:
-                    `${String(Number(startTime.split(':')[0]) + 2).padStart(2, '0')}:00`
-                },
-                endTime: { [db.Sequelize.Op.gt]: startTime }
-              }
-            ]
+        reservationDate: {
+          [db.Sequelize.Op.in]: [-1, 0, 1].map((days) => shiftDate(date, days))
+        },
+        status: ['pending', 'confirmed']
       }
     })
 
     const reservedTableIds = new Set(
-      conflictingReservations.filter((r) => r.tableId).map((r) => r.tableId)
+      nearby
+        .filter((r) => r.tableId && spansOverlap(wanted, reservationSpan(r)))
+        .map((r) => r.tableId)
     )
     const available = allTables.filter((t) => !reservedTableIds.has(t.id))
 
