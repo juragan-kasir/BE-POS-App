@@ -2769,6 +2769,27 @@ const attemptOrderAccountingEntries = async ({ orderJournalJob, cogsJournalJob }
   }
 }
 
+// The register history lists what a customer handed over and got back. Only
+// cash payments count; an order paid without cash reads null.
+const withCashTender = async (orders) => {
+  if (orders.length === 0) return orders
+  const rows = await db.sequelize.query(
+    `SELECT t."order" AS id,
+            SUM(COALESCE(t."cashReceived", t.amount))::float8 AS received,
+            SUM(COALESCE(t."changeGiven", 0))::float8 AS change
+       FROM "transaction" t
+      WHERE t."order" IN (:ids) AND t.amount > 0 AND t."typePayment" IN ('cash', 'CASH')
+        AND t."deletedAt" IS NULL
+      GROUP BY t."order"`,
+    {
+      replacements: { ids: orders.map((order) => order.id) },
+      type: db.sequelize.QueryTypes.SELECT
+    }
+  )
+  const byId = new Map(rows.map(({ id, received, change }) => [id, { received, change }]))
+  return orders.map((order) => ({ ...order.toJSON(), cashTender: byId.get(order.id) ?? null }))
+}
+
 exports.getOrdersByStore = async (req, res) => {
   const { store, status, date, table, startDate, endDate, page, limit, cashRegisterId, window } =
     req.query
@@ -2905,7 +2926,7 @@ exports.getOrdersByStore = async (req, res) => {
 
     return res.status(200).json({
       message: 'Success',
-      data: orders,
+      data: cashRegisterId ? await withCashTender(orders) : orders,
       pagination: {
         total,
         page: pageNum,

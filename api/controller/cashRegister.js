@@ -215,6 +215,10 @@ async function computeCashLedgerSummary({
     `SELECT COALESCE(SUM(COALESCE(t."cashReceived", t.amount) - COALESCE(t."changeGiven", 0)), 0) as "cashSalesReceived",
             COALESCE(SUM(CASE WHEN t."amount" > 0 THEN COALESCE(t."cashReceived", t.amount) - COALESCE(t."changeGiven", 0) ELSE 0 END), 0) as "cashSettlements",
             COALESCE(SUM(CASE WHEN t."amount" < 0 THEN -(COALESCE(t."cashReceived", t.amount) - COALESCE(t."changeGiven", 0)) ELSE 0 END), 0) as "cashRefundsTotal",
+            COALESCE(SUM(CASE WHEN t."amount" > 0 THEN COALESCE(t."cashReceived", t.amount) ELSE 0 END), 0) as "cashTendered",
+            COALESCE(SUM(CASE WHEN t."amount" > 0 THEN COALESCE(t."changeGiven", 0) ELSE 0 END), 0) as "changeGiven",
+            COUNT(CASE WHEN t."amount" > 0 AND COALESCE(t."changeGiven", 0) > 0 THEN 1 END)::int as "changeCount",
+            COUNT(CASE WHEN t."amount" > 0 AND COALESCE(t."changeGiven", 0) = 0 THEN 1 END)::int as "exactCount",
             COALESCE(SUM(CASE WHEN t."amount" < 0 THEN -t."amount" ELSE 0 END), 0) as "refundsTotal",
             COUNT(CASE WHEN t."amount" < 0 THEN 1 END)::int as "refundCount"
        FROM "transaction" t
@@ -273,7 +277,17 @@ async function computeCashLedgerSummary({
     expectedCash,
     cashRefundsTotal,
     refundsTotal,
-    refundCount
+    refundCount,
+    // The cash that passed over the counter: tendered − change − refunds =
+    // cashSalesReceived. Counts are cash payments with and without change.
+    cashTender: {
+      received: Number(cashSalesRow.cashTendered || 0),
+      change: Number(cashSalesRow.changeGiven || 0),
+      changeCount: Number(cashSalesRow.changeCount || 0),
+      exactCount: Number(cashSalesRow.exactCount || 0),
+      refunds: cashRefundsTotal,
+      net: cashSalesReceived
+    }
   }
 }
 
@@ -1785,7 +1799,8 @@ const cashRegisterController = {
         cashExpenses,
         activeCashIn,
         activeCashOut,
-        expectedCash
+        expectedCash,
+        cashTender
       } = await computeCashLedgerSummary({
         registerId: cashRegister.id,
         store,
@@ -1806,6 +1821,7 @@ const cashRegisterController = {
           activeCashOut,
           totalTransactions: Number(salesAgg.totalTransactions || 0),
           expectedCash,
+          cashTender,
           otherStaff: await otherStaffActivity({
             registerId: cashRegister.id,
             ownerId: cashRegister.user
@@ -2249,6 +2265,17 @@ const cashRegisterController = {
         openedAt: register.openedAt,
         endAt: register.closedAt || new Date()
       })
+      // Read from the ledger rows, not the close snapshot, so registers
+      // closed before this figure existed show it too.
+      data.reconciliation.cashTender = (
+        await computeCashLedgerSummary({
+          registerId: register.id,
+          store: register.store,
+          openingBalance: register.openingBalance,
+          openedAt: register.openedAt,
+          endAt: register.closedAt || new Date()
+        })
+      ).cashTender
 
       return res.status(200).json({
         success: true,
