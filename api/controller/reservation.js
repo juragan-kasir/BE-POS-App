@@ -7,6 +7,89 @@ const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { scalarStoreScope, tenantStoreWhere } = require('../../utils/tenantScope')
 const { reservationSpan, shiftDate, spansOverlap } = require('../../utils/reservationSpan')
+const { withDeadlockRetry } = require('../../utils/deadlockRetry')
+
+// Only these hold their table; a cancelled, finished or missed one does not.
+const HOLDING = ['pending', 'confirmed']
+
+const reservationError = (statusCode, message, code) =>
+  Object.assign(new Error(message), { statusCode, code })
+
+// Reservations that could overlap `slot`: 23:00-01:00 reaches into the next
+// date, so the day before and after count too.
+const findOverlapping = async (slot, where, transaction) => {
+  const span = reservationSpan(slot)
+  if (!span) return []
+  const nearby = await Reservation.findAll({
+    where: {
+      ...where,
+      reservationDate: {
+        [Op.in]: [-1, 0, 1].map((days) => shiftDate(slot.reservationDate, days))
+      }
+    },
+    transaction
+  })
+  return nearby.filter((row) => spansOverlap(span, reservationSpan(row)))
+}
+
+// Locks the table, so of two requests for the same table and time the second
+// one waits and then sees the first.
+const lockTable = async (id, store, transaction) => {
+  const table = await Table.findOne({
+    where: { id, store },
+    transaction,
+    lock: transaction.LOCK.UPDATE
+  })
+  if (!table) throw reservationError(400, 'Table not found')
+  return table
+}
+
+const assertTableFree = async (slot, { statuses = HOLDING, exceptId } = {}, transaction) => {
+  const taken = await findOverlapping(
+    slot,
+    {
+      tableId: slot.tableId,
+      status: statuses,
+      ...(exceptId ? { id: { [Op.ne]: exceptId } } : {})
+    },
+    transaction
+  )
+  if (taken.length > 0) {
+    throw reservationError(
+      409,
+      'This table is already reserved at that time',
+      'RESERVATION_TABLE_CONFLICT'
+    )
+  }
+}
+
+// What an update must be checked against. Moving a reservation (or bringing a
+// cancelled one back) needs a free table; confirming needs one that nobody
+// else was confirmed for. Other edits pass, so an old double booking can
+// still be corrected.
+const statusesToCheck = (before, after) => {
+  if (!after.tableId || !HOLDING.includes(after.status)) return []
+  const time = (value) => String(value || '').slice(0, 5)
+  const moved =
+    Number(after.tableId) !== Number(before.tableId) ||
+    String(after.reservationDate).slice(0, 10) !== String(before.reservationDate).slice(0, 10) ||
+    time(after.startTime) !== time(before.startTime) ||
+    time(after.endTime) !== time(before.endTime)
+  if (moved || !HOLDING.includes(before.status)) return HOLDING
+  return after.status === 'confirmed' && before.status !== 'confirmed' ? ['confirmed'] : []
+}
+
+const sendError = (res, error) => {
+  if (error.statusCode) {
+    return res.status(error.statusCode).json({
+      success: false,
+      message: error.message,
+      ...(error.code ? { code: error.code } : {})
+    })
+  }
+  console.error('Error:', error)
+  return res.status(500).json({ success: false, message: 'Internal Server Error' })
+}
 
 exports.getAll = async (req, res) => {
   const store = req.query.store ||
@@ -134,16 +217,7 @@ exports.create = async (req, res) => {
       })
     }
 
-    if (tableId) {
-      const table = await Table.findOne({ where: { id: tableId, store } })
-      if (!table) {
-        return res
-          .status(400)
-          .json({ success: false, message: 'Table not found' })
-      }
-    }
-
-    const reservation = await Reservation.create({
+    const values = {
       store,
       tableId: tableId || null,
       customerName,
@@ -156,7 +230,16 @@ exports.create = async (req, res) => {
       notes,
       status: 'pending',
       createdBy: req.user?.id
-    })
+    }
+    const reservation = await withDeadlockRetry(() =>
+      db.sequelize.transaction(async (transaction) => {
+        if (tableId) {
+          await lockTable(tableId, store, transaction)
+          await assertTableFree(values, {}, transaction)
+        }
+        return Reservation.create(values, { transaction })
+      })
+    )
 
     createAudit(
       req,
@@ -172,10 +255,7 @@ exports.create = async (req, res) => {
       data: reservation
     })
   } catch (error) {
-    console.error('Error:', error)
-    return res
-      .status(500)
-      .json({ success: false, message: 'Internal Server Error' })
+    return sendError(res, error)
   }
 }
 
@@ -208,51 +288,57 @@ exports.update = async (req, res) => {
   } = req.body
 
   try {
-    const reservation = await Reservation.findOne({
+    const found = await Reservation.findOne({
       where: scalarStoreScope(req, { id })
     })
-    if (!reservation) {
+    if (!found) {
       return res
         .status(404)
         .json({ success: false, message: 'Reservation not found' })
     }
 
-    if (tableId) {
-      const table = await Table.findOne({
-        where: { id: tableId, store: store ?? reservation.store }
+    const reservation = await withDeadlockRetry(() =>
+      db.sequelize.transaction(async (transaction) => {
+        // Read again per attempt: a retry must compare with the saved values.
+        const reservation = await Reservation.findByPk(found.id, { transaction })
+        if (!reservation) throw reservationError(404, 'Reservation not found')
+        const after = {
+          reservationDate: reservationDate ?? reservation.reservationDate,
+          startTime: startTime ?? reservation.startTime,
+          endTime: endTime === undefined ? reservation.endTime : endTime || null,
+          status: status ?? reservation.status,
+          tableId: tableId === undefined ? reservation.tableId : tableId
+        }
+        const statuses = statusesToCheck(reservation, after)
+        if (tableId || statuses.length > 0) {
+          await lockTable(after.tableId, store ?? reservation.store, transaction)
+        }
+        if (statuses.length > 0) {
+          await assertTableFree(after, { statuses, exceptId: reservation.id }, transaction)
+        }
+
+        await reservation.update(
+          {
+            ...after,
+            customerName: customerName ?? reservation.customerName,
+            customerPhone: customerPhone ?? reservation.customerPhone,
+            customerEmail: customerEmail ?? reservation.customerEmail,
+            guestCount: guestCount ?? reservation.guestCount,
+            notes: notes ?? reservation.notes,
+            modifiedBy: req.user?.id
+          },
+          { transaction }
+        )
+
+        if (after.tableId) {
+          await Table.update(
+            { status: after.status === 'confirmed' ? 'reserved' : 'available' },
+            { where: { id: after.tableId }, transaction }
+          )
+        }
+        return reservation
       })
-      if (!table) {
-        return res
-          .status(400)
-          .json({ success: false, message: 'Table not found' })
-      }
-    }
-
-    await reservation.update({
-      customerName: customerName ?? reservation.customerName,
-      customerPhone: customerPhone ?? reservation.customerPhone,
-      customerEmail: customerEmail ?? reservation.customerEmail,
-      guestCount: guestCount ?? reservation.guestCount,
-      reservationDate: reservationDate ?? reservation.reservationDate,
-      startTime: startTime ?? reservation.startTime,
-      endTime: endTime === undefined ? reservation.endTime : endTime || null,
-      notes: notes ?? reservation.notes,
-      status: status ?? reservation.status,
-      tableId: tableId !== undefined ? tableId : reservation.tableId,
-      modifiedBy: req.user?.id
-    })
-
-    const resolvedStatus = status || reservation.status
-    const resolvedTableId =
-      tableId !== undefined ? tableId : reservation.tableId
-    if (resolvedTableId) {
-      const tableStatus =
-        resolvedStatus === 'confirmed' ? 'reserved' : 'available'
-      await Table.update(
-        { status: tableStatus },
-        { where: { id: resolvedTableId } }
-      )
-    }
+    )
 
     createAudit(
       req,
@@ -268,10 +354,7 @@ exports.update = async (req, res) => {
       data: reservation
     })
   } catch (error) {
-    console.error('Error:', error)
-    return res
-      .status(500)
-      .json({ success: false, message: 'Internal Server Error' })
+    return sendError(res, error)
   }
 }
 
@@ -322,32 +405,20 @@ exports.getAvailableTables = async (req, res) => {
     }
 
     const allTables = await Table.findAll({
-      where: { store, status: 'available' }
+      // The other statuses say how the table is now, not at that time: a table
+      // confirmed for tomorrow is marked `reserved` already.
+      where: { store, status: { [Op.ne]: 'maintenance' } }
     })
 
-    const wanted = reservationSpan({ reservationDate: date, startTime, endTime })
-    if (!wanted) {
+    const slot = { reservationDate: date, startTime, endTime }
+    if (!reservationSpan(slot)) {
       return res
         .status(400)
         .json({ success: false, message: 'date and startTime are required' })
     }
 
-    // The day before and after too: 23:00-01:00 reaches into the next date.
-    const nearby = await Reservation.findAll({
-      where: {
-        store,
-        reservationDate: {
-          [db.Sequelize.Op.in]: [-1, 0, 1].map((days) => shiftDate(date, days))
-        },
-        status: ['pending', 'confirmed']
-      }
-    })
-
-    const reservedTableIds = new Set(
-      nearby
-        .filter((r) => r.tableId && spansOverlap(wanted, reservationSpan(r)))
-        .map((r) => r.tableId)
-    )
+    const overlapping = await findOverlapping(slot, { store, status: HOLDING })
+    const reservedTableIds = new Set(overlapping.map((row) => row.tableId))
     const available = allTables.filter((t) => !reservedTableIds.has(t.id))
 
     return res.status(200).json({ success: true, data: available })

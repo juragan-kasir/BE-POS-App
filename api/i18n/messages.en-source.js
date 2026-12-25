@@ -246,6 +246,7 @@ module.exports = {
   'Supplier not found': 'Supplier tidak ditemukan',
   'Supplier score not found': 'Skor supplier tidak ditemukan',
   'System accounts cannot be deleted': 'Akun sistem tidak dapat dihapus',
+  'This table is already reserved at that time': 'Meja ini sudah dipesan di jam itu. Pilih meja atau jam lain.',
   'Table not found': 'Meja tidak ditemukan',
   'Table not found for this store': 'Meja tidak ditemukan di toko ini',
   'Table number already exists in this store': 'Nomor meja sudah ada di toko ini',
