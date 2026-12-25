@@ -5,6 +5,44 @@ const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
 
+const sameText = (a, b) =>
+  String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
+
+// The approved request becomes a purchase order, whose receipt adds
+// qty * conversionToBase to stock. A line in the ingredient's own purchase
+// unit must carry its pack size: 5 packs of 10 slices are 50, not 5.
+const ingredientConversions = async (items, store, transaction) => {
+  const lines = items.filter((it) => !it.product)
+  const names = lines
+    .map((it) => String(it.ingredientName || it.productName || '').trim())
+    .filter(Boolean)
+  const ids = lines.map((it) => it.ingredient).filter(Boolean)
+  if (!store || (names.length === 0 && ids.length === 0)) return () => 1
+  const ingredients = await db.ingredient.findAll({
+    where: {
+      store,
+      [Op.or]: [
+        { id: { [Op.in]: ids } },
+        ...names.map((name) => ({
+          name: { [Op.iLike]: name.replace(/[\\%_]/g, '\\$&') }
+        }))
+      ]
+    },
+    attributes: ['id', 'name', 'unit', 'conversionFactor'],
+    transaction
+  })
+  return (item) => {
+    if (item.product) return 1
+    const ingredient = item.ingredient
+      ? ingredients.find((ing) => Number(ing.id) === Number(item.ingredient))
+      : ingredients.find((ing) =>
+          sameText(ing.name, item.ingredientName || item.productName)
+        )
+    if (!ingredient || !sameText(ingredient.unit, item.unit || 'pcs')) return 1
+    return Number(ingredient.conversionFactor) || 1
+  }
+}
+
 const goodsRequestController = {
   async getAll(req, res) {
     try {
@@ -561,6 +599,11 @@ const goodsRequestController = {
           }
 
           const orderNumber = await nextDocumentNumber('purchase_order', request.store || store, { transaction })
+          const conversionOf = await ingredientConversions(
+            items,
+            request.store || store,
+            transaction
+          )
           const orderItems = items.map((item) => {
             const price = resolvePrice(item)
             const quantity = Number(item.qty || 0)
@@ -574,7 +617,7 @@ const goodsRequestController = {
               price,
               total: quantity * price,
               receivedQuantity: 0,
-              conversionToBase: 1
+              conversionToBase: conversionOf(item)
             }
           })
           const totalAmount = orderItems.reduce(
