@@ -82,3 +82,27 @@ test('a reservation without an end time holds its table for two hours', async ()
   expect(await isFree({ date: '2027-03-05', startTime: '19:00' })).toBe(false)
   expect(await isFree({ date: '2027-03-05', startTime: '20:00', endTime: '21:00' })).toBe(true)
 })
+
+test('the optional fields can be left empty, and the end time can be cleared', async () => {
+  const send = (method, path, body) =>
+    request(app)[method](path).set('Authorization', `Bearer ${token}`).send(body)
+  const created = await send('post', '/reservation', {
+    store: store.id,
+    customerName: 'Budi',
+    customerPhone: '',
+    customerEmail: '',
+    notes: '',
+    guestCount: 2,
+    reservationDate: '2027-03-05',
+    startTime: '23:00',
+    endTime: '01:00',
+    tableId: null
+  })
+  expect(created.status).toBe(201)
+
+  const updated = await send('put', `/reservation/${created.body.data.id}`, { endTime: null })
+  expect(updated.status).toBe(200)
+  const row = await db.reservation.findByPk(created.body.data.id)
+  expect(row.startTime).toBe('23:00:00')
+  expect(row.endTime).toBeNull()
+})

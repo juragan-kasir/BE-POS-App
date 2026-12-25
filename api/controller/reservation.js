@@ -235,7 +235,7 @@ exports.update = async (req, res) => {
       guestCount: guestCount ?? reservation.guestCount,
       reservationDate: reservationDate ?? reservation.reservationDate,
       startTime: startTime ?? reservation.startTime,
-      endTime: endTime ?? reservation.endTime,
+      endTime: endTime === undefined ? reservation.endTime : endTime || null,
       notes: notes ?? reservation.notes,
       status: status ?? reservation.status,
       tableId: tableId !== undefined ? tableId : reservation.tableId,
