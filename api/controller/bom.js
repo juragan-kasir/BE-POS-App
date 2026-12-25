@@ -1,7 +1,7 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
-const { recipeCosting, recipeYield, refreshProductCosting } = require('../service/itemCostService')
+const { recipeCosting, recipeCostLines, recipeYield, refreshProductCosting } = require('../service/itemCostService')
 const { createAudit } = require('../../utils/auditLog')
 const { adoptRecipeMode } = require('../service/recipeModeService')
 const { INVENTORY_ITEM_MODE } = require('../service/inventoryLinkService')
@@ -60,7 +60,8 @@ const validateBomLines = async (lines, store, transaction) => {
   return { bomLines, ingredients }
 }
 
-// Recipe yield (bom_header.totalQty): whole portions, at least 1.
+// Recipe yield (bom_header.totalQty): whole sold units (portions, ml, …),
+// at least 1.
 const parseYield = (value) => {
   if (value === undefined || value === null || value === '') return undefined
   const n = Number(value)
@@ -93,13 +94,16 @@ const costingForBoms = async (boms) => {
     const product = productById.get(bom.productId)
     result.set(
       bom.id,
-      recipeCosting({
-        lines: bom.lines || [],
-        ingredientById,
-        yieldQty: recipeYield(bom),
-        estimate: product?.costPrice,
-        price: product?.price
-      })
+      {
+        ...recipeCosting({
+          lines: bom.lines || [],
+          ingredientById,
+          yieldQty: recipeYield(bom),
+          estimate: product?.costPrice,
+          price: product?.price
+        }),
+        lines: recipeCostLines(bom.lines, ingredientById)
+      }
     )
   }
   return result
@@ -151,7 +155,7 @@ const bomController = {
           {
             model: db.product,
             as: 'productData',
-            attributes: ['id', 'nameProduct', 'sku'],
+            attributes: ['id', 'nameProduct', 'sku', 'unit'],
             where: { inventoryMode: { [Op.ne]: INVENTORY_ITEM_MODE } }
           },
           {
@@ -205,7 +209,7 @@ const bomController = {
           {
             model: db.product,
             as: 'productData',
-            attributes: ['id', 'nameProduct', 'sku', 'composition']
+            attributes: ['id', 'nameProduct', 'sku', 'unit', 'composition']
           },
           {
             model: db.bom_line,
@@ -285,7 +289,7 @@ const bomController = {
         return res.status(400).json({ success: false, message: 'productId must be a positive integer' })
       }
       const product = await db.product.findByPk(productId, {
-        attributes: ['id', 'nameProduct', 'price', 'costPrice', 'inventoryMode']
+        attributes: ['id', 'nameProduct', 'price', 'costPrice', 'inventoryMode', 'unit']
       })
       if (!product) {
         return res.status(404).json({ success: false, message: 'Product not found' })
@@ -306,6 +310,7 @@ const bomController = {
         data: {
           productId: product.id,
           price: Number(product.price) || 0,
+          unit: product.unit || 'pcs',
           estimate: Number(product.costPrice) || 0,
           inventoryMode: product.inventoryMode || 'stocked',
           recipes: boms.map((bom) => ({

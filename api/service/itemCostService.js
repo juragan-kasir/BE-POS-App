@@ -37,7 +37,8 @@ const ingredientPurchaseUnitCost = (baseUnitCost, ingredient) => {
 
 const roundCost = (value) => Math.round(value * 100) / 100
 
-// Portions one recipe makes (bom_header.totalQty). The column predates the
+// Sold units one recipe makes (bom_header.totalQty): portions, or ml for a
+// product sold per ml. The column predates the
 // yield and was never written by the API, so 0/empty means one portion.
 const recipeYield = (bomHeader) => {
   const value = Number(bomHeader?.totalQty)
@@ -102,6 +103,24 @@ function recipeCosting({ lines = [], ingredientById = new Map(), yieldQty = 1, e
     missingCost
   }
 }
+
+// Ingredients of a recipe with what each one costs in it, for the product
+// and recipe screens. unitCost is per BASE unit (Rp25 per gram); a line
+// without a purchase price has a null cost.
+const recipeCostLines = (lines, ingredientById) =>
+  (lines || []).map((line) => {
+    const ingredient = ingredientById.get(line.ingredientId)
+    const baseCost = ingredientBaseUnitCost(ingredient)
+    const known = baseCost > 0
+    return {
+      ingredientId: line.ingredientId,
+      name: ingredient?.name ?? null,
+      qty: Number(line.qty),
+      unit: line.unit || 'pcs',
+      unitCost: known ? roundCost(baseCost) : null,
+      cost: known ? roundCost(baseCost * Number(line.qty)) : null
+    }
+  })
 
 /**
  * Unit cost per product at `store`, for the products of one order.
@@ -213,7 +232,8 @@ const refreshProductCosting = async (productId, bomLines, ingredients, transacti
     ingredientById: new Map(ingredients.map((i) => [i.id, i])),
     yieldQty
   })
-  const hpp = costing.status === 'auto' ? Math.round(costing.hppPerPortion) : 0
+  // Two decimals, not whole rupiah: a drink sold per ml costs Rp2,50.
+  const hpp = costing.status === 'auto' ? costing.hppPerPortion : 0
   const price = Number(prod.price || 0)
   const foodCostPersen =
     hpp > 0 && price > 0 ? Math.min(999.99, parseFloat(((hpp / price) * 100).toFixed(2))) : 0
@@ -233,6 +253,7 @@ const refreshProductCosting = async (productId, bomLines, ingredients, transacti
 }
 
 module.exports = {
+  recipeCostLines,
   refreshProductCosting,
   ingredientBaseUnitCost,
   ingredientPurchaseUnitCost,
