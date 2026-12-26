@@ -11,6 +11,12 @@ const reportExportLimiter = createUserEndpointLimiter({
   windowMs: 15 * 60 * 1000,
   max: 20
 })
+// Opening a report on screen is everyday use: every date or report the owner
+// picks is one request, so it gets its own, wider limit than file exports.
+const reportViewLimiter = createUserEndpointLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 300
+})
 
 router.get(
   '/export/:key',
@@ -25,7 +31,7 @@ router.get(
   authorization,
   validateStoreAccess,
   requireReportMenu,
-  reportExportLimiter,
+  reportViewLimiter,
   reportExportController.reportData
 )
 
