@@ -562,6 +562,14 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20261228000001-ingredient-processing.js'],
     // The ingredient model selects exactBaseCost, so run B45 BEFORE the merge.
     openGates: []
+  }),
+  B46: deepFreeze({
+    id: 'B46',
+    title: 'stock_history.wasteValue (discarded ingredients)',
+    expectedCount: 1,
+    migrations: ['20261229000001-stock-history-waste-value.js'],
+    // The stock_history model selects wasteValue, so run B46 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -609,7 +617,8 @@ const BATCH_ORDER = Object.freeze([
   'B42',
   'B43',
   'B44',
-  'B45'
+  'B45',
+  'B46'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

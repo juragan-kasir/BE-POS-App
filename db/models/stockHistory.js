@@ -73,6 +73,16 @@ module.exports = (sequelize, DataTypes) => {
         type: DataTypes.STRING,
         allowNull: true
       },
+      // Rupiah lost on a discarded ingredient (batch B46); NULL = not waste.
+      // pg returns BIGINT as a string.
+      wasteValue: {
+        type: DataTypes.BIGINT,
+        allowNull: true,
+        get() {
+          const value = this.getDataValue('wasteValue')
+          return value == null ? null : Number(value)
+        }
+      },
       createdBy: {
         type: DataTypes.INTEGER
       }

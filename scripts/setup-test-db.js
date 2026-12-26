@@ -756,7 +756,9 @@ module.exports = async () => {
     // Booking domain (B43).
     '20261226000001-booking-domain',
     // Ingredient processing (B45).
-    '20261228000001-ingredient-processing'
+    '20261228000001-ingredient-processing',
+    // Discarded ingredients (B46).
+    '20261229000001-stock-history-waste-value'
   ]
   try {
     const { Sequelize } = require('sequelize')

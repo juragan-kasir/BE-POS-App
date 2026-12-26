@@ -2,7 +2,7 @@
 
 const db = require('../../db/models')
 const { assertDecimalQuantity } = require('../../utils/decimalQuantityGuard')
-const { recipeYield } = require('./itemCostService')
+const { recipeYield, ingredientBaseUnitCost } = require('./itemCostService')
 const { roundQty } = require('../../utils/quantity')
 const { applyStoreInventoryModes } = require('./recipeModeService')
 
@@ -427,7 +427,9 @@ async function adjustIngredientStockBatch({
  * @param {number} params.ingredientId
  * @param {number|null} params.store - the caller's store; the ingredient
  *   must belong to it (null = a global caller, no store check)
- * @param {'add'|'subtract'|'set'} params.mode
+ * @param {'add'|'subtract'|'set'|'waste'} params.mode - 'waste' subtracts and
+ *   books the value of the discarded quantity (stock_history.wasteValue)
+ * @param {number} [params.wasteValue] - only to undo a waste: the value to give back (negative)
  * @param {number} params.quantity - non-negative, ≤ 4 decimals
  * @param {import('sequelize').Transaction} params.transaction - required
  * @returns {Promise<{ingredient: object, quantityBefore: number, quantityChange: number, quantityAfter: number}|null>}
@@ -442,6 +444,7 @@ async function adjustIngredientStock({
   notes = null,
   createdBy = null,
   idempotencyKey = null,
+  wasteValue = null,
   transaction
 }) {
   if (!transaction) {
@@ -453,8 +456,8 @@ async function adjustIngredientStock({
     if (code) e.code = code
     throw e
   }
-  if (!['add', 'subtract', 'set'].includes(mode)) {
-    fail(400, 'type must be one of add, subtract, set')
+  if (!['add', 'subtract', 'set', 'waste'].includes(mode)) {
+    fail(400, 'type must be one of add, subtract, set, waste')
   }
   const qty = Number(quantity)
   if (!Number.isFinite(qty) || qty < 0) {
@@ -476,7 +479,7 @@ async function adjustIngredientStock({
   // Rounded to the column's 4 decimals so before + change === after exactly.
   const round4 = (n) => Math.round(n * 10000) / 10000
   const quantityChange = round4(
-    mode === 'add' ? qty : mode === 'subtract' ? -qty : qty - quantityBefore
+    mode === 'add' ? qty : mode === 'set' ? qty - quantityBefore : -qty
   )
   const quantityAfter = round4(quantityBefore + quantityChange)
   if (quantityAfter < 0) {
@@ -495,7 +498,9 @@ async function adjustIngredientStock({
   }
   ingredient.stock = quantityAfter
 
-  await db.stock_history.create(
+  const lostValue =
+    mode === 'waste' ? Math.round(qty * ingredientBaseUnitCost(ingredient)) : wasteValue
+  const history = await db.stock_history.create(
     {
       store: ingredient.store,
       ingredient: ingredient.id,
@@ -508,12 +513,20 @@ async function adjustIngredientStock({
       unit: ingredient.baseUnit || ingredient.unit || 'pcs',
       notes,
       idempotencyKey,
+      wasteValue: lostValue,
       createdBy
     },
     { transaction }
   )
 
-  return { ingredient, quantityBefore, quantityChange, quantityAfter }
+  return {
+    ingredient,
+    quantityBefore,
+    quantityChange,
+    quantityAfter,
+    historyId: history.id,
+    wasteValue: lostValue
+  }
 }
 
 // stock_history reference types that put a known quantity on an

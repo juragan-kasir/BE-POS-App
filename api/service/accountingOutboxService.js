@@ -43,7 +43,8 @@ const JOB_HANDLERS = {
   expense_journal_sync: accountingService.syncExpenseJournalFromState,
   overtime_payroll_journal: accountingService.postOvertimePayrollJournal,
   ingredient_processing_journal: accountingService.postIngredientProcessingJournal,
-  ingredient_processing_reversal: accountingService.reverseIngredientProcessingJournal
+  ingredient_processing_reversal: accountingService.reverseIngredientProcessingJournal,
+  ingredient_waste_journal: accountingService.postIngredientWasteJournal
 }
 
 function assertKnownJobType(jobType) {

@@ -103,6 +103,13 @@ const DEFAULT_ACCOUNTS = [
     description: 'Harga pokok penjualan'
   },
   {
+    code: '5100',
+    name: 'Inventory Waste',
+    type: 'expense',
+    normalBalance: 'debit',
+    description: 'Bahan baku yang dibuang'
+  },
+  {
     code: '6000',
     name: 'Operating Expenses',
     type: 'expense',
@@ -1352,6 +1359,32 @@ async function reverseIngredientProcessingJournal({ store, processingId, created
   })
 }
 
+// Discarded ingredients: the value leaves the inventory and becomes a loss.
+// No cash moves. A negative amount is the undo of an earlier waste.
+async function postIngredientWasteJournal({ store, historyId, name, amount, date, createdBy, transaction }) {
+  const total = toNumber(amount)
+  if (total === 0) return null
+  const wasteAcc = await findOrCreateAccount(store, '5100')
+  const inventoryAcc = await findOrCreateAccount(store, '1200')
+  if (!inventoryAcc || !wasteAcc) return null
+  const value = Math.abs(total)
+  const [debitAcc, creditAcc] = total > 0 ? [wasteAcc, inventoryAcc] : [inventoryAcc, wasteAcc]
+  const description = total > 0 ? `Bahan dibuang: ${name}` : `Batal bahan dibuang: ${name}`
+  return createJournalEntry({
+    store,
+    date,
+    description,
+    sourceType: 'ingredient_waste',
+    referenceId: historyId,
+    lines: [
+      { account: debitAcc.id, debit: value, credit: 0, description },
+      { account: creditAcc.id, debit: 0, credit: value, description }
+    ],
+    createdBy,
+    transaction
+  })
+}
+
 module.exports = {
   DEFAULT_ACCOUNTS,
   ensureDefaultAccounts,
@@ -1376,5 +1409,6 @@ module.exports = {
   syncExpenseJournalFromState,
   postOvertimePayrollJournal,
   postIngredientProcessingJournal,
-  reverseIngredientProcessingJournal
+  reverseIngredientProcessingJournal,
+  postIngredientWasteJournal
 }
