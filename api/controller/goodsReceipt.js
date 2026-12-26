@@ -23,6 +23,10 @@ const {
 } = require('../service/purchaseOrderFulfillmentService')
 const { assertQuantityForUnit } = require('../../utils/unit')
 const {
+  isNumberTooLarge,
+  NUMBER_TOO_LARGE_MESSAGE
+} = require('../../utils/decimalQuantityGuard')
+const {
   assertNoOwnStockWrites,
   InventoryLinkError,
   inventoryLinkErrorBody
@@ -730,6 +734,14 @@ const goodsReceiptController = {
           message: 'At least one item is required'
         })
       }
+      // Lines without a quantity are skipped below; a receipt made only of
+      // those would be saved as completed with nothing in it.
+      if (!items.some((item) => Number(item.qtyReceived) > 0)) {
+        return res.status(400).json({
+          success: false,
+          message: 'At least one received quantity must be more than zero'
+        })
+      }
 
       // DR-15: a receipt without a purchase order is a direct ingredient
       // delivery. It needs an explicit store (there is no PO to inherit one
@@ -1235,6 +1247,11 @@ const goodsReceiptController = {
     } catch (error) {
       if (error instanceof InventoryLinkError) {
         return res.status(error.statusCode).json(inventoryLinkErrorBody(error))
+      }
+      if (isNumberTooLarge(error)) {
+        return res
+          .status(422)
+          .json({ success: false, message: NUMBER_TOO_LARGE_MESSAGE })
       }
       if (error.statusCode) {
         return res
@@ -1884,6 +1901,11 @@ const goodsReceiptController = {
       if (error instanceof InventoryLinkError) {
         return res.status(error.statusCode).json(inventoryLinkErrorBody(error))
       }
+      if (isNumberTooLarge(error)) {
+        return res
+          .status(422)
+          .json({ success: false, message: NUMBER_TOO_LARGE_MESSAGE })
+      }
       if (error.statusCode) {
         return res
           .status(error.statusCode)
@@ -2330,6 +2352,11 @@ const goodsReceiptController = {
     } catch (error) {
       if (error instanceof InventoryLinkError) {
         return res.status(error.statusCode).json(inventoryLinkErrorBody(error))
+      }
+      if (isNumberTooLarge(error)) {
+        return res
+          .status(422)
+          .json({ success: false, message: NUMBER_TOO_LARGE_MESSAGE })
       }
       if (error.statusCode) {
         return res

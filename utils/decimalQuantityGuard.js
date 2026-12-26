@@ -48,4 +48,17 @@ function assertDecimalQuantity(value, field = 'value') {
   return value
 }
 
-module.exports = { assertDecimalQuantity, MAX_MAGNITUDE, MAX_DECIMAL_PLACES }
+// A quantity that passed the request but overflowed its column once it was
+// converted or added up (100.000 kg of something counted per gram): Postgres
+// 22003, answered as a readable 422 instead of a 500.
+const isNumberTooLarge = (error) => (error?.parent || error)?.code === '22003'
+const NUMBER_TOO_LARGE_MESSAGE =
+  'Jumlah terlalu besar: stok satu bahan maksimal 999.999 dalam satuan stoknya. Periksa lagi jumlah dan satuannya.'
+
+module.exports = {
+  isNumberTooLarge,
+  NUMBER_TOO_LARGE_MESSAGE,
+  assertDecimalQuantity,
+  MAX_MAGNITUDE,
+  MAX_DECIMAL_PLACES
+}
