@@ -1,6 +1,7 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
+const { stockUnitOf } = require('../../utils/stockUnit')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
 const {
@@ -342,7 +343,7 @@ const reverseStock = async (items, store, transaction, userId) => {
             quantityBefore: qtyBefore,
             quantityChange: -qtyStock,
             quantityAfter: Math.max(qtyBefore - qtyStock, 0),
-            unit: ingredient.unit || grItem.unit || 'pcs',
+            unit: stockUnitOf(ingredient),
             notes: `GR reversal: ${grItem.id || 'update'}`,
             createdBy: userId || null
           },
@@ -514,7 +515,7 @@ const applyStock = async (items, receipt, transaction, userId) => {
             quantityBefore: qtyBefore,
             quantityChange: qtyStock,
             quantityAfter: qtyBefore + qtyStock,
-            unit: ingredient.unit || item.unit || 'pcs',
+            unit: stockUnitOf(ingredient),
             notes: `GR: ${receipt.receiptNumber} (PO: ${receipt.purchaseOrderId})`,
             createdBy: userId || null
           },
@@ -1132,7 +1133,7 @@ const goodsReceiptController = {
                   quantityBefore: qtyBefore,
                   quantityChange: qtyStock,
                   quantityAfter: qtyBefore + qtyStock,
-                  unit: ingredient.unit || item.unit || 'pcs',
+                  unit: stockUnitOf(ingredient),
                   notes: `GR: ${receiptNumber} (PO: ${po?.orderNumber || 'NO-PO'})`,
                   createdBy: req.user?.id || null
                 },

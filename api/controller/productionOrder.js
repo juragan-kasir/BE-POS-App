@@ -1,6 +1,7 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
+const { stockUnitOf } = require('../../utils/stockUnit')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
 const { recipeYield } = require('../service/itemCostService')
@@ -406,7 +407,7 @@ const productionOrderController = {
                   quantityBefore: oldIngStock,
                   quantityChange: restoreQty,
                   quantityAfter: oldIngStock + restoreQty,
-                  unit: line.unit || ing.unit || 'pcs',
+                  unit: stockUnitOf(ing),
                   notes: `Production cancelled: ${order.productionNo}`,
                   createdBy: req.user?.id || null
                 },
@@ -589,7 +590,7 @@ const productionOrderController = {
                 quantityBefore: qtyBefore,
                 quantityChange: -qtyNeeded,
                 quantityAfter: qtyBefore - qtyNeeded,
-                unit: ingredient.unit || comp.unit || 'pcs',
+                unit: stockUnitOf(ingredient),
                 notes: `Production: ${prodData.nameProduct} (${order.productionNo})`,
                 createdBy: req.user?.id || null
               },

@@ -1,6 +1,6 @@
 'use strict'
 const db = require('../../../db/models')
-const { assertReportStore, getReportStores, storeWhere } = require('./getReportStore')
+const { assertReportStore, getReportStores, storesLabel, storeWhere } = require('./getReportStore')
 
 const defaultColumns = [
   { key: 'name', label: 'Produk', type: 'string', width: 28, align: 'left' },
@@ -11,21 +11,38 @@ const totals = ['sold', 'revenue']
 const filename = () => 'produk-terlaris'
 const label = 'Produk Terlaris'
 
+// best_selling keeps one counter row per outlet: a menu sold at three outlets
+// is one line with its sales added up, not three lines each carrying the
+// revenue of all three.
+const findBestSelling = (stores, limit = 10) => {
+  const { fn, col } = db.sequelize
+  const totalSelling = fn('SUM', col('totalSelling'))
+  return db.best_selling.findAll({
+    where: storeWhere(stores),
+    attributes: [
+      'productId',
+      [fn('MAX', col('nameProduct')), 'nameProduct'],
+      [fn('MAX', col('image')), 'image'],
+      [totalSelling, 'totalSelling']
+    ],
+    group: ['productId'],
+    order: [
+      [totalSelling, 'DESC'],
+      ['productId', 'ASC']
+    ],
+    limit: parseInt(limit),
+    raw: true
+  })
+}
+
 const getData = async (req) => {
   assertReportStore(req)
   // PGA-11: aggregate the whole outlet set (a multi-outlet owner's tenant).
   const stores = getReportStores(req)
   const { limit = 10 } = req.query
 
-  const where = storeWhere(stores)
-
-  const [bestSelling, , productRevenues] = await Promise.all([
-    db.best_selling.findAll({
-      where,
-      order: [['totalSelling', 'DESC']],
-      limit: parseInt(limit),
-      attributes: ['productId', 'nameProduct', 'totalSelling', 'image']
-    }),
+  const [bestSelling, , productRevenues, scopeLabel] = await Promise.all([
+    findBestSelling(stores, limit),
     stores.length
       ? db.sequelize.query(
           `SELECT COUNT(*)::int AS "count" FROM "product" p
@@ -47,7 +64,8 @@ const getData = async (req) => {
         replacements: stores.length ? { storeIds: stores } : {},
         type: db.sequelize.QueryTypes.SELECT
       }
-    )
+    ),
+    storesLabel(stores)
   ])
 
   const revenueMap = {}
@@ -65,11 +83,11 @@ const getData = async (req) => {
   return {
     rows,
     title: label,
-    subtitle: `Limit: ${parseInt(limit)}` + (stores.length ? ` - Toko: ${stores.join(', ')}` : '')
+    subtitle: [`${parseInt(limit)} teratas`, scopeLabel].filter(Boolean).join(' - ')
   }
 }
 
 const archetype = 'ranking'
 const layout = {"valueKey":"sold"}
 
-module.exports = { getData, defaultColumns, totals, filename, label, archetype, layout }
+module.exports = { getData, findBestSelling, defaultColumns, totals, filename, label, archetype, layout }

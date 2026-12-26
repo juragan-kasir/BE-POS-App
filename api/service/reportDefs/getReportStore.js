@@ -1,5 +1,6 @@
 'use strict'
 const { Op } = require('sequelize')
+const db = require('../../../db/models')
 const { isSuperAdmin } = require('../../../utils/tenantScope')
 
 /**
@@ -47,4 +48,18 @@ function storeWhere(stores, column = 'store') {
   return { [column]: stores.length === 1 ? stores[0] : { [Op.in]: stores } }
 }
 
-module.exports = { getReportStore, assertReportStore, getReportStores, storeWhere }
+// "Toko: Cabang Pusat, Cabang Utara" for a report's subtitle; '' = no store
+// filter. The owner knows the outlets by name, not by row id.
+async function storesLabel(stores) {
+  if (!stores || stores.length === 0) return ''
+  const rows = await db.location.findAll({
+    where: { id: stores },
+    attributes: ['id', 'name'],
+    paranoid: false,
+    raw: true
+  })
+  const names = new Map(rows.map((r) => [Number(r.id), r.name]))
+  return `Toko: ${stores.map((id) => names.get(Number(id)) || `#${id}`).join(', ')}`
+}
+
+module.exports = { getReportStore, assertReportStore, getReportStores, storesLabel, storeWhere }

@@ -2,7 +2,7 @@
 const db = require('../../../db/models')
 const { completedSaleSql } = require('../../../utils/completedSaleSql')
 const { lineHppSql, refundLinesSql } = require('../../../utils/refundSql')
-const { assertReportStore, getReportStores } = require('./getReportStore')
+const { assertReportStore, getReportStores, storesLabel } = require('./getReportStore')
 const { getStoreDayBounds, DEFAULT_TIMEZONE } = require('../../../utils/businessDate')
 
 const defaultColumns = [
@@ -222,7 +222,7 @@ const getData = async (req) => {
   const subtitleParts = []
   if (startDate) subtitleParts.push(new Date(startDate).toLocaleDateString('id-ID'))
   if (endDate) subtitleParts.push(new Date(endDate).toLocaleDateString('id-ID'))
-  if (stores.length) subtitleParts.push(`Toko: ${stores.join(', ')}`)
+  if (stores.length) subtitleParts.push(await storesLabel(stores))
 
   return {
     rows,
