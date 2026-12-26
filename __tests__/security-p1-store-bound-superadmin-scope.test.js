@@ -11,6 +11,7 @@ const JWT_SECRET = process.env.JWT_SECRET_KEY || 'secret-key-user'
 
 let store1 = null
 let store2 = null
+let foreignTenant = null
 let boundSuper = null
 let boundSuperToken = null
 let emp1 = null
@@ -22,7 +23,18 @@ let swap2 = null
 
 beforeAll(async () => {
   store1 = await db.location.create(await withTestTenant({ name: 'BOUND_SCOPE_STORE_1', status: 'active' }))
-  store2 = await db.location.create(await withTestTenant({ name: 'BOUND_SCOPE_STORE_2', status: 'active' }))
+  // The foreign outlet belongs to another business: an owner legitimately
+  // reaches every outlet of its own tenant (BRQ-13, DR-29), never another's.
+  foreignTenant = await db.tenant.create({
+    code: `bound-scope-${process.pid}-${Date.now().toString(36)}`,
+    name: 'BOUND_SCOPE_FOREIGN',
+    status: 'active'
+  })
+  store2 = await db.location.create({
+    name: 'BOUND_SCOPE_STORE_2',
+    status: 'active',
+    tenantId: foreignTenant.id
+  })
 
   boundSuper = await db.user.create({
     id: 99501,
@@ -141,6 +153,7 @@ afterAll(async () => {
     where: { id: [store1?.id, store2?.id].filter(Boolean) },
     force: true
   })
+  await db.tenant.destroy({ where: { id: foreignTenant?.id ?? -1 }, force: true })
 })
 
 describe('store-bound super_admin legacy scope', () => {

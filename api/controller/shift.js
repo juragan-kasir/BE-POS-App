@@ -11,8 +11,8 @@ const {
   validateEmployeeStoreMembership,
   ShiftAssignmentError
 } = require('../../utils/shiftChain')
-const { scalarStoreScope, isSuperAdmin } = require('../../utils/tenantScope')
-const { authorizedStoreIds } = require('../../utils/storeValidation')
+const { scalarStoreScope, isSuperAdmin, callerStoreIds } = require('../../utils/tenantScope')
+const { authorizedStoreIds, normalizeStoreIds } = require('../../utils/storeValidation')
 const { getStoreLocalDate } = require('../../utils/businessDate')
 
 const isGlobalSuperAdmin = (req) => isSuperAdmin(req) && req.user?.store == null
@@ -22,11 +22,37 @@ const ownStoreId = (req) => {
   return Number.isInteger(store) && store > 0 ? store : null
 }
 
-const shiftScope = (req, where = {}) => {
+// An owner (store-bound super_admin) works with every outlet of its tenant,
+// everyone else with exactly its own store.
+const shiftScope = async (req, where = {}) => {
   if (req?.authContext) return scalarStoreScope(req, where)
   if (isGlobalSuperAdmin(req)) return { ...where }
-  const store = ownStoreId(req)
-  return { ...where, store: store ?? -1 }
+  const stores = await callerStoreIds(req)
+  return { ...where, store: { [Op.in]: stores?.length ? stores : [-1] } }
+}
+
+// The stores a list request covers: the requested one, else every store the
+// caller may see. null = unrestricted (global super admin without a store).
+const listStores = async (req) => {
+  if (isGlobalSuperAdmin(req)) {
+    const store = Number(req.storeId || req.query.store) || null
+    return store ? [store] : null
+  }
+  const allowed = (await callerStoreIds(req)) ?? []
+  const requested = normalizeStoreIds(req.query.store)
+  const stores = requested.length ? requested.filter((id) => allowed.includes(id)) : allowed
+  return stores.length ? stores : [-1]
+}
+
+// The stores an owner may write a shift to, or null when one of them is not
+// an outlet of its tenant. No store in the request = its home outlet.
+const ownerWriteStores = async (req, raw) => {
+  const own = ownStoreId(req)
+  const stores = [...new Set(normalizeStoreIds(raw))]
+  if (raw != null && raw !== '' && stores.length === 0) return null
+  if (stores.length === 0) return own == null ? null : [own]
+  const allowed = (await callerStoreIds(req)) ?? []
+  return stores.every((id) => allowed.includes(id)) ? stores : null
 }
 
 const serializeShift = (shift) => ({
@@ -61,19 +87,31 @@ const toStoreArray = (raw) => {
   return []
 }
 
-const validateMembersForStores = async (stores, employeeIds) => {
-  const ids = employeeIds || []
-  if (ids.length === 0) return { ok: true }
-
-  const targetStores = stores && stores.length > 0 ? stores : [null]
-  for (const storeId of targetStores) {
-    const check = await validateEmployeeStoreMembership({
-      storeId,
-      employeeIds: ids
+// One form can open the same shift at several outlets with members from each.
+// Every member must work at one of those outlets, and each outlet's shift
+// gets only its own people.
+const splitMembersByStore = async (stores, employeeIds) => {
+  const ids = [...new Set((employeeIds || []).map(Number))]
+  const byStore = new Map(stores.map((id) => [id, []]))
+  if (ids.length === 0) return { ok: true, byStore }
+  if (stores.length > 1) {
+    const users = await User.findAll({
+      where: { id: { [Op.in]: ids.filter(Number.isInteger) } },
+      attributes: ['id', 'store'],
+      raw: true
     })
+    const storeOf = new Map(users.map((u) => [u.id, Number(u.store)]))
+    // An unknown or foreign member stays with the first store, where the
+    // membership check below refuses it.
+    for (const id of ids) (byStore.get(storeOf.get(id)) ?? byStore.get(stores[0])).push(id)
+  } else if (stores.length === 1) {
+    byStore.set(stores[0], ids)
+  }
+  for (const [storeId, employees] of stores.length ? byStore : [[null, ids]]) {
+    const check = await validateEmployeeStoreMembership({ storeId, employeeIds: employees })
     if (!check.ok) return check
   }
-  return { ok: true }
+  return { ok: true, byStore }
 }
 
 const storeLocalToday = async (storeId, now = new Date()) => {
@@ -88,7 +126,7 @@ const storeLocalToday = async (storeId, now = new Date()) => {
 
 const autoExpireShifts = async (storeId = null, now = new Date()) => {
   const stores = storeId
-    ? [storeId]
+    ? [].concat(storeId)
     : (
         await Shift.findAll({
           where: { status: 'active' },
@@ -124,8 +162,7 @@ exports.getAllShift = async (req, res) => {
     page: rawPage,
     pageSize: rawPageSize,
     status = 'all',
-    search,
-    store: queryStore
+    search
   } = req.query
   const page = Math.max(1, parseInt(rawPage, 10) || 1)
   const pageSize = Math.min(100, Math.max(1, parseInt(rawPageSize, 10) || 10))
@@ -139,13 +176,10 @@ exports.getAllShift = async (req, res) => {
     }
 
     const where = { ...statusCondition }
-    const effectiveStore = isGlobalSuperAdmin(req)
-      ? req.storeId || (queryStore ? Number(queryStore) : null)
-      : ownStoreId(req)
-    if (effectiveStore) where.store = effectiveStore
-    else if (!isGlobalSuperAdmin(req)) where.store = -1
+    const stores = await listStores(req)
+    if (stores) where.store = { [Op.in]: stores }
 
-    await autoExpireShifts(effectiveStore)
+    await autoExpireShifts(stores)
     if (search) where.name = { [Op.iLike]: `%${search}%` }
 
     const shiftCategory = await Shift.findAll({
@@ -198,15 +232,10 @@ exports.getShiftDropdown = async (req, res) => {
 
   try {
     const whereCondition = {}
-    const scopedStore = isGlobalSuperAdmin(req)
-      ? req.storeId
-        ? Number(req.storeId)
-        : null
-      : ownStoreId(req)
-    if (scopedStore) whereCondition.store = scopedStore
-    else if (!isGlobalSuperAdmin(req)) whereCondition.store = -1
+    const stores = await listStores(req)
+    if (stores) whereCondition.store = { [Op.in]: stores }
 
-    await autoExpireShifts(scopedStore)
+    await autoExpireShifts(stores)
     if (status === 'active') {
       whereCondition.status = 'active'
     } else if (status === 'inactive') {
@@ -275,21 +304,13 @@ exports.postNewShift = async (req, res) => {
       const rawStore = req.body.store || req.storeId || req.user?.store
       stores = toStoreArray(rawStore)
     } else if (req.user?.roleType === 'super_admin') {
-      const own = ownStoreId(req)
-      const rawStore = req.body.store
-      if (own == null) {
-        return res.status(403).json({
-          success: false,
-          message: 'Store assignment required'
-        })
-      }
-      if (rawStore != null && rawStore !== '' && Number(rawStore) !== own) {
+      stores = await ownerWriteStores(req, req.body.store)
+      if (!stores) {
         return res.status(403).json({
           success: false,
           message: 'Anda hanya dapat mengakses data di toko Anda'
         })
       }
-      stores = [own]
     } else {
       // C-3: single-store tenant — reject ambiguous/foreign/null store; pin own.
       const authz = authorizedStoreIds(req)
@@ -302,7 +323,7 @@ exports.postNewShift = async (req, res) => {
       stores = authz.stores
     }
 
-    const memberCheck = await validateMembersForStores(stores, karyawan)
+    const memberCheck = await splitMembersByStore(stores, karyawan)
     if (!memberCheck.ok) {
       return res.status(memberCheck.status).json({
         success: false,
@@ -390,6 +411,7 @@ const postData = await Shift.create({
     for (const storeId of stores) {
       const existing = await Shift.findOne({ where: { name: nama_shift, store: storeId } })
       if (existing) continue
+      const members = memberCheck.byStore.get(storeId)
 const postData = await Shift.create({
          name: nama_shift,
          tipe_shift: SHIFT_TYPES.includes(tipe_shift) ? tipe_shift : DEFAULT_SHIFT_TYPE,
@@ -397,7 +419,7 @@ const postData = await Shift.create({
          endTime: jam_selesai,
          tanggal_mulai,
          tanggal_selesai,
-         karyawan: karyawan || [],
+         karyawan: members,
          status: status || 'active',
          store: storeId,
          createdBy: req.user?.id
@@ -409,7 +431,7 @@ const postData = await Shift.create({
 
        await syncShiftKaryawan({
          shiftId: postData.id,
-         employeeIds: karyawan || []
+         employeeIds: members
        })
 
        created.push(serializeShift(postData))
@@ -461,7 +483,7 @@ exports.editShiftById = async (req, res) => {
     // IDOR fix: was findByPk(id) with no store filter — any admin could
     // edit any store's shift (including reassigning karyawan/employees).
     const existingShift = await Shift.findOne({
-      where: shiftScope(req, { id })
+      where: await shiftScope(req, { id })
     })
     if (!existingShift) {
       return res.status(404).json({
@@ -474,20 +496,14 @@ exports.editShiftById = async (req, res) => {
     if (isGlobalSuperAdmin(req)) {
       stores = toStoreArray(store)
     } else if (req.user?.roleType === 'super_admin') {
-      const own = ownStoreId(req)
-      if (own == null) {
-        return res.status(403).json({
-          success: false,
-          message: 'Store assignment required'
-        })
-      }
-      if (store != null && store !== '' && Number(store) !== own) {
+      // No store in the request keeps the shift where it is.
+      stores = await ownerWriteStores(req, store ?? existingShift.store)
+      if (!stores) {
         return res.status(403).json({
           success: false,
           message: 'Anda hanya dapat mengakses data di toko Anda'
         })
       }
-      stores = [own]
     } else {
       // C-3: single-store tenant edit must not expand scope nor null the store.
       const authz = authorizedStoreIds(req)
@@ -501,7 +517,7 @@ exports.editShiftById = async (req, res) => {
     }
 
     const effectiveStores = stores.length > 0 ? stores : [existingShift.store]
-    const memberCheck = await validateMembersForStores(
+    const memberCheck = await splitMembersByStore(
       effectiveStores,
       karyawan ?? existingShift.karyawan
     )
@@ -545,7 +561,7 @@ const editShift = await Shift?.update(
          },
          {
            returning: true,
-           where: shiftScope(req, { id })
+           where: await shiftScope(req, { id })
          }
        ).then(([_, data]) => data[0])
 
@@ -575,22 +591,22 @@ const editShift = await Shift?.update(
       endTime: jam_selesai,
       tanggal_mulai: tanggal_mulai ?? existingShift.tanggal_mulai,
       tanggal_selesai: tanggal_selesai !== undefined ? tanggal_selesai : existingShift.tanggal_selesai,
-      karyawan: karyawan ?? existingShift.karyawan,
       status: status ?? existingShift.status,
       modifiedBy: req.user?.id
     }
 
-    await Shift.destroy({ where: shiftScope(req, { id }) })
+    await Shift.destroy({ where: await shiftScope(req, { id }) })
 
     const created = []
     for (const storeId of stores) {
-const postData = await Shift.create({ ...baseData, store: storeId, createdBy: existingShift.createdBy })
+      const members = memberCheck.byStore.get(storeId)
+      const postData = await Shift.create({ ...baseData, karyawan: members, store: storeId, createdBy: existingShift.createdBy })
 
        createAudit(req, 'update', 'shift', postData.id, `Updated shift: ${postData.id}`)
 
        await enrichAuditFields(db, [postData])
 
-       await syncShiftKaryawan({ shiftId: postData.id, employeeIds: karyawan ?? existingShift.karyawan })
+       await syncShiftKaryawan({ shiftId: postData.id, employeeIds: members })
 
        created.push(serializeShift(postData))
     }
@@ -627,7 +643,7 @@ exports.deleteShiftById = async (req, res) => {
     // IDOR fix: the User.update side effect below used to run
     // unconditionally, before any ownership check — nulling out real
     // employees' shift reference for a shift id belonging to ANY store.
-    const shift = await Shift.findOne({ where: shiftScope(req, { id }) })
+    const shift = await Shift.findOne({ where: await shiftScope(req, { id }) })
     if (!shift) {
       return res.status(404).json({
         success: false,
@@ -638,7 +654,7 @@ exports.deleteShiftById = async (req, res) => {
     await User.update({ shift: null }, { where: { shift: id } })
 
     const getId = await Shift.destroy({
-      where: shiftScope(req, { id })
+      where: await shiftScope(req, { id })
     })
     if (getId) {
       createAudit(req, 'delete', 'shift', id, `Deleted shift: ${id}`)
@@ -671,12 +687,10 @@ exports.deleteShiftById = async (req, res) => {
 exports.getShiftById = async (req, res) => {
   const { id } = req.params
   try {
-    await autoExpireShifts(
-      isGlobalSuperAdmin(req) ? null : ownStoreId(req)
-    )
+    await autoExpireShifts(isGlobalSuperAdmin(req) ? null : await callerStoreIds(req))
 
     // IDOR fix: was findByPk(id) with no store filter.
-    const shift = await Shift.findOne({ where: shiftScope(req, { id }) })
+    const shift = await Shift.findOne({ where: await shiftScope(req, { id }) })
     if (!shift) {
       return res.status(404).json({
         success: false,
