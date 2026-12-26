@@ -1,5 +1,6 @@
 const db = require('../../db/models')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
+const { stockUnitOf } = require('../../utils/stockUnit')
 const { tenantStoreWhere, storesInCallerTenant } = require('../../utils/tenantScope')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
@@ -704,7 +705,7 @@ const purchaseReturnController = {
                 quantityBefore: oldStock,
                 quantityChange: qty,
                 quantityAfter: oldStock + qty,
-                unit: item.unit || ingredient.unit || 'pcs',
+                unit: stockUnitOf(ingredient),
                 notes: `Purchase return rejected: ${ret.reason}`,
                 createdBy: req.user?.id || null
               },
@@ -1252,7 +1253,7 @@ const purchaseReturnController = {
                   quantityBefore: oldStock,
                   quantityChange: -qty,
                   quantityAfter: newStock,
-                  unit: item.unit || ingredient.unit || 'pcs',
+                  unit: stockUnitOf(ingredient),
                   createdBy
                 },
                 { transaction: t }

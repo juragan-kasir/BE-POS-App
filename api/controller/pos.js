@@ -2744,7 +2744,7 @@ order: [['updatedAt', 'DESC']],
         // the one demonstrably used almost everywhere already.
         db.sequelize.query(
           `SELECT 'ingredient' as type, i.id, i.name,
-             i.store, i.stock, i."minStock", i.unit
+             i.store, i.stock, i."minStock", COALESCE(i."baseUnit", i.unit) AS unit
            FROM "ingredient" i
            WHERE i.status = 'active'
              AND i."deletedAt" IS NULL
