@@ -5,6 +5,8 @@ module.exports = {
   'An employee is not a daily-paid employee of this outlet':
     'Ada karyawan yang bukan karyawan harian di toko ini',
   'An employee may only appear once': 'Satu karyawan hanya boleh muncul sekali',
+  'Waste entry not found': 'Catatan bahan dibuang tidak ditemukan',
+  'This waste entry was already cancelled': 'Catatan bahan dibuang ini sudah dibatalkan',
   'Context tenant is no longer authorized': 'Akses ke tenant ini sudah tidak berlaku, silakan pilih ulang',
   'Context store is no longer authorized': 'Akses ke toko ini sudah tidak berlaku, silakan pilih ulang',
   'File not found': 'File tidak ditemukan',

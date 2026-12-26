@@ -1,5 +1,6 @@
 const db = require('../../db/models')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
+const { labelIngredientUnits, restockLine, stockUnitOf } = require('../../utils/stockUnit')
 const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { createAudit } = require('../../utils/auditLog')
@@ -106,6 +107,7 @@ const stockHistoryController = {
       })
 
       await enrichAuditFields(db, rows)
+      await labelIngredientUnits(rows)
 
       return res.status(200).json({
         success: true,
@@ -221,7 +223,7 @@ const stockHistoryController = {
       }
       const ingredients = await db.ingredient.findAll({
         where: ingredientWhere,
-        attributes: ['id', 'name', 'stock', 'minStock', 'unit', 'store'],
+        attributes: ['id', 'name', 'stock', 'minStock', 'unit', 'baseUnit', 'store'],
         include: [
           {
             model: db.location,
@@ -280,7 +282,7 @@ const stockHistoryController = {
           }),
           db.ingredient.findAll({
             where: { status: 'active' },
-            attributes: ['id', 'name', 'stock', 'minStock', 'unit', 'store']
+            attributes: ['id', 'name', 'stock', 'minStock', 'unit', 'baseUnit', 'store']
           }),
           db.location.findAll({
             where: { status: 'active' },
@@ -350,7 +352,7 @@ const stockHistoryController = {
           name: ing.name,
           stock: ing.stock,
           minStock: ing.minStock,
-          unit: ing.unit,
+          unit: stockUnitOf(ing),
           storeId: storeId || null,
           storeName: storeId
             ? storeMap[storeId] || `Store #${storeId}`
@@ -441,6 +443,8 @@ const stockHistoryController = {
           'stock',
           'minStock',
           'unit',
+          'baseUnit',
+          'conversionFactor',
           'supplier',
           'costPrice',
           'store'
@@ -489,16 +493,10 @@ const stockHistoryController = {
 
       for (const [supplierId, group] of Object.entries(groupedBySupplier)) {
         const orderNumber = await nextDocumentNumber('purchase_order', group.store || store)
-        const items = group.items.map((ing) => ({
-          ingredient: ing.id,
-          ingredientName: ing.name,
-          quantity: Math.max(ing.minStock - ing.stock, 1),
-          price: ing.costPrice || 0,
-          unit: ing.unit || 'pcs'
-        }))
+        const items = group.items.map(restockLine)
 
         const totalAmount = items.reduce(
-          (sum, item) => sum + item.quantity * item.price,
+          (sum, item) => sum + Math.round(item.quantity * item.price),
           0
         )
 
@@ -524,8 +522,9 @@ const stockHistoryController = {
           supplier: parseInt(supplierId) || null,
           quantity: item.quantity,
           unit: item.unit,
+          conversionToBase: item.conversionToBase,
           price: item.price,
-          total: item.quantity * item.price,
+          total: Math.round(item.quantity * item.price),
           receivedQuantity: 0
         }))
 
@@ -561,16 +560,10 @@ const stockHistoryController = {
 
       if (noSupplier.length > 0) {
         const orderNumber = await nextDocumentNumber('purchase_order', noSupplier[0]?.store || store)
-        const items = noSupplier.map((ing) => ({
-          ingredient: ing.id,
-          ingredientName: ing.name,
-          quantity: Math.max(ing.minStock - ing.stock, 1),
-          price: ing.costPrice || 0,
-          unit: ing.unit || 'pcs'
-        }))
+        const items = noSupplier.map(restockLine)
 
         const totalAmount = items.reduce(
-          (sum, item) => sum + item.quantity * item.price,
+          (sum, item) => sum + Math.round(item.quantity * item.price),
           0
         )
 
@@ -596,8 +589,9 @@ const stockHistoryController = {
           ingredientName: item.ingredientName,
           quantity: item.quantity,
           unit: item.unit,
+          conversionToBase: item.conversionToBase,
           price: item.price,
-          total: item.quantity * item.price,
+          total: Math.round(item.quantity * item.price),
           receivedQuantity: 0
         }))
 

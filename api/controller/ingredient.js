@@ -26,6 +26,12 @@ const {
   adjustIngredientStock,
   getIngredientStockRecording
 } = require('../service/stockMutationService')
+const {
+  enqueueAccountingJob,
+  attemptJob,
+  recordImmediateAttempt
+} = require('../service/accountingOutboxService')
+const { stockUnitOf } = require('../../utils/stockUnit')
 const excelJS = require('exceljs')
 const { DEFAULT_TIMEZONE, getStoreDayBounds } = require('../../utils/businessDate')
 
@@ -64,7 +70,8 @@ const ingredientAdjustmentMatches = (existing, { ingredientId, mode, quantity })
   const qty = Number(quantity)
   const change = Number(existing.quantityChange)
   if (mode === 'add') return change === qty
-  if (mode === 'subtract') return change === -qty
+  if (mode === 'waste') return change === -qty && existing.wasteValue != null
+  if (mode === 'subtract') return change === -qty && existing.wasteValue == null
   if (mode === 'set') return Number(existing.quantityAfter) === qty
   return false
 }
@@ -78,9 +85,38 @@ const replayIngredientAdjustment = async ({ existing, ingredientId, store }) => 
     }),
     quantityBefore: Number(existing.quantityBefore),
     quantityChange: Number(existing.quantityChange),
-    quantityAfter: Number(existing.quantityAfter)
+    quantityAfter: Number(existing.quantityAfter),
+    wasteValue: existing.wasteValue
   }
 })
+
+// The journal is queued with the stock change and posted right after it.
+const enqueueWasteJournal = (outcome, createdBy, transaction) => {
+  if (!outcome?.wasteValue) return null
+  const { ingredient, historyId, wasteValue } = outcome
+  return enqueueAccountingJob({
+    jobType: 'ingredient_waste_journal',
+    store: ingredient.store,
+    referenceType: 'ingredient_waste',
+    referenceId: historyId,
+    payload: {
+      store: ingredient.store,
+      historyId,
+      name: ingredient.name,
+      amount: wasteValue,
+      date: new Date(),
+      createdBy
+    },
+    transaction
+  })
+}
+const postWasteJournal = async (job) => {
+  if (!job) return
+  const result = await attemptJob(job)
+  await recordImmediateAttempt(job, result)
+  if (!result.ok) console.error('Waste journal deferred to retry queue:', result.error)
+}
+const wasteCancelKey = (id) => `waste-cancel-${id}`
 
 const ingredientController = {
   async getAll(req, res) {
@@ -447,6 +483,118 @@ const ingredientController = {
     }
   },
 
+  // Discarded ingredients, newest first; ?ingredient narrows to one.
+  async listWaste(req, res) {
+    try {
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1)
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20))
+      const where = await tenantStoreWhere(req, {
+        referenceType: 'adjustment',
+        wasteValue: { [Op.gte]: 0 }
+      })
+      const ingredientId = Number(req.query.ingredient)
+      if (Number.isInteger(ingredientId) && ingredientId > 0) where.ingredient = ingredientId
+      const { rows, count } = await db.stock_history.findAndCountAll({
+        where,
+        include: [
+          { model: db.ingredient, as: 'ingredientData', attributes: ['unit', 'baseUnit'], paranoid: false },
+          { model: db.location, as: 'storeData', attributes: ['id', 'name'] }
+        ],
+        order: [['id', 'DESC']],
+        limit,
+        offset: (page - 1) * limit
+      })
+      const undone = await db.stock_history.findAll({
+        where: { idempotencyKey: rows.map((r) => wasteCancelKey(r.id)) },
+        attributes: ['idempotencyKey']
+      })
+      const undoneKeys = new Set(undone.map((u) => u.idempotencyKey))
+      return res.status(200).json({
+        success: true,
+        data: rows.map((r) => ({
+          id: r.id,
+          ingredient: r.ingredient,
+          ingredientName: r.ingredientName,
+          store: r.store,
+          storeName: r.storeData?.name || null,
+          quantity: Math.abs(Number(r.quantityChange)),
+          unit: r.ingredientData ? stockUnitOf(r.ingredientData) : r.unit,
+          value: r.wasteValue,
+          notes: r.notes,
+          createdAt: r.createdAt,
+          cancelled: undoneKeys.has(wasteCancelKey(r.id))
+        })),
+        pagination: { page, limit, total: count, totalPages: Math.ceil(count / limit) || 1 }
+      })
+    } catch (error) {
+      console.log(error)
+      return res.status(500).json({ success: false, message: 'Internal server error' })
+    }
+  },
+
+  // A waste entered by mistake: the stock and the exact value come back. The
+  // key derived from the row makes a second attempt impossible.
+  async cancelWaste(req, res) {
+    try {
+      if (!/^\d+$/.test(String(req.params.id))) {
+        return res.status(404).json({ success: false, message: 'Waste entry not found' })
+      }
+      const entry = await db.stock_history.findOne({
+        where: await tenantStoreWhere(req, {
+          id: Number(req.params.id),
+          referenceType: 'adjustment',
+          wasteValue: { [Op.gte]: 0 }
+        })
+      })
+      if (!entry) return res.status(404).json({ success: false, message: 'Waste entry not found' })
+
+      let journalJob = null
+      const outcome = await db.sequelize.transaction(async (t) => {
+        const result = await adjustIngredientStock({
+          ingredientId: entry.ingredient,
+          store: entry.store,
+          mode: 'add',
+          quantity: Math.abs(Number(entry.quantityChange)),
+          notes: entry.notes,
+          createdBy: req.user?.id || null,
+          idempotencyKey: wasteCancelKey(entry.id),
+          // -0 is not a figure anybody wants to read.
+          wasteValue: entry.wasteValue ? -entry.wasteValue : 0,
+          transaction: t
+        })
+        journalJob = await enqueueWasteJournal(result, req.user?.id || null, t)
+        return result
+      })
+      if (!outcome) return res.status(404).json({ success: false, message: 'Ingredient not found' })
+      await postWasteJournal(journalJob)
+      await createAudit(
+        req,
+        'update',
+        'ingredient',
+        entry.ingredient,
+        `Cancelled waste: ${entry.ingredientName} ${outcome.quantityBefore} -> ${outcome.quantityAfter}`,
+        { stock: outcome.quantityBefore },
+        { stock: outcome.quantityAfter, wasteId: entry.id },
+        undefined,
+        await storeTenantId(entry.store)
+      )
+      return res.status(200).json({
+        success: true,
+        data: { id: entry.id, quantityAfter: outcome.quantityAfter, value: entry.wasteValue }
+      })
+    } catch (error) {
+      if (error.name === 'SequelizeUniqueConstraintError') {
+        return res.status(409).json({
+          success: false,
+          code: 'WASTE_ALREADY_CANCELLED',
+          message: 'This waste entry was already cancelled'
+        })
+      }
+      console.log(error)
+      return res.status(500).json({ success: false, message: 'Internal server error' })
+    }
+  },
+
   // Opening stock / correction / count for one ingredient. type 'set'
   // records an absolute count (also a counted 0); 'add'/'subtract' move it.
   async adjustStock(req, res) {
@@ -489,8 +637,9 @@ const ingredientController = {
         }
       }
 
-      const outcome = await db.sequelize.transaction((t) =>
-        adjustIngredientStock({
+      let journalJob = null
+      const outcome = await db.sequelize.transaction(async (t) => {
+        const result = await adjustIngredientStock({
           ingredientId: id,
           store,
           mode: type,
@@ -500,7 +649,9 @@ const ingredientController = {
           idempotencyKey: adjustKey,
           transaction: t
         })
-      )
+        journalJob = await enqueueWasteJournal(result, req.user?.id || null, t)
+        return result
+      })
 
       if (!outcome) {
         return res.status(404).json({
@@ -508,7 +659,8 @@ const ingredientController = {
           message: 'Ingredient not found'
         })
       }
-      const { ingredient, quantityBefore, quantityChange, quantityAfter } = outcome
+      await postWasteJournal(journalJob)
+      const { ingredient, quantityBefore, quantityChange, quantityAfter, wasteValue } = outcome
       await createAudit(
         req,
         'update',
@@ -528,7 +680,8 @@ const ingredientController = {
           ingredient,
           quantityBefore,
           quantityChange,
-          quantityAfter
+          quantityAfter,
+          wasteValue
         }
       })
     } catch (error) {

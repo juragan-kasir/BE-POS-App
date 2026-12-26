@@ -52,6 +52,7 @@ const PROFIT_FIELDS = [
   'cogs',
   'qtyWithoutCost',
   'grossProfit',
+  'waste',
   'netProfit',
   'profitMargin',
   'totalExpense',
@@ -2325,7 +2326,7 @@ order: [['updatedAt', 'DESC']],
         profitFigures(figureRange)
       ])
       const salesAfterRefunds = (totalSales || 0) - refunds.total
-      const netProfit = profit.grossProfit - (totalExpense || 0)
+      const netProfit = profit.grossProfit - profit.waste - (totalExpense || 0)
 
       const data = {
         totalSales: salesAfterRefunds,
@@ -2341,6 +2342,7 @@ order: [['updatedAt', 'DESC']],
         cogs: profit.cogs,
         qtyWithoutCost: profit.qtyWithoutCost,
         grossProfit: profit.grossProfit,
+        waste: profit.waste,
         netProfit,
         profitMargin: marginPercent(netProfit, profit.netSales),
         paymentMethods: mergeMethodRows(paymentMethods, { amountKey: 'sales', countKey: 'orders' }),
@@ -2748,7 +2750,7 @@ order: [['updatedAt', 'DESC']],
         // the one demonstrably used almost everywhere already.
         db.sequelize.query(
           `SELECT 'ingredient' as type, i.id, i.name,
-             i.store, i.stock, i."minStock", i.unit
+             i.store, i.stock, i."minStock", COALESCE(i."baseUnit", i.unit) AS unit
            FROM "ingredient" i
            WHERE i.status = 'active'
              AND i."deletedAt" IS NULL
@@ -2915,6 +2917,7 @@ order: [['updatedAt', 'DESC']],
       const revenue = grossRevenue - refunds.total
       const orders = Number(kpi.orders || 0)
       const totalExpense = Number(totalExpenseRow[0]?.amount || 0)
+      const netProfit = profit.grossProfit - profit.waste - totalExpense
       const totalMembers = Number(memberRow[0]?.total || 0)
       const newMembers = Number(memberRow[0]?.newMembers || 0)
 
@@ -3142,8 +3145,9 @@ order: [['updatedAt', 'DESC']],
             cogs: profit.cogs,
             qtyWithoutCost: profit.qtyWithoutCost,
             grossProfit: profit.grossProfit,
-            netProfit: profit.grossProfit - totalExpense,
-            profitMargin: marginPercent(profit.grossProfit - totalExpense, profit.netSales),
+            waste: profit.waste,
+            netProfit,
+            profitMargin: marginPercent(netProfit, profit.netSales),
             totalMembers,
             newMembers,
             activeProducts: 0,
@@ -3172,8 +3176,9 @@ order: [['updatedAt', 'DESC']],
             netSales: profit.netSales,
             cogs: profit.cogs,
             grossProfit: profit.grossProfit,
-            netProfit: profit.grossProfit - totalExpense,
-            profitMargin: marginPercent(profit.grossProfit - totalExpense, profit.netSales),
+            waste: profit.waste,
+            netProfit,
+            profitMargin: marginPercent(netProfit, profit.netSales),
             totalExpense,
             netRevenue: revenue - totalExpense,
             netMargin:

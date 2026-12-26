@@ -2,7 +2,8 @@
 const db = require('../../../db/models')
 const { completedSaleSql } = require('../../../utils/completedSaleSql')
 const { lineHppSql, refundLinesSql } = require('../../../utils/refundSql')
-const { assertReportStore, getReportStores } = require('./getReportStore')
+const { assertReportStore, getReportStores, storesLabel } = require('./getReportStore')
+const { wasteTotals } = require('../salesFigures')
 const { getStoreDayBounds, DEFAULT_TIMEZONE } = require('../../../utils/businessDate')
 
 const defaultColumns = [
@@ -16,12 +17,13 @@ const defaultColumns = [
   { key: 'totalHpp', label: 'HPP', type: 'currency', width: 18, align: 'right' },
   { key: 'qtyTanpaHpp', label: 'Qty tanpa HPP', type: 'number', width: 14, align: 'right' },
   { key: 'grossProfit', label: 'Laba Kotor', type: 'currency', width: 18, align: 'right' },
+  { key: 'wasteValue', label: 'Bahan Dibuang', type: 'currency', width: 16, align: 'right' },
   { key: 'operationalExpense', label: 'Biaya Operasional', type: 'currency', width: 16, align: 'right' },
   { key: 'netProfit', label: 'Laba Bersih', type: 'currency', width: 18, align: 'right' },
   { key: 'totalCovers', label: 'Jumlah Tamu', type: 'number', width: 12, align: 'right' }
 ]
 
-const totals = ['totalTransaksi', 'totalPenjualanKotor', 'diskon', 'pajak', 'serviceCharge', 'totalPenjualanBersih', 'totalHpp', 'qtyTanpaHpp', 'grossProfit', 'operationalExpense', 'netProfit', 'totalCovers']
+const totals = ['totalTransaksi', 'totalPenjualanKotor', 'diskon', 'pajak', 'serviceCharge', 'totalPenjualanBersih', 'totalHpp', 'qtyTanpaHpp', 'grossProfit', 'wasteValue', 'operationalExpense', 'netProfit', 'totalCovers']
 
 const filename = () => 'laporan-harian'
 
@@ -175,10 +177,19 @@ const getData = async (req) => {
       returnedHppMap[row.tanggal] = Number(row.totalReturnedHpp || 0)
     }
 
-    // A day with only a refund or an expense still has figures: leaving it
+    // Discarded ingredients lower the profit of the day they were discarded;
+    // no money leaves the drawer, so they are not an expense.
+    const { byDay: wasteMap } = await wasteTotals({
+      start: replacements.startDate,
+      end: replacements.endDate,
+      stores,
+      timezone: storeTimezone
+    })
+
+    // A day with only a refund, waste or an expense still has figures: leaving it
     // out made the period's profit higher than the dashboard's.
     const orderDays = new Set(dailyOrders.map((r) => r.tanggal))
-    const otherDays = [...new Set([...Object.keys(refundMap), ...Object.keys(expenseMap)])]
+    const otherDays = [...new Set([...Object.keys(refundMap), ...Object.keys(expenseMap), ...Object.keys(wasteMap)])]
       .filter((tanggal) => !orderDays.has(tanggal))
       .map((tanggal) => ({ tanggal }))
     const days = [...dailyOrders, ...otherDays].sort((a, b) =>
@@ -197,7 +208,8 @@ const getData = async (req) => {
       const totalHpp = (hppMap[tanggal] || 0) - (returnedHppMap[tanggal] || 0)
       const totalExpense = expenseMap[tanggal] || 0
       const grossProfit = netRevenue - totalHpp
-      const netProfit = grossProfit - totalExpense
+      const wasteValue = wasteMap[tanggal] || 0
+      const netProfit = grossProfit - wasteValue - totalExpense
       const foodCostPersen = totalPenjualan > 0 ? Math.round((totalHpp / totalPenjualan) * 10000) / 100 : 0
       rows.push({
         tanggal,
@@ -214,6 +226,7 @@ const getData = async (req) => {
         qtyTanpaHpp: qtyTanpaHppMap[tanggal] || 0,
         foodCostPersen,
         grossProfit,
+        wasteValue,
         netProfit,
         totalCovers: Number(row.totalCovers || 0)
       })
@@ -223,7 +236,7 @@ const getData = async (req) => {
   const subtitleParts = []
   if (startDate) subtitleParts.push(new Date(startDate).toLocaleDateString('id-ID'))
   if (endDate) subtitleParts.push(new Date(endDate).toLocaleDateString('id-ID'))
-  if (stores.length) subtitleParts.push(`Toko: ${stores.join(', ')}`)
+  if (stores.length) subtitleParts.push(await storesLabel(stores))
 
   return {
     rows,

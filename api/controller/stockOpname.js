@@ -2,6 +2,7 @@ const db = require('../../db/models')
 const { Op } = require('sequelize')
 const excelJS = require('exceljs')
 const { createAudit } = require('../../utils/auditLog')
+const { stockUnitOf } = require('../../utils/stockUnit')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { setProductStock } = require('../service/stockMutationService')
 const {
@@ -624,7 +625,7 @@ const stockOpnameController = {
                 quantityBefore: oldStock,
                 quantityChange: diff,
                 quantityAfter: newStock,
-                unit: item.unit || item.satuan || ingredient.unit || 'pcs',
+                unit: stockUnitOf(ingredient),
                 notes: `Stock opname: ${ingredient.name} (${item.keterangan || ''})`,
                 createdBy: req.user?.id || null
               },
@@ -1059,7 +1060,7 @@ const stockOpnameController = {
                   quantityBefore: oldStock,
                   quantityChange: diff,
                   quantityAfter: newStock,
-                  unit: item.unit || item.satuan || ingredient.unit || 'pcs',
+                  unit: stockUnitOf(ingredient),
                   notes: `Stock opname: ${ingredient.name} (${item.keterangan || ''})`,
                   createdBy: req.user?.id || null
                 },

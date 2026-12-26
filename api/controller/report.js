@@ -13,6 +13,7 @@ const {
   DEFAULT_TIMEZONE
 } = require('../../utils/businessDate')
 const { getReportStores, storeWhere } = require('../service/reportDefs/getReportStore')
+const { findBestSelling } = require('../service/reportDefs/bestSeller')
 const Order = db.order
 
 exports.getDailyReport = async (req, res) => {
@@ -283,15 +284,8 @@ exports.getBestSellerReport = async (req, res) => {
     const stores = getReportStores(req)
     const { limit = 10 } = req.query
 
-    const where = storeWhere(stores)
-
     const [bestSelling, productCount, productRevenues] = await Promise.all([
-      db.best_selling.findAll({
-        where,
-        order: [['totalSelling', 'DESC']],
-        limit: parseInt(limit),
-        attributes: ['productId', 'nameProduct', 'totalSelling', 'image']
-      }),
+      findBestSelling(stores, limit),
       stores.length
         ? db.sequelize.query(
             `SELECT COUNT(*)::int AS "count" FROM "product" p

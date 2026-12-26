@@ -1167,7 +1167,8 @@ exports.updateIngredientSchema = z.object({
 })
 
 exports.adjustIngredientStockSchema = z.object({
-  type: z.enum(['add', 'subtract', 'set']),
+  // 'waste' = discarded: subtracts and books the value as a loss.
+  type: z.enum(['add', 'subtract', 'set', 'waste']),
   quantity: z.coerce.number().finite().nonnegative(),
   notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
   // G-13: same-key retries replay the persisted adjustment instead of
