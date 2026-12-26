@@ -8,7 +8,8 @@ const { parseMinOrderQty } = require('../../utils/minOrderQty')
 const {
   superAdminStoreIds,
   nullableArrayStoresWhere,
-  productInCallerScope
+  productInCallerScope,
+  storesTenantIds
 } = require('../../utils/tenantScope')
 const Location = db.location
 
@@ -73,6 +74,15 @@ const unknownCategory = (res) =>
 
 const supplierNotFound = (res) =>
   res.status(404).json({ success: false, message: 'Supplier not found' })
+
+// Name, phone and email are unique inside one business, not across the
+// platform. Shared suppliers (no tenant) are visible to every business, so
+// they still count; a supplier without an outlet is compared with all.
+const duplicateScope = async (stores) => {
+  const tenants = await storesTenantIds(normalizeStores(stores))
+  if (tenants.length === 0 || tenants.includes(null)) return {}
+  return { tenantId: { [Op.or]: [{ [Op.in]: tenants }, { [Op.is]: null }] } }
+}
 
 const normalizeStores = (stores) => {
   if (!Array.isArray(stores)) return []
@@ -844,9 +854,10 @@ const supplierController = {
         })
       }
 
+      const sameBusiness = await duplicateScope(store)
       if (trimmedPhone) {
         const phoneExists = await db.supplier.findOne({
-          where: { phone: trimmedPhone },
+          where: { ...sameBusiness, phone: trimmedPhone },
           paranoid: false
         })
         if (phoneExists) {
@@ -859,6 +870,7 @@ const supplierController = {
 
       const existing = await db.supplier.findOne({
         where: {
+          ...sameBusiness,
           [Op.or]: [
             { name: { [Op.iLike]: trimmedName } },
             ...(email?.trim() ? [{ email: { [Op.iLike]: email.trim() } }] : [])
@@ -1025,10 +1037,12 @@ const supplierController = {
         })
       }
 
+      const sameBusiness = await duplicateScope(supplier.store)
       const trimmedPhone = phone?.trim()
       if (trimmedPhone) {
         const phoneExists = await db.supplier.findOne({
           where: {
+            ...sameBusiness,
             id: { [Op.ne]: id },
             phone: trimmedPhone
           },
@@ -1046,6 +1060,7 @@ const supplierController = {
       if (name && trimmedName) {
         const existing = await db.supplier.findOne({
           where: {
+            ...sameBusiness,
             id: { [Op.ne]: id },
             [Op.or]: [
               { name: { [Op.iLike]: trimmedName } },
@@ -1432,7 +1447,7 @@ const supplierController = {
       const skipped = []
       for (const item of suppliersToCreate) {
         const existing = await db.supplier.findOne({
-          where: { name: item.name }
+          where: { ...(await duplicateScope(item.store)), name: item.name }
         })
         if (existing) {
           skipped.push(item.name)
