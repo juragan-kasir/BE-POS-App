@@ -1,6 +1,8 @@
 // Error messages written in English in the controllers → their Indonesian
 // text. Keyed by the exact source string.
 module.exports = {
+  'At least one received quantity must be more than zero':
+    'Isi jumlah yang diterima, minimal satu bahan lebih dari nol',
   'Wages cannot be recorded for a future date': 'Upah tidak bisa dicatat untuk tanggal yang belum terjadi',
   'An employee is not a daily-paid employee of this outlet':
     'Ada karyawan yang bukan karyawan harian di toko ini',

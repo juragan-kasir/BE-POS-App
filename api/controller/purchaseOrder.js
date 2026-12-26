@@ -31,8 +31,17 @@ function discountErrorFor(discount, totalAmount) {
   return null
 }
 
+// Whole rupiah: 0,35 kg × Rp12.345 is Rp4.320,75, and the total is a BIGINT.
 const itemsTotal = (items) =>
-  items.reduce((sum, item) => sum + (Number(item.quantity) || 0) * (Number(item.price) || 0), 0)
+  Math.round(
+    items.reduce((sum, item) => {
+      const qty = Number(item.quantity) || 0
+      const price = Number(item.price) || 0
+      if (!Number.isFinite(qty) || !Number.isFinite(price))
+        throw new Error('Invalid quantity or price: must be finite numbers')
+      return sum + qty * price
+    }, 0)
+  )
 
 // T-09 Product-store canonical validation: product_store junction table is canonical
 // (see api/controller/product.js:95 syncProductStores / getProductStoreSubQuery).
@@ -594,16 +603,7 @@ const purchaseOrderController = {
 
       const orderNumber = await nextDocumentNumber('purchase_order', store)
 
-      const totalAmount =
-        items?.length > 0
-          ? items.reduce((sum, item) => {
-              const qty = Number(item.quantity) || 0
-              const price = Number(item.price) || 0
-              if (!Number.isFinite(qty) || !Number.isFinite(price))
-                throw new Error('Invalid quantity or price: must be finite numbers')
-              return sum + qty * price
-            }, 0)
-          : 0
+      const totalAmount = items?.length > 0 ? itemsTotal(items) : 0
 
       const createDiscountError = discountErrorFor(discount, totalAmount)
       if (createDiscountError) {
@@ -932,13 +932,7 @@ const purchaseOrderController = {
 
         await db.purchase_order_item.bulkCreate(orderItems)
 
-        totalAmount = items.reduce((sum, item) => {
-          const qty = Number(item.quantity) || 0
-          const price = Number(item.price) || 0
-          if (!Number.isFinite(qty) || !Number.isFinite(price))
-            throw new Error('Invalid quantity or price: must be finite numbers')
-          return sum + qty * price
-        }, 0)
+        totalAmount = itemsTotal(items)
       }
 
       const finalDiscount = discount !== undefined ? Number(discount) || 0 : Number(purchaseOrder.discount) || 0
@@ -1530,9 +1524,9 @@ const purchaseOrderController = {
         const order = await db.purchase_order.create({
           store: data.store,
           orderNumber: await nextDocumentNumber('purchase_order', data.store),
-          totalAmount: data.items.reduce((s, i) => s + i.quantity * i.price, 0),
+          totalAmount: itemsTotal(data.items),
           discount: 0,
-          finalAmount: data.items.reduce((s, i) => s + i.quantity * i.price, 0),
+          finalAmount: itemsTotal(data.items),
           status: 'draft',
           orderDate: new Date(),
           notes: data.notes,
