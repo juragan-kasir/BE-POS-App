@@ -1,6 +1,10 @@
 // Error messages written in English in the controllers → their Indonesian
 // text. Keyed by the exact source string.
 module.exports = {
+  'Wages cannot be recorded for a future date': 'Upah tidak bisa dicatat untuk tanggal yang belum terjadi',
+  'An employee is not a daily-paid employee of this outlet':
+    'Ada karyawan yang bukan karyawan harian di toko ini',
+  'An employee may only appear once': 'Satu karyawan hanya boleh muncul sekali',
   'Context tenant is no longer authorized': 'Akses ke tenant ini sudah tidak berlaku, silakan pilih ulang',
   'Context store is no longer authorized': 'Akses ke toko ini sudah tidak berlaku, silakan pilih ulang',
   'File not found': 'File tidak ditemukan',

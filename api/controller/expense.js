@@ -12,9 +12,23 @@ const {
   recordImmediateAttempt
 } = require('../service/accountingOutboxService')
 const {
+  DailyWageError,
+  salaryCategory,
+  listDailyWages,
+  payDailyWages
+} = require('../service/dailyWageService')
+const {
   normalizeLaundrySettings,
   DEFAULT_APPROVAL_THRESHOLD
 } = require('../service/laundryPricing')
+
+const dailyWageFailure = (res, error) => {
+  if (error instanceof DailyWageError) {
+    return res.status(error.statusCode).json({ success: false, code: error.code, message: error.message })
+  }
+  console.log(error)
+  return res.status(500).json({ success: false, message: 'Internal server error' })
+}
 
 // BA-02: cash_movement.idempotencyKey of a drawer-paid expense payment.
 // Also read by cashRegister.js (CASH_EXPENSE_RULE_EXCLUSIONS).
@@ -1438,6 +1452,49 @@ const expenseController = {
     }
   },
 
+  // Daily-paid employees of the outlet on one day: who clocked in, who is
+  // already paid.
+  async dailyWages(req, res) {
+    try {
+      const store = getStore(req)
+      if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
+      const data = await listDailyWages({ store: Number(store), date: req.query.date || null })
+      return res.status(200).json({ success: true, data })
+    } catch (error) {
+      return dailyWageFailure(res, error)
+    }
+  },
+
+  async payDailyWages(req, res) {
+    try {
+      const store = getStore(req)
+      if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
+      const { date, items, paymentMethod } = req.body
+      const { jobs, ...data } = await payDailyWages({
+        store: Number(store),
+        date,
+        items,
+        paymentMethod,
+        userId: req.user?.id || null
+      })
+      for (const job of jobs) {
+        const result = await attemptJob(job)
+        await recordImmediateAttempt(job, result)
+        if (!result.ok) console.error('Wage journal deferred to retry queue:', result.error)
+      }
+      createAudit(
+        req,
+        'create',
+        'expense',
+        null,
+        `Daily wages ${data.date} (${data.created} created, ${data.skipped} skipped)`
+      )
+      return res.status(data.created > 0 ? 201 : 200).json({ success: true, data })
+    } catch (error) {
+      return dailyWageFailure(res, error)
+    }
+  },
+
   async generateSalary(req, res) {
     try {
       const store = getStore(req)
@@ -1470,26 +1527,7 @@ const expenseController = {
       const journalJobs = []
 
       await db.sequelize.transaction(async (transaction) => {
-        let category = await db.expense_category.findOne({
-          where: {
-            store: resolvedStore,
-            [Op.or]: [{ name: { [Op.iLike]: 'gaji' } }, { accountCode: '6100' }]
-          },
-          transaction
-        })
-        if (!category) {
-          category = await db.expense_category.create(
-            {
-              store: resolvedStore,
-              name: 'Gaji',
-              description: 'Beban gaji karyawan',
-              accountCode: '6100',
-              status: 'active',
-              createdBy: req.user?.id
-            },
-            { transaction }
-          )
-        }
+        const category = await salaryCategory(resolvedStore, req.user?.id, transaction)
         categoryId = category.id
 
         const empWhere = {

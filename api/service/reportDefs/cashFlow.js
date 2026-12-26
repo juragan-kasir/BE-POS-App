@@ -64,7 +64,7 @@ const getData = async (req) => {
   } = bucketCashFlowTenders(paymentRows)
 
   const expReplacements = {}
-  let expConditions = `"status" = 'approved'`
+  let expConditions = `"status" = 'approved' AND "isActive" IS NOT FALSE`
   if (stores.length) { expConditions += ` AND "store" IN (:storeIds)`; expReplacements.storeIds = stores }
   if (startDate) { expConditions += ` AND "date" >= :startDate`; expReplacements.startDate = replacements.startDate }
   if (endDate) { expConditions += ` AND "date" <= :endDate`; expReplacements.endDate = replacements.endDate }
