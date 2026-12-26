@@ -3,6 +3,14 @@ const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { resolveStoreId } = require('../../utils/tenantScope')
 const {
+  getStoreDayBounds,
+  getStoreLocalDate,
+  getStorePeriodBounds,
+  getStoreTodayBounds,
+  toStoreRangeBound
+} = require('../../utils/businessDate')
+const { resolveStoreTimezone } = require('../../utils/storeTimezone')
+const {
   generateExpenseNumber,
   addInterval
 } = require('../../utils/expenseUtil')
@@ -160,10 +168,11 @@ const expenseController = {
         ]
       }
 
+      const timezone = await resolveStoreTimezone(store)
       if (startDate || endDate) {
         where.date = {}
-        if (startDate) where.date[Op.gte] = new Date(startDate)
-        if (endDate) where.date[Op.lte] = new Date(endDate + 'T23:59:59')
+        if (startDate) where.date[Op.gte] = toStoreRangeBound(startDate, timezone, 'start')
+        if (endDate) where.date[Op.lte] = toStoreRangeBound(endDate, timezone, 'end')
       }
 
       const offset = (parseInt(page) - 1) * parseInt(limit)
@@ -1345,10 +1354,11 @@ const expenseController = {
         ? { store, status: 'approved', isActive: true }
         : { status: 'approved', isActive: true }
 
+      const timezone = await resolveStoreTimezone(store)
       if (startDate || endDate) {
         where.date = {}
-        if (startDate) where.date[Op.gte] = new Date(startDate)
-        if (endDate) where.date[Op.lte] = new Date(endDate + 'T23:59:59')
+        if (startDate) where.date[Op.gte] = toStoreRangeBound(startDate, timezone, 'start')
+        if (endDate) where.date[Op.lte] = toStoreRangeBound(endDate, timezone, 'end')
       }
 
       const totalAmount = await db.expense.sum('amount', { where })
@@ -1386,30 +1396,10 @@ const expenseController = {
       })
 
       const now = new Date()
-      const startToday = new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate()
-      )
-      const endToday = new Date(startToday.getTime() + 86400000 - 1)
-
-      const startWeek = new Date(startToday)
-      startWeek.setDate(startToday.getDate() - ((startToday.getDay() + 6) % 7))
-      const endWeek = new Date(startWeek.getTime() + 7 * 86400000 - 1)
-
-      const startMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-      const endMonth = new Date(
-        now.getFullYear(),
-        now.getMonth() + 1,
-        0,
-        23,
-        59,
-        59,
-        999
-      )
-
-      const startYear = new Date(now.getFullYear(), 0, 1)
-      const endYear = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999)
+      const today = getStoreTodayBounds(timezone, now)
+      const week = getStorePeriodBounds('week', timezone, now)
+      const month = getStorePeriodBounds('month', timezone, now)
+      const year = getStoreLocalDate(timezone, now).slice(0, 4)
 
       const periodWhere = store
         ? { store, status: 'approved', isActive: true }
@@ -1422,10 +1412,13 @@ const expenseController = {
       }
 
       const [daily, weekly, monthly, yearly] = await Promise.all([
-        sumPeriod(startToday, endToday),
-        sumPeriod(startWeek, endWeek),
-        sumPeriod(startMonth, endMonth),
-        sumPeriod(startYear, endYear)
+        sumPeriod(today.start, today.end),
+        sumPeriod(week.start, week.end),
+        sumPeriod(month.start, month.end),
+        sumPeriod(
+          getStoreDayBounds(`${year}-01-01`, timezone).start,
+          getStoreDayBounds(`${year}-12-31`, timezone).end
+        )
       ])
 
       return res.status(200).json({
