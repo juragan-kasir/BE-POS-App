@@ -517,7 +517,8 @@ async function adjustIngredientStock({
 }
 
 // stock_history reference types that put a known quantity on an
-// ingredient: manual entry/correction, a physical count, a receipt.
+// ingredient: manual entry/correction, a physical count, a receipt (and,
+// in the query, the output of an ingredient processing run).
 // Sales, reversals and returns only move an already-known quantity.
 const STOCK_RECORDING_REFERENCE_TYPES = ['adjustment', 'opname', 'purchase']
 
@@ -542,7 +543,9 @@ async function getIngredientStockRecording(ingredientIds) {
             MAX("createdAt") FILTER (WHERE "referenceType"::text = 'opname') AS "lastCountedAt"
        FROM stock_history
       WHERE "deletedAt" IS NULL
-        AND "referenceType"::text IN (:types)
+        AND ("referenceType"::text IN (:types)
+             -- a processing result (meatballs, ginger tea) enters with a counted quantity
+             OR ("referenceType"::text = 'production' AND "quantityChange" > 0))
         AND (ingredient IN (:ids)
              OR (ingredient IS NULL AND product IS NULL
                  AND "referenceType"::text = 'adjustment' AND "referenceId" IN (:ids)))

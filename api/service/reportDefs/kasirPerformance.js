@@ -1,6 +1,6 @@
 'use strict'
 const db = require('../../../db/models')
-const { assertReportStore, getReportStores } = require('./getReportStore')
+const { assertReportStore, getReportStores, storesLabel } = require('./getReportStore')
 const { getStoreFilterRange } = require('../../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../../utils/storeTimezone')
 const { completedSaleSql, approvedReturnExistsSql } = require('../../../utils/completedSaleSql')
@@ -143,7 +143,7 @@ const getData = async (req) => {
     if (startDate) subtitleParts.push(new Date(startDate).toLocaleDateString('id-ID'))
     if (endDate) subtitleParts.push(new Date(endDate).toLocaleDateString('id-ID'))
   }
-  if (stores.length) subtitleParts.push(`Toko: ${stores.join(', ')}`)
+  if (stores.length) subtitleParts.push(await storesLabel(stores))
 
   return {
     rows,
