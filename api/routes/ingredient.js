@@ -74,6 +74,20 @@ router.put(
   ingredientController.adjustStock
 )
 router.get(
+  '/waste',
+  authorization,
+  validateStoreAccess,
+  requireRole('super_admin', 'admin'),
+  ingredientController.listWaste
+)
+router.post(
+  '/waste/:id/cancel',
+  authorization,
+  validateStoreAccess,
+  requireRole('super_admin', 'admin'),
+  ingredientController.cancelWaste
+)
+router.get(
   '/stock-summary',
   authorization,
   validateStoreAccess,

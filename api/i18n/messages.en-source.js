@@ -1,6 +1,8 @@
 // Error messages written in English in the controllers → their Indonesian
 // text. Keyed by the exact source string.
 module.exports = {
+  'Waste entry not found': 'Catatan bahan dibuang tidak ditemukan',
+  'This waste entry was already cancelled': 'Catatan bahan dibuang ini sudah dibatalkan',
   'Context tenant is no longer authorized': 'Akses ke tenant ini sudah tidak berlaku, silakan pilih ulang',
   'Context store is no longer authorized': 'Akses ke toko ini sudah tidak berlaku, silakan pilih ulang',
   'File not found': 'File tidak ditemukan',

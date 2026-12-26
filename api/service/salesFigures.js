@@ -62,6 +62,28 @@ const refundTotals = async (opts) => {
   return { total, byStore, byDay }
 }
 
+// Value of discarded ingredients, dated by the day they were discarded.
+// `byDay` needs a timezone, like refundTotals.
+const wasteTotals = async (opts) => {
+  const rows = await select(
+    `SELECT DATE(sh."createdAt"${opts.timezone ? ' AT TIME ZONE :timezone' : ''}) AS date,
+            COALESCE(SUM(sh."wasteValue"), 0)::bigint AS amount
+       FROM stock_history sh
+      WHERE sh."wasteValue" IS NOT NULL AND sh."deletedAt" IS NULL
+        ${rangeSql('sh."createdAt"', opts)}
+        ${storeSql('sh."store"', opts)}
+      GROUP BY 1`,
+    { ...replacementsFor(opts), ...(opts.timezone ? { timezone: opts.timezone } : {}) }
+  )
+  const byDay = {}
+  let total = 0
+  for (const r of rows) {
+    total += Number(r.amount)
+    byDay[r.date] = Number(r.amount)
+  }
+  return { total, byDay }
+}
+
 // Profit figures with the daily report's definitions (reportDefs/daily.js):
 // net sales = subtotal − discount − refunded lines (tax excluded);
 // HPP = Σ hppSnapshot × qty of completed sales − HPP of returned units;
@@ -69,7 +91,7 @@ const refundTotals = async (opts) => {
 const profitFigures = async (opts) => {
   const repl = replacementsFor(opts)
   const storeO = storeSql('o."store"', opts)
-  const [[sales], [cogs], [returned]] = await Promise.all([
+  const [[sales], [cogs], [returned], waste] = await Promise.all([
     select(
       `SELECT COALESCE(SUM(o."subTotal"), 0)::bigint AS "subTotal",
               COALESCE(SUM(o."discountAmount"), 0)::bigint AS discount
@@ -93,7 +115,8 @@ const profitFigures = async (opts) => {
          FROM ${refundLinesSql(storeSql('sr."store"', opts))} rl
         WHERE TRUE ${rangeSql('rl."approvedAt"', opts)}`,
       repl
-    )
+    ),
+    wasteTotals(opts)
   ])
   const netSales =
     Number(sales.subTotal || 0) - Number(sales.discount || 0) - Number(returned.lines || 0)
@@ -102,6 +125,8 @@ const profitFigures = async (opts) => {
     netSales,
     cogs: cogsNet,
     grossProfit: netSales - cogsNet,
+    // Not part of HPP: net profit = gross profit − waste − expenses.
+    waste: waste.total,
     qtyWithoutCost: Number(cogs.qtyWithoutCost || 0)
   }
 }
@@ -109,4 +134,4 @@ const profitFigures = async (opts) => {
 const marginPercent = (part, whole) =>
   whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0
 
-module.exports = { completedOrderWhere, refundTotals, profitFigures, marginPercent, dayKey }
+module.exports = { completedOrderWhere, refundTotals, wasteTotals, profitFigures, marginPercent, dayKey }
