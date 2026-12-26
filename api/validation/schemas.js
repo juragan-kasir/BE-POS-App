@@ -2065,8 +2065,8 @@ exports.createPurchasePaymentSchema = z.object({
   amount: z.union([z.number(), strToNum()]),
   paymentMethod: z.string().min(1),
   paymentDate: z.string().optional(),
-  reference: z.string().max(FIELD_MAX.REFERENCE, tooLong(FIELD_MAX.REFERENCE)).optional().default(''),
-  notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
+  reference: z.string().max(FIELD_MAX.REFERENCE, tooLong(FIELD_MAX.REFERENCE)).optional().nullable().default(''),
+  notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable().default(''),
   idempotencyKey: z.string().max(255).optional().nullable()
 })
 exports.updatePurchasePaymentSchema =
