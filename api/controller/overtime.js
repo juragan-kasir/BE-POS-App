@@ -510,7 +510,8 @@ exports.cancelOvertime = async (req, res, next) => {
 
 // Closing payroll: agregasi lembur `approved` dalam satu bulan per karyawan,
 // kalikan jam × rate overtime, buat jurnal (6100/2200), lalu flag `posted`.
-// Dedup per (store, periode) lewat accountingService mencegah double posting.
+// Baris dikunci dan hanya yang belum posted yang diambil, jadi tidak dobel;
+// lembur yang disetujui belakangan mendapat jurnal susulan sendiri.
 exports.postOvertimePayroll = async (req, res, next) => {
   const { month } = req.body
   const [year, mon] = String(month || '').split('-').map(Number)
@@ -553,82 +554,87 @@ exports.postOvertimePayroll = async (req, res, next) => {
     })
     const empMap = new Map(employees.map((e) => [e.id, e]))
 
-    const lines = rows.map((r) => {
+    const lineOf = (r) => {
       const emp = empMap.get(r.employee_id) || {}
       const rate =
         Number(emp.overtimeRate) ||
         (emp.dailySalary ? Number(emp.dailySalary) / 8 : 0)
       const hours = Number(r.duration_hours) || 0
-      const amount = Math.round(hours * rate * 100) / 100
       return {
         employeeId: r.employee_id,
         employeeName: emp.fullName,
         hours,
-        amount
+        amount: Math.round(hours * rate * 100) / 100
       }
-    })
+    }
 
-    const storeList = [...new Set(rows.map((r) => r.store))]
-
-    // Pertama buat jurnal (dedup by sourceType+referenceId di dalam transaksi)
-    let entry = null
-    let lastErr = null
-    for (const s of storeList) {
-      const storeLines = lines.filter(
-        (l) => rows.find((r) => r.employee_id === l.employeeId)?.store === s
+    // Tanpa tarif lembur nilainya Rp0. Biarkan belum diposting supaya bisa
+    // diposting setelah tarifnya diisi, bukan hilang diam-diam.
+    const entries = rows.map((row) => ({ row, line: lineOf(row) }))
+    const payable = entries.filter((e) => e.line.amount > 0)
+    const missingRate = [
+      ...new Set(
+        entries
+          .filter((e) => e.line.amount <= 0)
+          .map((e) => e.line.employeeName || `#${e.line.employeeId}`)
       )
-      try {
-        const created = await postOvertimePayrollJournal({
-          store: s,
-          period: String(month),
-          lines: storeLines,
-          date: new Date(`${year}-${String(mon).padStart(2, '0')}-01`),
-          createdBy: req.user.id,
-          transaction: t
-        })
-        if (created) entry = created
-      } catch (err) {
-        lastErr = err
-        console.error('postOvertimePayrollJournal error:', err.message)
-      }
-    }
-    if (!entry && lastErr) {
-      throw lastErr
+    ]
+    if (payable.length === 0) {
+      await t.rollback()
+      return res.status(400).json({
+        success: false,
+        code: 'OVERTIME_RATE_MISSING',
+        message: `Tarif lembur belum diisi: ${missingRate.join(', ')}`,
+        data: { posted: 0, totalAmount: 0, missingRate }
+      })
     }
 
-    for (const r of rows) {
-      await r.update(
-        {
-          accounting_status: 'posted',
-          postedAt: new Date(),
-          journalId: entry?.id || r.journalId || null
-        },
-        { transaction: t }
+    // Satu jurnal per toko, dan tiap baris hanya ditandai posted dengan jurnal
+    // yang benar-benar memuatnya. Kegagalan membatalkan seluruh posting.
+    let entry = null
+    for (const s of [...new Set(payable.map((e) => e.row.store))]) {
+      const own = payable.filter((e) => e.row.store === s)
+      entry = await postOvertimePayrollJournal({
+        store: s,
+        period: String(month),
+        lines: own.map((e) => e.line),
+        batchId: Math.min(...own.map((e) => e.row.id)),
+        date: new Date(`${year}-${String(mon).padStart(2, '0')}-01`),
+        createdBy: req.user.id,
+        transaction: t
+      })
+      if (!entry) throw new Error(`Jurnal lembur toko ${s} periode ${month} gagal dibuat`)
+      await Overtime.update(
+        { accounting_status: 'posted', postedAt: new Date(), journalId: entry.id },
+        { where: { id: { [Op.in]: own.map((e) => e.row.id) } }, transaction: t }
       )
     }
 
     const totalAmount = Math.round(
-      lines.reduce((s, l) => s + l.amount, 0) * 100
+      payable.reduce((s, e) => s + e.line.amount, 0) * 100
     ) / 100
 
     await createAudit(
       req,
       'update',
       'overtime',
-      rows.map((r) => r.id).join(','),
-      `Posting lembur periode ${month}: ${rows.length} pengajuan, total ${totalAmount.toLocaleString('id-ID')}`
+      payable.map((e) => e.row.id).join(','),
+      `Posting lembur periode ${month}: ${payable.length} pengajuan, total ${totalAmount.toLocaleString('id-ID')}`
     )
 
     await t.commit()
 
     res.json({
       success: true,
-      message: `Berhasil memposting ${rows.length} lembur ke akuntansi`,
+      message:
+        `Berhasil memposting ${payable.length} lembur ke akuntansi` +
+        (missingRate.length ? `. Belum diposting karena tarif lembur kosong: ${missingRate.join(', ')}` : ''),
       data: {
-        posted: rows.length,
+        posted: payable.length,
         totalAmount,
-        journalId: entry?.id || null,
-        entryNumber: entry?.entryNumber || null
+        missingRate,
+        journalId: entry.id,
+        entryNumber: entry.entryNumber
       }
     })
   } catch (error) {

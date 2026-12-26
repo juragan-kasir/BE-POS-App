@@ -1219,6 +1219,14 @@ exports.cancelIngredientProcessingSchema = z.object({
 })
 
 // ===================== User =====================
+// Rupiah per overtime hour; '' or 0 = not set (falls back to daily salary ÷ 8).
+const overtimeRateField = z
+  .string()
+  .regex(/^\d{1,13}(\.\d{1,2})?$/, 'Overtime rate must be a non-negative number')
+  .optional()
+  .or(z.literal(''))
+  .nullable()
+
 const userBaseSchema = z.object({
   userName: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Username is required'),
   password: z.string().min(6, 'Password min 6 characters'),
@@ -1242,7 +1250,8 @@ const userBaseSchema = z.object({
   status: statusEnum,
   accessMenu: jsonField().optional().nullable(),
   monthlySalary: z.string().optional().nullable(),
-  dailySalary: z.string().optional().nullable()
+  dailySalary: z.string().optional().nullable(),
+  overtimeRate: overtimeRateField
 })
 exports.createUserSchema = userBaseSchema.refine(
   (d) => d.password === d.confirmPassword,
@@ -1278,7 +1287,8 @@ const employeeBaseSchema = z.object({
   status: statusEnum,
   accessMenu: jsonField().optional().nullable(),
   monthlySalary: z.string().optional().nullable(),
-  dailySalary: z.string().optional().nullable()
+  dailySalary: z.string().optional().nullable(),
+  overtimeRate: overtimeRateField
 })
 exports.createEmployeeSchema = employeeBaseSchema.superRefine((d, ctx) => {
   if (d.status !== 'draft') {
