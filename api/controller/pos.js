@@ -2571,6 +2571,7 @@ order: [['updatedAt', 'DESC']],
            FROM "expense" e
            WHERE e.status = 'approved'
              AND e."deletedAt" IS NULL
+             AND e."isActive" IS NOT FALSE
              AND e."date" >= :startDate AND e."date" <= :endDate
              ${storeCond}
            GROUP BY e."store"`,
@@ -2585,6 +2586,7 @@ order: [['updatedAt', 'DESC']],
            LEFT JOIN "expense_category" ec ON ec.id = e.category
            WHERE e.status = 'approved'
              AND e."deletedAt" IS NULL
+             AND e."isActive" IS NOT FALSE
              AND e."date" >= :startDate AND e."date" <= :endDate
              ${storeCondE}
            GROUP BY ec.name
@@ -2598,6 +2600,7 @@ order: [['updatedAt', 'DESC']],
            FROM "expense" e
            WHERE e.status = 'approved'
              AND e."deletedAt" IS NULL
+             AND e."isActive" IS NOT FALSE
              AND e."date" >= :startDate AND e."date" <= :endDate
              ${storeCond}
            GROUP BY DATE(e."date")`,
@@ -2609,6 +2612,7 @@ order: [['updatedAt', 'DESC']],
            FROM "expense"
            WHERE status = 'approved'
              AND "deletedAt" IS NULL
+             AND "isActive" IS NOT FALSE
              AND "date" >= :startDate AND "date" <= :endDate
              ${storeCond}`,
           { replacements, type: db.sequelize.QueryTypes.SELECT }
@@ -2881,7 +2885,7 @@ order: [['updatedAt', 'DESC']],
             ),
             db.sequelize.query(
               `SELECT COALESCE(SUM(amount),0)::bigint as amount
-               FROM "expense" WHERE status='approved' AND "deletedAt" IS NULL
+               FROM "expense" WHERE status='approved' AND "deletedAt" IS NULL AND "isActive" IS NOT FALSE
                  AND "date" >= :pStart AND "date" <= :pEnd ${storeCond}`,
               { replacements: prevRepl, type: db.sequelize.QueryTypes.SELECT }
             ),

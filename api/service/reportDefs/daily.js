@@ -113,7 +113,8 @@ const getData = async (req) => {
       qtyTanpaHppMap[row.tanggal] = Number(row.qtyTanpaHpp || 0)
     }
 
-    let expenseConditions = `"status" = 'approved'`
+    // Archived (voided) expenses are out of the ledger and the dashboard too.
+    let expenseConditions = `"status" = 'approved' AND "isActive" IS NOT FALSE`
     const expReplacements = { storeTimezone }
     if (stores.length) { expenseConditions += ` AND "store" IN (:storeIds)`; expReplacements.storeIds = stores }
     if (startDate) { expenseConditions += ` AND "date" >= :startDate`; expReplacements.startDate = replacements.startDate }

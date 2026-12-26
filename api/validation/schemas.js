@@ -1604,6 +1604,25 @@ exports.generateSalarySchema = z
   })
   .passthrough()
 
+exports.payDailyWagesSchema = z.object({
+  store: strToNum().optional().nullable(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  paymentMethod: z.enum(['cash', 'bank', 'e-wallet']).optional().default('cash'),
+  // The amount is what is really paid that day (half a day, a bonus).
+  items: z
+    .array(
+      z.object({
+        employeeId: z.coerce.number().int().positive(),
+        amount: z.coerce.number().int().positive().max(100000000)
+      })
+    )
+    .min(1)
+    .max(200)
+    .refine((items) => new Set(items.map((i) => i.employeeId)).size === items.length, {
+      message: 'An employee may only appear once'
+    })
+})
+
 exports.markExpensePaidSchema = z
   .object({
     paymentDate: z.string().optional().nullable(),
