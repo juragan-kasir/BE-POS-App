@@ -99,6 +99,9 @@ const ownedBusinesses = async (db, account, session) => {
       }
     })
   )
+  // Made by the owner before new businesses were given a type: same kind as home.
+  const homeType = rows.find((b) => b.isHome)?.businessType ?? null
+  for (const row of rows) row.businessType ??= homeType
   return rows.sort((a, b) => Number(b.isHome) - Number(a.isHome) || String(a.name).localeCompare(String(b.name)))
 }
 

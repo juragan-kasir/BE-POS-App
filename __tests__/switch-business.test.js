@@ -183,3 +183,40 @@ test('a business without a type of its own takes the type of its outlet', async 
   await B.stores[0].update({ businessType: 'fnb' })
   expect((await businesses(token)).map((b) => b.businessType)).toEqual(['fnb', 'fnb'])
 })
+
+describe('the first outlet of a second business', () => {
+  const addOutlet = (tenantId, name) =>
+    call(token, 'post', '/location/add-new-location', { name, status: 'active', tenantId })
+
+  test('is made from the business in use, belongs to the named one, and opens it', async () => {
+    const empty = await mkBusiness('soto', 0)
+    await join(owner, empty)
+    expect((await open(token, empty)).body.code).toBe('TENANT_HAS_NO_STORE')
+
+    const res = await addOutlet(empty.tenant.id, `SW_soto_${S}`)
+    expect(res.status).toBe(201)
+    expect((await db.location.findByPk(res.body.data.id)).tenantId).toBe(empty.tenant.id)
+    expect((await outletIds(token)).sort()).toEqual(idsOf(A).sort())
+
+    expect((await open(token, empty)).status).toBe(200)
+    expect(await outletIds(token)).toEqual([res.body.data.id])
+  })
+
+  test('is refused for a business of someone else, or one where the owner is only a cashier', async () => {
+    const foreign = await mkBusiness('orang-lain', 0)
+    const asCashier = await mkBusiness('kasir', 0)
+    await join(owner, asCashier, 'cashier')
+    for (const business of [foreign, asCashier]) {
+      const res = await addOutlet(business.tenant.id, `SW_x_${business.tenant.id}`)
+      expect(res.status).toBeGreaterThanOrEqual(400)
+      expect(await db.location.count({ where: { tenantId: business.tenant.id } })).toBe(0)
+    }
+  })
+})
+
+test('an older business without type and outlet counts as the same kind as the home one', async () => {
+  await A.tenant.update({ businessType: 'fnb' })
+  const empty = await mkBusiness('lama', 0)
+  await join(owner, empty)
+  expect((await businesses(token)).find((b) => b.id === empty.tenant.id).businessType).toBe('fnb')
+})
