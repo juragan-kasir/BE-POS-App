@@ -167,6 +167,15 @@ exports.getById = async (req, res) => {
   }
 }
 
+const businessTypeOfStore = async (storeId, transaction) => {
+  if (!storeId) return null
+  const store = await db.location.findByPk(storeId, { attributes: ['id', 'tenantId', 'businessType'], transaction })
+  const tenant = store?.tenantId
+    ? await db.tenant.findByPk(store.tenantId, { attributes: ['id', 'businessType'], transaction })
+    : null
+  return tenant?.businessType ?? store?.businessType ?? null
+}
+
 exports.create = async (req, res) => {
   const body = req.body || {}
   const code = normalizeCode(body.code)
@@ -189,7 +198,10 @@ exports.create = async (req, res) => {
       // owner (tenant.ownerId). A platform actor creates tenants for clients,
       // so it never becomes the owner of what it creates.
       const ownerId = req.tenantAdministration?.all === true ? null : req.user.id
-      const row = await db.tenant.create({ code, name, status: 'active', ownerId }, { transaction: t })
+      // An owner's next business is of the kind they are working in; without a
+      // type it would be missing from "Ganti usaha".
+      const businessType = ownerId == null ? null : await businessTypeOfStore(req.user.store, t)
+      const row = await db.tenant.create({ code, name, status: 'active', ownerId, businessType }, { transaction: t })
       await audit(req, { action: 'create', row, before: null, after: snapshot(row), transaction: t })
       // A client's own super admin owns what it creates: without the
       // membership the new tenant would be invisible to it.

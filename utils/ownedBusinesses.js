@@ -55,7 +55,7 @@ const homeTenantIdOf = async (db, account) => {
 
 // The outlet a business opens with: an active one first, then the oldest.
 const firstOutlet = async (db, tenantId) => {
-  const outlets = await db.location.findAll({ where: { tenantId }, attributes: ['id', 'name', 'status'], order: [['id', 'ASC']] })
+  const outlets = await db.location.findAll({ where: { tenantId }, attributes: ['id', 'name', 'status', 'businessType'], order: [['id', 'ASC']] })
   return outlets.find((o) => o.status === 'active') || outlets[0] || null
 }
 
@@ -86,18 +86,22 @@ const ownedBusinesses = async (db, account, session) => {
     [...tenants].map(async ([id, tenant]) => {
       const outlet =
         id === homeId
-          ? await db.location.findByPk(positiveId(account.store), { attributes: ['id', 'name'] })
+          ? await db.location.findByPk(positiveId(account.store), { attributes: ['id', 'name', 'businessType'] })
           : await firstOutlet(db, id)
       return {
         id,
         name: tenant.name,
-        businessType: tenant.businessType ?? null,
+        // Older tenants carry no type of their own; their outlet always does.
+        businessType: tenant.businessType ?? outlet?.businessType ?? null,
         isHome: id === homeId,
         storeId: positiveId(outlet?.id),
         storeName: outlet?.name ?? null
       }
     })
   )
+  // Made by the owner before new businesses were given a type: same kind as home.
+  const homeType = rows.find((b) => b.isHome)?.businessType ?? null
+  for (const row of rows) row.businessType ??= homeType
   return rows.sort((a, b) => Number(b.isHome) - Number(a.isHome) || String(a.name).localeCompare(String(b.name)))
 }
 

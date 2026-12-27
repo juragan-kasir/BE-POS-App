@@ -47,6 +47,7 @@ const {
 } = require('../../utils/tenantScope')
 const { getStoreOpenStatus } = require('../../utils/storeHours')
 const { page: pageOf, paginated } = require('../service/scopeVisibilityService')
+const { isOwnerAccount, ownedBusinesses } = require('../../utils/ownedBusinesses')
 const { assertOperationalStoreTenant, resolveRequestedLifecycleStatus } = require('../validation/schemas')
 const { normalizeLaundrySettings, publicLaundrySettings, LAUNDRY_TENANT_SETTING_KEYS } = require('../service/laundryPricing')
 const bcrypt = require('bcrypt')
@@ -100,13 +101,23 @@ const publicLocationValues = (values) => {
   return out
 }
 
-const resolveStoreLifecycleContext = (req) =>
+const resolveStoreLifecycleContext = (req, tenantId = req.authSession?.activeTenantId) =>
   resolveAuthorizationContext(db, {
     userId: req.user?.id,
     // The business selected in this session ("Ganti usaha").
-    activeTenantId: req.authSession?.activeTenantId,
+    activeTenantId: tenantId,
     authenticatedAt: req.authSession?.createdAt
   })
+
+// A new outlet may be for another business of the same owner: a business
+// without an outlet cannot be opened, so its first one is made from here.
+// Null unless the account really owns the business it names.
+const namedOwnBusiness = async (req, tenantId) => {
+  const session = req.authSession
+  if (tenantId == null || !isOwnerAccount(session?.user)) return null
+  const owned = await ownedBusinesses(db, session.user, session)
+  return owned.find((b) => b.id === Number(tenantId))?.id ?? null
+}
 
 const assertApprovedTenant = async (tenantId) => {
   if (tenantId == null) {
@@ -516,9 +527,11 @@ exports.addNewLocation = async (req, res) => {
     // A canonical outlet creator (AUTHZ_OWNER_V2) was admitted on the
     // session's context: reuse it so a multi-tenant owner creates the outlet
     // in its ACTIVE tenant (a fresh resolve has no session tenant).
-    const lifecycleContext = req.canonicalOutletCreator && req.authContext
-      ? req.authContext
-      : await resolveStoreLifecycleContext(req)
+    const ownBusinessId = await namedOwnBusiness(req, requestedTenantId)
+    const sessionContext = req.canonicalOutletCreator ? req.authContext : null
+    const lifecycleContext = ownBusinessId != null
+      ? await resolveStoreLifecycleContext(req, ownBusinessId)
+      : sessionContext || (await resolveStoreLifecycleContext(req))
     const lifecycle = assertOperationalStoreTenant(lifecycleContext, {
       currentStatus: null,
       requestedStatus: resolvedStatus,
