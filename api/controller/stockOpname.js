@@ -12,6 +12,8 @@ const {
   inventoryLinkErrorBody
 } = require('../service/inventoryLinkService')
 const {
+  requestStoreIds,
+  requestStoreWhere,
   scalarStoreScope,
   resolveStoreId,
   storeTenantId,
@@ -201,9 +203,7 @@ const stockOpnameController = {
         search
       } = req.query
 
-      const where = {}
-      const effectiveStore = req.storeId
-      if (effectiveStore) where.store = effectiveStore
+      const where = requestStoreWhere(req)
 
       if (status) {
         where.status = status
@@ -421,6 +421,20 @@ const stockOpnameController = {
         status: reqStatus
       } = req.body
       let effectiveStore = store || userStore
+
+      // An owner of several outlets names it through the counted lines.
+      const roster = requestStoreIds(req)
+      if (roster?.length > 1 && items?.length > 0) {
+        const counted = [...new Set(items.map((i) => Number(i.lokasiId)).filter(Boolean))]
+        if (counted.length !== 1 || !roster.includes(counted[0])) {
+          return res.status(400).json({
+            success: false,
+            code: 'STORE_REQUIRED',
+            message: 'Pilih satu toko untuk satu stok opname'
+          })
+        }
+        effectiveStore = counted[0]
+      }
 
       if (!effectiveStore && items && items.length > 0) {
         effectiveStore = items[0].lokasiId
@@ -1379,6 +1393,22 @@ const stockOpnameController = {
       // cookie can only steer a super_admin's own already-unrestricted
       // store selection, never a tenant's.
       let effectiveStore = resolveStoreId(req)
+
+      // Several outlets and none picked: the Lokasi column says which one.
+      const roster = requestStoreIds(req)
+      if (roster?.length > 1) {
+        const names = [...itemLokasiNames].map((name) => name.toLowerCase())
+        const outlets = await db.location.findAll({ where: { id: roster }, attributes: ['id', 'name'] })
+        const named = outlets.filter((o) => names.includes(o.name.toLowerCase().trim()))
+        if (named.length !== 1) {
+          return res.status(400).json({
+            success: false,
+            code: 'STORE_REQUIRED',
+            message: 'Isi kolom Lokasi dengan satu toko untuk satu stok opname'
+          })
+        }
+        effectiveStore = named[0].id
+      }
 
       if (!effectiveStore && itemLokasiNames.size > 0) {
         const firstLokasi = [...itemLokasiNames][0]

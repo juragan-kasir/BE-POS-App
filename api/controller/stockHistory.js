@@ -4,7 +4,7 @@ const { labelIngredientUnits, restockLine, stockUnitOf } = require('../../utils/
 const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { createAudit } = require('../../utils/auditLog')
-const { scalarStoreScope, isSuperAdmin, resolveStoreId, listStoreIds, storeIdsCondition } = require('../../utils/tenantScope')
+const { scalarStoreScope, isSuperAdmin, requestStoreIds, requestStoreWhere, listStoreIds, storeIdsCondition } = require('../../utils/tenantScope')
 const { OWN_STOCK_MODES } = require('../service/inventoryLinkService')
 
 // A make_to_order or inventory_item product never uses its own stock (its
@@ -164,7 +164,7 @@ const stockHistoryController = {
 
   async getLowStock(req, res) {
     try {
-      const store = req.storeId
+      const storeIds = requestStoreIds(req)
 
       const [products, productStores, locations] = await Promise.all([
         db.product.findAll({
@@ -204,7 +204,7 @@ const stockHistoryController = {
         .filter(
           (p) =>
             p.stock <= p.minStock &&
-            (!store || (productStoreMap[p.id] || []).includes(Number(store)))
+            (!storeIds || (productStoreMap[p.id] || []).some((id) => storeIds.includes(Number(id))))
         )
         .map((p) => ({
           id: p.id,
@@ -217,10 +217,7 @@ const stockHistoryController = {
           )
         }))
 
-      const ingredientWhere = { status: 'active' }
-      if (store) {
-        ingredientWhere.store = store
-      }
+      const ingredientWhere = { status: 'active', ...requestStoreWhere(req) }
       const ingredients = await db.ingredient.findAll({
         where: ingredientWhere,
         attributes: ['id', 'name', 'stock', 'minStock', 'unit', 'baseUnit', 'store'],
@@ -268,7 +265,7 @@ const stockHistoryController = {
       // hardened helper already used by getDashboardSummary/other controllers
       // — super_admin keeps its existing "explicit store, else all stores"
       // behavior; everyone else is now always scoped to req.storeId.
-      const store = resolveStoreId(req)
+      const storeIds = requestStoreIds(req)
 
       const [products, ingredients, locations, productStores] =
         await Promise.all([
@@ -363,9 +360,8 @@ const stockHistoryController = {
       // Apply filters
       let filtered = rawItems
 
-      if (store) {
-        const storeNum = parseInt(store)
-        filtered = filtered.filter((item) => item.storeId === storeNum)
+      if (storeIds) {
+        filtered = filtered.filter((item) => storeIds.includes(Number(item.storeId)))
       }
 
       if (type) {
@@ -430,10 +426,7 @@ const stockHistoryController = {
         : (req.storeId ?? req.user?.store ?? null)
       const createdBy = req.user?.id || null
 
-      const ingredientWhere = { status: 'active' }
-      if (store) {
-        ingredientWhere.store = store
-      }
+      const ingredientWhere = { status: 'active', ...requestStoreWhere(req) }
 
       const ingredients = await db.ingredient.findAll({
         where: ingredientWhere,
@@ -476,14 +469,17 @@ const stockHistoryController = {
       for (const ing of lowStockIngredients) {
         const supplierId = ing.supplier
         if (supplierId) {
-          if (!groupedBySupplier[supplierId]) {
-            groupedBySupplier[supplierId] = {
+          // One order per supplier AND outlet: each branch receives its own.
+          const key = `${supplierId}:${ing.store}`
+          if (!groupedBySupplier[key]) {
+            groupedBySupplier[key] = {
+              supplierId,
               supplierName: ing.supplierData?.name || `Supplier #${supplierId}`,
               store: ing.store,
               items: []
             }
           }
-          groupedBySupplier[supplierId].items.push(ing)
+          groupedBySupplier[key].items.push(ing)
         } else {
           noSupplier.push(ing)
         }
@@ -491,7 +487,8 @@ const stockHistoryController = {
 
       const createdPOs = []
 
-      for (const [supplierId, group] of Object.entries(groupedBySupplier)) {
+      for (const group of Object.values(groupedBySupplier)) {
+        const { supplierId } = group
         const orderNumber = await nextDocumentNumber('purchase_order', group.store || store)
         const items = group.items.map(restockLine)
 

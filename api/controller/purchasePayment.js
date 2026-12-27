@@ -1,7 +1,7 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
-const { scalarStoreScope, tenantStoreWhere } = require('../../utils/tenantScope')
+const { requestStoreWhere, scalarStoreScope, tenantStoreWhere } = require('../../utils/tenantScope')
 const { assertIntegerRupiah } = require('../../utils/moneyGuard')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const {
@@ -611,7 +611,7 @@ const purchasePaymentController = {
       } = req.query
 
       const where = {}
-      const effectiveStore = req.storeId || cookieStore
+      const effectiveStore = requestStoreWhere(req).store ?? cookieStore
       if (effectiveStore) {
         where['$purchaseOrderData.store$'] = effectiveStore
       }

@@ -379,6 +379,37 @@ async function listStoreIds(req, requested = req.query?.store) {
   return roster
 }
 
+// Every outlet this request may see: the outlet(s) it names, or, when it names
+// none ("Semua toko"), the caller's whole roster. null = no narrowing (global
+// caller). req.storeId alone is the FIRST outlet of the roster, so a read or a
+// by-id lookup built on it hides the other branches of a multi-outlet owner.
+// Needs validateStoreAccess, which has already refused foreign outlets.
+function requestStoreIds(req) {
+  if (Array.isArray(req?.storeIds)) {
+    const ids = positiveIds(req.storeIds)
+    if (ids.length > 0) return ids
+  }
+  if (isSuperAdmin(req) && !req?.authContext) {
+    return req.storeId ? positiveIds([req.storeId]) : null
+  }
+  const ctx = req?.authContext
+  if (ctx?.isPlatformAdmin && ctx.activeTenantId == null) return null
+  return positiveIds([req?.storeId ?? req?.user?.store])
+}
+
+// `{ store: ... }` for a WHERE, or {} for a global caller.
+function requestStoreWhere(req) {
+  const condition = storeIdsCondition(requestStoreIds(req))
+  return condition === undefined ? {} : { store: condition }
+}
+
+// A write belongs to one outlet. When the caller has several and names none,
+// the first-outlet fallback would book it on the wrong branch unnoticed:
+// refuse with STORE_REQUIRED instead.
+const outletNotNamed = (req) => (requestStoreIds(req) || []).length > 1
+const outletRequired = (res) =>
+  res.status(400).json({ success: false, code: 'STORE_REQUIRED', message: 'Pilih toko terlebih dahulu' })
+
 // `where` narrowed to the caller's tenant roster on `column`.
 async function tenantStoreWhere(req, where = {}, column = 'store') {
   const condition = storeIdsCondition(await callerStoreIds(req))
@@ -456,6 +487,10 @@ module.exports = {
   productInCallerScope,
   callerStoreIds,
   listStoreIds,
+  requestStoreIds,
+  requestStoreWhere,
+  outletNotNamed,
+  outletRequired,
   storeIdsCondition,
   tenantStoreWhere,
   storesInCallerTenant,

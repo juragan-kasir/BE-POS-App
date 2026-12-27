@@ -3,7 +3,7 @@ const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { stockUnitOf } = require('../../utils/stockUnit')
 const { enrichAuditFields } = require('../../utils/auditFields')
-const { resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
+const { outletNotNamed, outletRequired, resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
 const {
   uploadToCloudinaryWithDedup
 } = require('../../utils/cloudinaryStorage')
@@ -748,6 +748,7 @@ const goodsReceiptController = {
       // from) and may not receive products — product stock is owned by the
       // catalog/PO flow, while direct deliveries are ingredient receipts.
       if (!purchaseOrderId) {
+        if (outletNotNamed(req)) return outletRequired(res)
         if (!store) {
           return res.status(400).json({
             success: false,
@@ -822,8 +823,9 @@ const goodsReceiptController = {
 
       let po = null
       if (purchaseOrderId) {
-        const poWhere = { id: purchaseOrderId }
-        if (store) poWhere.store = store
+        // Any purchase order of the caller's business: the goods arrive at
+        // the outlet that ordered them.
+        const poWhere = await tenantStoreWhere(req, { id: purchaseOrderId })
 
         po = await db.purchase_order.findOne({
           where: poWhere
@@ -859,7 +861,7 @@ const goodsReceiptController = {
       }
 
       const receiptNumber = generateReceiptNo()
-      const effectiveStore = store || po?.store
+      const effectiveStore = po?.store || store
       if (!effectiveStore) {
         return res.status(400).json({
           success: false,
@@ -1488,7 +1490,7 @@ const goodsReceiptController = {
               const lineConversion = Number(line.conversionToBase) || 1
               await batchService.addBatchStock({
                 productId: line.product,
-                store: store || locked.store,
+                store: locked.store || store,
                 qty: lineQty * lineConversion,
                 costPerUnit:
                   lineConversion > 0
@@ -1588,7 +1590,7 @@ const goodsReceiptController = {
         if (locked.stockPosted) {
           await reverseStock(
             lockedOldItems,
-            store || locked.store,
+            locked.store || store,
             transaction,
             req.user?.id
           )
@@ -1601,7 +1603,7 @@ const goodsReceiptController = {
           await voidReceiptBatches({
             receiptNumber: locked.receiptNumber,
             items: lockedOldItems,
-            store: store || locked.store,
+            store: locked.store || store,
             transaction
           })
         }
@@ -1758,7 +1760,7 @@ const goodsReceiptController = {
             let persistedIngredientName = item.ingredientName || null
             if (!persistedIngredientName && item.ingredient) {
               const ingredientRow = await db.ingredient.findOne({
-                where: { id: item.ingredient, store: store || locked.store },
+                where: { id: item.ingredient, store: locked.store || store },
                 transaction
               })
               if (!ingredientRow) {
@@ -1813,7 +1815,7 @@ const goodsReceiptController = {
               for (const [index, batchInput] of newBatchInputs.entries()) {
                 await batchService.addBatchStock({
                   productId: batchInput.product,
-                  store: store || locked.store,
+                  store: locked.store || store,
                   qty: batchInput.qtyStock,
                   costPerUnit: batchInput.baseUnitCost,
                   batchCode:
@@ -1839,7 +1841,7 @@ const goodsReceiptController = {
               receipt.purchaseOrderId,
               { transaction }
             )
-            const journalStore = store || locked.store
+            const journalStore = locked.store || store
             journalJob = await enqueueAccountingJob({
               jobType: 'purchase_journal',
               store: journalStore,
@@ -2006,7 +2008,7 @@ const goodsReceiptController = {
         if (locked.stockPosted) {
           await reverseStock(
             lockedOldItems,
-            store || locked.store,
+            locked.store || store,
             transaction,
             req.user?.id
           )
@@ -2015,7 +2017,7 @@ const goodsReceiptController = {
           await voidReceiptBatches({
             receiptNumber: locked.receiptNumber,
             items: lockedOldItems,
-            store: store || locked.store,
+            store: locked.store || store,
             transaction
           })
         }
@@ -2173,7 +2175,7 @@ const goodsReceiptController = {
               const lineConversion = Number(line.conversionToBase) || 1
               await batchService.addBatchStock({
                 productId: line.product,
-                store: store || locked.store,
+                store: locked.store || store,
                 qty: lineQty * lineConversion,
                 costPerUnit:
                   lineConversion > 0
@@ -2208,7 +2210,7 @@ const goodsReceiptController = {
             // leaves no phantom stock behind.
             await reverseStock(
               lockedItems,
-              store || locked.store,
+              locked.store || store,
               transaction,
               req.user?.id
             )
@@ -2216,7 +2218,7 @@ const goodsReceiptController = {
             await voidReceiptBatches({
               receiptNumber: locked.receiptNumber,
               items: lockedItems,
-              store: store || locked.store,
+              store: locked.store || store,
               transaction
             })
           }

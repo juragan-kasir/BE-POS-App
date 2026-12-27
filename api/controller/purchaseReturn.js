@@ -1,7 +1,7 @@
 const db = require('../../db/models')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { stockUnitOf } = require('../../utils/stockUnit')
-const { tenantStoreWhere, storesInCallerTenant } = require('../../utils/tenantScope')
+const { requestStoreWhere, tenantStoreWhere, storesInCallerTenant } = require('../../utils/tenantScope')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { adjustProductStock } = require('../service/stockMutationService')
@@ -72,8 +72,7 @@ const purchaseReturnController = {
         })
       }
 
-      const where = {}
-      if (effectiveStore) where.store = effectiveStore
+      const where = requestStoreWhere(req)
       if (status) where.status = status
       if (search) {
         where[Op.or] = [
@@ -98,7 +97,7 @@ const purchaseReturnController = {
 
       const offset = (parseInt(page) - 1) * parseInt(limit)
 
-      const statsWhere = effectiveStore ? { store: effectiveStore } : {}
+      const statsWhere = requestStoreWhere(req)
       const [pendingCount, approvedCount, rejectedCount] = await Promise.all([
         db.purchase_return.count({
           where: { ...statsWhere, status: 'pending' }
@@ -863,10 +862,11 @@ const purchaseReturnController = {
 
       // HIGH-9: was `req.storeId || req.cookies.store || po.store` — the
       // cookie is client-controlled and could push a non-super admin onto a
-      // foreign store. Tenant now comes only from the pinned req.storeId; for
-      // super_admin acting without a selected store context the PO's own
-      // store is the legitimate tenant anchor (the PO is data itself).
-      const store = req.storeId ?? po.store
+      // foreign store. Tenant now comes only from the pinned req.storeId; a
+      // super_admin returns from the outlet that holds the goods: the PO's own
+      // store (its tenant is checked below), not the first of their outlets.
+      const store =
+        req.user?.roleType === 'super_admin' ? (po.store ?? req.storeId) : (req.storeId ?? po.store)
 
       // The return is always written against the caller's own tenant. A
       // non-super admin may only return from a purchase order that belongs

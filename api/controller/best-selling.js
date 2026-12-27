@@ -2,6 +2,7 @@ const db = require('../../db/models')
 const Order = db.order
 const { Op, Sequelize } = require('sequelize')
 const moment = require('moment')
+const { requestStoreIds, requestStoreWhere } = require('../../utils/tenantScope')
 
 exports.chartDataByYear = async (req, res) => {
   const { query } = req
@@ -10,15 +11,15 @@ exports.chartDataByYear = async (req, res) => {
   // this route — reading store from req.query directly meant any
   // authenticated role could omit it and get a platform-wide chart
   // instead of being confined to their own store.
-  const store = req.storeId
+  const storeIds = requestStoreIds(req)
 
   try {
     const yearVal = parseInt(year, 10) || new Date().getFullYear()
     const replacements = { year: yearVal }
     let storeCondition = ''
-    if (store) {
-      storeCondition = 'AND o."store" = :store'
-      replacements.store = store
+    if (storeIds) {
+      storeCondition = 'AND o."store" IN (:storeIds)'
+      replacements.storeIds = storeIds.length ? storeIds : [-1]
     }
     const [result] = await db.sequelize.query(
       `
@@ -72,7 +73,6 @@ exports.chartDataByMonth = async (req, res) => {
   const { query } = req
   // See chartDataByYear above for why this is req.storeId, not
   // req.query.store.
-  const store = req.storeId
   const date = new Date()
 
   const firstDay = query?.startDate
@@ -104,9 +104,7 @@ exports.chartDataByMonth = async (req, res) => {
       }
     }
 
-    if (store) {
-      whereClause.store = store
-    }
+    Object.assign(whereClause, requestStoreWhere(req))
 
     const datas = await Order.findAll({
       where: whereClause,
@@ -146,7 +144,6 @@ exports.chartDataByMonth = async (req, res) => {
 exports.chartDataByCurrentDateAndSevenDaysBefore = async (req, res) => {
   // Previously unscoped entirely — any admin/kasir got order counts
   // across the whole deployment instead of their own store.
-  const store = req.storeId
   const dates = []
   for (let I = 0; I < Math.abs(7); I++) {
     dates.push({
@@ -166,7 +163,7 @@ exports.chartDataByCurrentDateAndSevenDaysBefore = async (req, res) => {
         createdAt: {
           [Op.gte]: moment().subtract(7, 'days').toDate()
         },
-        ...(store ? { store } : {})
+        ...requestStoreWhere(req)
       },
       attributes: [
         [Sequelize.literal(`DATE("createdAt")`), 'date'],
@@ -203,7 +200,6 @@ exports.chartDataByCurrentDateAndSevenDaysBefore = async (req, res) => {
 
 exports.chartDataByCurrentDateAndTwoDaysBefore = async (req, res) => {
   // Previously unscoped entirely — see the seven-days variant above.
-  const store = req.storeId
   const dates = []
   for (let I = 0; I < Math.abs(2); I++) {
     dates.push({
@@ -223,7 +219,7 @@ exports.chartDataByCurrentDateAndTwoDaysBefore = async (req, res) => {
         createdAt: {
           [Op.gte]: moment().subtract(2, 'days').toDate()
         },
-        ...(store ? { store } : {})
+        ...requestStoreWhere(req)
       },
       attributes: [
         [Sequelize.literal(`DATE("createdAt")`), 'date'],
@@ -263,15 +259,15 @@ exports.getEarningToday = async (req, res) => {
   NOW.setHours(0, 0, 0, 0)
   // See chartDataByYear above for why this is req.storeId, not
   // req.query.store.
-  const store = req.storeId
+  const storeIds = requestStoreIds(req)
 
   try {
     const replacements = { today: NOW }
     let conditions = `"paymentStatus" = 'paid' AND "createdAt" >= :today`
 
-    if (store) {
-      conditions += ` AND "store" = :store`
-      replacements.store = store
+    if (storeIds) {
+      conditions += ` AND "store" IN (:storeIds)`
+      replacements.storeIds = storeIds.length ? storeIds : [-1]
     }
 
     const [result] = await db.sequelize.query(

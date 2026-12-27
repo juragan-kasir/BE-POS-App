@@ -3,7 +3,10 @@ const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const {
+  requestStoreIds,
+  requestStoreWhere,
   resolveStoreId,
+  storeIdsCondition,
   storeTenantId,
   tenantStoreWhere
 } = require('../../utils/tenantScope')
@@ -130,7 +133,6 @@ const ingredientController = {
       // always prefers req.storeId (the middleware-verified value) for
       // non-super-admin, and preserves the existing "explicit store, else
       // all stores" behavior for super_admin.
-      const store = resolveStoreId(req)
       const {
         search,
         status,
@@ -143,9 +145,10 @@ const ingredientController = {
 
       const where = {}
       const andConditions = []
-      if (store) {
-        where[Op.or] = [{ store }, { store: null }]
-      }
+      const storeIds = requestStoreIds(req)
+      const storeFilter =
+        storeIds === null ? {} : { [Op.or]: [{ store: storeIdsCondition(storeIds) }, { store: null }] }
+      Object.assign(where, storeFilter)
       if (search) {
         andConditions.push({ name: { [Op.iLike]: `%${search}%` } })
       }
@@ -203,7 +206,6 @@ const ingredientController = {
       await enrichAuditFields(db, ingredients)
       await annotateStockRecording(ingredients)
 
-      const storeFilter = store ? { [Op.or]: [{ store }, { store: null }] } : {}
       const [active, draft, inactive] = await Promise.all([
         db.ingredient.count({ where: { ...storeFilter, status: 'active' } }),
         db.ingredient.count({ where: { ...storeFilter, status: 'draft' } }),
@@ -237,10 +239,9 @@ const ingredientController = {
   async getById(req, res) {
     try {
       const { id } = req.params
-      const store = resolveStoreId(req)
 
       const ingredient = await db.ingredient.findOne({
-        where: { id, ...(store ? { store } : {}) },
+        where: await tenantStoreWhere(req, { id }),
         include: [
           {
             model: db.supplier,
@@ -602,7 +603,14 @@ const ingredientController = {
     let store = null
     try {
       const { id } = req.params
-      store = resolveStoreId(req)
+      const target = await db.ingredient.findOne({
+        where: await tenantStoreWhere(req, { id }),
+        attributes: ['id', 'store']
+      })
+      if (!target) {
+        return res.status(404).json({ success: false, message: 'Ingredient not found' })
+      }
+      store = target.store
       const { quantity, type, notes, idempotencyKey } = req.body
       adjustKey =
         idempotencyKey === '' || idempotencyKey == null
@@ -883,10 +891,9 @@ const ingredientController = {
   async delete(req, res) {
     try {
       const { id } = req.params
-      const store = resolveStoreId(req)
 
       const ingredient = await db.ingredient.findOne({
-        where: { id, ...(store ? { store } : {}) }
+        where: await tenantStoreWhere(req, { id })
       })
 
       if (!ingredient) {
@@ -925,14 +932,13 @@ const ingredientController = {
 
   async downloadTemplate(req, res) {
     try {
-      const store = resolveStoreId(req)
       const categories = await db.ingredientCategory.findAll({
         where: await visibleWhere(req, {}),
         attributes: ['name'],
         order: [['createdAt', 'ASC']]
       })
       const suppliers = await db.supplier.findAll({
-        where: store ? { store } : {},
+        where: requestStoreWhere(req),
         attributes: ['name'],
         order: [['createdAt', 'ASC']]
       })
@@ -1085,9 +1091,8 @@ const ingredientController = {
 
   async downloadData(req, res) {
     try {
-      const store = resolveStoreId(req)
       const ingredients = await db.ingredient.findAll({
-        where: store ? { store } : {},
+        where: requestStoreWhere(req),
         include: [
           {
             model: db.supplier,

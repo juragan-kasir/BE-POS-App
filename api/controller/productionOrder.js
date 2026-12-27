@@ -3,7 +3,7 @@ const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { stockUnitOf } = require('../../utils/stockUnit')
 const { enrichAuditFields } = require('../../utils/auditFields')
-const { resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
+const { outletNotNamed, outletRequired, requestStoreWhere, resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
 const { recipeYield } = require('../service/itemCostService')
 const { isInventoryItemMode } = require('../service/inventoryLinkService')
 
@@ -38,9 +38,7 @@ const productionOrderController = {
         search
       } = req.query
 
-      const where = {}
-      const effectiveStore = req.storeId
-      if (effectiveStore) where.store = effectiveStore
+      const where = requestStoreWhere(req)
       if (status) where.status = status
       if (product) where.productItemId = product
       if (search) {
@@ -187,6 +185,7 @@ const productionOrderController = {
 
   async create(req, res) {
     try {
+      if (outletNotNamed(req)) return outletRequired(res)
       const store = resolveStoreId(req)
       const { productItemId, plannedQty, scheduledDate, notes, status } =
         req.body
