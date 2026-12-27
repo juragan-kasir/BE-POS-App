@@ -6,6 +6,8 @@ const {
   requestStoreIds,
   requestStoreWhere,
   callerStoreIds,
+  outletNotNamed,
+  outletRequired,
   tenantStoreWhere
 } = require('../../utils/tenantScope')
 const {
@@ -100,16 +102,6 @@ const getStore = (req) => {
   const raw = resolveStoreId(req)
   return toStoreId(raw)
 }
-
-// An expense belongs to one outlet. An owner with several must name it: the
-// fallback (first outlet) would book the cost on the wrong branch unnoticed.
-const outletNotNamed = (req) => (requestStoreIds(req) || []).length > 1
-const outletRequired = (res) =>
-  res.status(400).json({
-    success: false,
-    code: 'STORE_REQUIRED',
-    message: 'Pilih toko untuk pengeluaran ini'
-  })
 
 const IDEMPOTENCY_KEY_MAX = 255
 
@@ -310,6 +302,7 @@ const expenseController = {
             as: 'categoryData',
             attributes: ['id', 'name', 'icon', 'accountCode']
           },
+          { model: db.location, as: 'storeData', attributes: ['id', 'name'] },
           {
             model: db.user,
             as: 'creator',

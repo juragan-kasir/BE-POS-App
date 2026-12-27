@@ -3,7 +3,7 @@ const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
-const { resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
+const { outletNotNamed, outletRequired, requestStoreWhere, resolveStoreId, tenantStoreWhere } = require('../../utils/tenantScope')
 
 const sameText = (a, b) =>
   String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase()
@@ -58,11 +58,10 @@ const goodsRequestController = {
       } = req.query
 
       const where = {}
-      const effectiveStore = req.storeId
       const userRole = req.user?.roleType
 
       if (queryStore && userRole === 'super_admin') where.store = queryStore
-      else if (effectiveStore) where.store = effectiveStore
+      else Object.assign(where, requestStoreWhere(req))
 
       if (status) {
         where.status = status
@@ -275,6 +274,7 @@ const goodsRequestController = {
 
   async create(req, res) {
     try {
+      if (outletNotNamed(req)) return outletRequired(res)
       const store = resolveStoreId(req)
       const { items, requestedBy, notes, requestDate, neededDate } = req.body
       const createdBy = req.user?.id || null

@@ -403,6 +403,13 @@ function requestStoreWhere(req) {
   return condition === undefined ? {} : { store: condition }
 }
 
+// A write belongs to one outlet. When the caller has several and names none,
+// the first-outlet fallback would book it on the wrong branch unnoticed:
+// refuse with STORE_REQUIRED instead.
+const outletNotNamed = (req) => (requestStoreIds(req) || []).length > 1
+const outletRequired = (res) =>
+  res.status(400).json({ success: false, code: 'STORE_REQUIRED', message: 'Pilih toko terlebih dahulu' })
+
 // `where` narrowed to the caller's tenant roster on `column`.
 async function tenantStoreWhere(req, where = {}, column = 'store') {
   const condition = storeIdsCondition(await callerStoreIds(req))
@@ -482,6 +489,8 @@ module.exports = {
   listStoreIds,
   requestStoreIds,
   requestStoreWhere,
+  outletNotNamed,
+  outletRequired,
   storeIdsCondition,
   tenantStoreWhere,
   storesInCallerTenant,

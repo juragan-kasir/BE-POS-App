@@ -1196,10 +1196,11 @@ const posController = {
       } = req.query
 
       let where = {}
-      const effectiveStore = req.storeId
-      const storeClause = effectiveStore
-        ? [{ fromStore: effectiveStore }, { toStore: effectiveStore }]
-        : null
+      const storeCondition = storeIdsCondition(requestStoreIds(req))
+      const storeClause =
+        storeCondition !== undefined
+          ? [{ fromStore: storeCondition }, { toStore: storeCondition }]
+          : null
 
       if (status) where.status = status
 

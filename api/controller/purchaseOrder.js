@@ -3,7 +3,14 @@ const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { Op } = require('sequelize')
 const ExcelJS = require('exceljs')
 const { createAudit } = require('../../utils/auditLog')
-const { resolveStoreId, callerStoreIds } = require('../../utils/tenantScope')
+const {
+  resolveStoreId,
+  callerStoreIds,
+  outletNotNamed,
+  outletRequired,
+  requestStoreWhere,
+  tenantStoreWhere
+} = require('../../utils/tenantScope')
 
 // T-02/T-03/T-12 Authoritative PO monetary calculation — single source of truth
 // for totalAmount/discount/taxRate→taxAmount/additionalCost→finalAmount.
@@ -317,10 +324,8 @@ const purchaseOrderController = {
   async getById(req, res) {
     try {
       const { id } = req.params
-      const store = req.storeId
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const purchaseOrder = await db.purchase_order.findOne({
         where,
@@ -485,10 +490,8 @@ const purchaseOrderController = {
   async sendToSupplier(req, res) {
     try {
       const { id } = req.params
-      const store = req.storeId
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const po = await db.purchase_order.findOne({ where })
 
@@ -552,6 +555,7 @@ const purchaseOrderController = {
         overDeliveryTolerance = 10
       } = req.body
       const createdBy = req.user?.id || null
+      if (outletNotNamed(req)) return outletRequired(res)
       const store = req.storeId
 
       const isDraft = status === 'draft'
@@ -721,8 +725,7 @@ const purchaseOrderController = {
 
       // Super admin may move the PO to any store; other roles are always
       // scoped to their own store (validateStoreAccess already guards this).
-      const where = { id }
-      if (userRole !== 'super_admin' && req.storeId) where.store = req.storeId
+      const where = await tenantStoreWhere(req, { id })
 
       const purchaseOrder = await db.purchase_order.findOne({
         where
@@ -1011,10 +1014,8 @@ const purchaseOrderController = {
   async delete(req, res) {
     try {
       const { id } = req.params
-      const store = req.storeId
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const purchaseOrder = await db.purchase_order.findOne({
         where
@@ -1089,10 +1090,8 @@ const purchaseOrderController = {
   async cancel(req, res) {
     try {
       const { id } = req.params
-      const store = resolveStoreId(req)
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const purchaseOrder = await db.purchase_order.findOne({
         where,
@@ -1354,9 +1353,7 @@ const purchaseOrderController = {
 
   async downloadData(req, res) {
     try {
-      const store = req.storeId
-      const where = {}
-      if (store) where.store = store
+      const where = requestStoreWhere(req)
 
       const orders = await db.purchase_order.findAll({
         where,

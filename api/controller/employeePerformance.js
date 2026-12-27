@@ -1,5 +1,6 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
+const { requestStoreWhere } = require('../../utils/tenantScope')
 
 const employeePerformanceController = {
   async getPerformance(req, res) {
@@ -10,7 +11,7 @@ const employeePerformanceController = {
         return res.status(403).json({ success: false, message: 'Store assignment required' })
       }
 
-      const where = effectiveStore ? { store: effectiveStore } : {}
+      const where = requestStoreWhere(req)
       if (startDate || endDate) {
         where.report_date = {}
         if (startDate) where.report_date[Op.gte] = new Date(startDate)
@@ -60,7 +61,7 @@ const employeePerformanceController = {
       const where = {
         cashier: parseInt(id)
       }
-      if (effectiveStore) where.store = effectiveStore
+      Object.assign(where, requestStoreWhere(req))
       if (startDate || endDate) {
         where.report_date = {}
         if (startDate) where.report_date[Op.gte] = new Date(startDate)
@@ -131,7 +132,7 @@ const employeePerformanceController = {
       const safeLimit = Math.min(Math.max(1, parseInt(limit) || 10), 100)
 
       const where = {}
-      if (effectiveStore) where.store = String(effectiveStore)
+      Object.assign(where, requestStoreWhere(req))
       if (startDate || endDate) {
         where.report_date = {}
         if (startDate) where.report_date[Op.gte] = new Date(startDate)

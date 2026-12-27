@@ -2045,11 +2045,7 @@ const cashRegisterController = {
   async getOpenRegisters(req, res) {
     try {
       // Same cookie rule as getHistory(): global super_admin stays unscoped.
-      const store = req.storeId
-      const where = { status: 'open' }
-      if (store) {
-        where.store = store
-      }
+      const where = { status: 'open', ...requestStoreWhere(req) }
 
       const openRegisters = await db.cashRegister.findAll({
         where,
