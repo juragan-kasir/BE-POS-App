@@ -411,5 +411,7 @@ module.exports = {
   cancelProcessing,
   describeProcessing,
   summarize,
-  splitCost
+  splitCost,
+  averageCost,
+  checkQuantity
 }

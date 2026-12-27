@@ -561,7 +561,8 @@ async function getIngredientStockRecording(ingredientIds) {
       WHERE "deletedAt" IS NULL
         AND ("referenceType"::text IN (:types)
              -- a processing result (meatballs, ginger tea) enters with a counted quantity
-             OR ("referenceType"::text = 'production' AND "quantityChange" > 0))
+             -- and so does a delivery from another outlet
+             OR ("referenceType"::text IN ('production', 'transfer') AND "quantityChange" > 0))
         AND (ingredient IN (:ids)
              OR (ingredient IS NULL AND product IS NULL
                  AND "referenceType"::text = 'adjustment' AND "referenceId" IN (:ids)))

@@ -578,6 +578,14 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20261230000001-consignment.js'],
     // The cash-flow report reads consignment, so run B47 BEFORE the merge.
     openGates: []
+  }),
+  B48: deepFreeze({
+    id: 'B48',
+    title: 'Ingredients in a stock transfer',
+    expectedCount: 1,
+    migrations: ['20261231000001-stock-transfer-ingredient.js'],
+    // The transfer screens select the new columns, so run B48 BEFORE the merge.
+    openGates: []
   })
 })
 
@@ -627,7 +635,8 @@ const BATCH_ORDER = Object.freeze([
   'B44',
   'B45',
   'B46',
-  'B47'
+  'B47',
+  'B48'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members
