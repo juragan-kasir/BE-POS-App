@@ -2,6 +2,8 @@
 const db = require('../../db/models')
 const { reportingBucket } = require('./canonicalPayment')
 const { lineHppSql, refundLinesSql } = require('../../utils/refundSql')
+const { toStoreDateOnly } = require('../../utils/businessDate')
+const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 
 const DEFAULT_ACCOUNTS = [
   {
@@ -267,6 +269,15 @@ async function existingEntry(store, sourceType, referenceId, transaction) {
   })
 }
 
+// `date` is a DATEONLY column: the outlet's calendar day, not the server's.
+// Handing it a Date books a sale before 07:00 WIB on yesterday (UTC server).
+// An unreadable date must fail the posting (the outbox retries and reports it),
+// not land quietly on today.
+const journalDay = async (store, date, transaction) => {
+  if (date && Number.isNaN(new Date(date).getTime())) throw new Error('Invalid journal date')
+  return toStoreDateOnly(date, await resolveStoreTimezone(store, { transaction }))
+}
+
 // Core double-entry writer: balances lines, dedupes by (sourceType, referenceId)
 // and posts atomically. The entry + lines are written inside ONE transaction
 // (its own when the caller doesn't supply one). The DB unique index on
@@ -340,7 +351,7 @@ async function createJournalEntry({
         {
           store,
           entryNumber: makeEntryNumber(store, seq),
-          date: date || new Date(),
+          date: await journalDay(store, date, t),
           description: description || sourceType,
           sourceType,
           referenceId: referenceId || null,
@@ -1135,7 +1146,7 @@ async function updateExpenseJournal({
     )
     await locked.update(
       {
-        date: date ? new Date(date) : locked.date,
+        date: date ? await journalDay(locked.store, date, t) : locked.date,
         description: `Expense ${expenseNumber || ''}`.trim(),
         totalDebit: amt,
         totalCredit: amt,
