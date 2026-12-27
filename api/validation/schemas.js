@@ -2289,15 +2289,24 @@ exports.createPosTransferSchema = z.object({
   idempotencyKey: z.string().max(255).optional().nullable(),
   items: z
     .array(
-      z.object({
-        productId: strToNum(),
-        qty: strToNum(),
-        unit: z.string().optional().default('pcs'),
-        notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default('')
-      })
+      z
+        .object({
+          productId: strToNum().optional(),
+          ingredientId: strToNum().optional(),
+          qty: strToNum(),
+          unit: z.string().max(20).optional(),
+          notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default('')
+        })
+        .refine((item) => Boolean(item.productId) !== Boolean(item.ingredientId), {
+          message: 'Pilih satu produk atau satu bahan'
+        })
+        .refine((item) => !item.ingredientId || item.unit, { message: 'Satuan bahan wajib diisi' })
     )
     .min(1, 'At least one item'),
   notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
+  // Both were on the form but dropped here, so they were never saved.
+  reason: z.string().max(255, tooLong(255)).optional().nullable(),
+  expectedArrival: z.string().regex(/^\d{4}-\d{2}-\d{2}/).transform((v) => v.slice(0, 10)).optional().nullable(),
   transferredBy: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).optional().default('')
 })
 

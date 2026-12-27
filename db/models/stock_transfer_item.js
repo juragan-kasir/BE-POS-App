@@ -13,9 +13,28 @@ module.exports = (sequelize, DataTypes) => {
         allowNull: false,
         type: DataTypes.INTEGER
       },
+      // Exactly one of product / ingredient (batch B48).
       product: {
-        allowNull: false,
         type: DataTypes.INTEGER
+      },
+      ingredient: {
+        type: DataTypes.INTEGER
+      },
+      // The branch's own ingredient row, known once it is received.
+      toIngredient: {
+        type: DataTypes.INTEGER
+      },
+      ingredientName: {
+        type: DataTypes.STRING
+      },
+      baseQty: {
+        type: DataTypes.DECIMAL(10, 4)
+      },
+      baseUnit: {
+        type: DataTypes.STRING(20)
+      },
+      unitCost: {
+        type: DataTypes.DECIMAL(20, 8)
       },
       qty: {
         allowNull: false,

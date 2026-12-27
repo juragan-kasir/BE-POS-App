@@ -261,6 +261,10 @@ module.exports = {
   'Satu bahan hanya boleh dipakai sekali, sebagai bahan atau sebagai hasil':
     'An ingredient can be used only once, as a material or as a result',
   'Tanggal olahan tidak boleh lewat dari hari ini': 'The processing date cannot be in the future',
+  'Satu bahan cukup ditulis sekali dalam satu pengiriman': 'List each ingredient only once per delivery',
+  'Bahan tidak ditemukan di toko asal': 'Ingredient not found at the sending store',
+  'Pilih satu produk atau satu bahan': 'Choose one product or one ingredient',
+  'Satuan bahan wajib diisi': 'The ingredient unit is required',
   'Titipan tidak ditemukan': 'Consignment not found',
   'Titipan ini sudah ditutup': 'This consignment is already closed',
   'Produk tidak ditemukan di outlet ini': 'Product not found in this outlet',

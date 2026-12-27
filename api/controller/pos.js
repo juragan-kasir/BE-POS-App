@@ -40,6 +40,11 @@ const {
   profitByStore, profitFigures,
   marginPercent
 } = require('../service/salesFigures')
+const {
+  sendIngredients,
+  receiveIngredients,
+  returnIngredients
+} = require('../service/ingredientTransferService')
 
 const DASHBOARD_FILTERS = { daily: 'today', weekly: 'weekly', monthly: 'monthly' }
 const { mergeMethodRows, CANONICAL_METHOD_ORDER } = require('../service/canonicalPayment')
@@ -175,10 +180,11 @@ const TRANSFER_IDEMPOTENCY_MISMATCH_MESSAGE =
   'Idempotency key was already used with a different transfer payload'
 
 const canonicalTransferItemKey = (item) => {
-  const productId = item.productId ?? item.product
+  const ingredientId = item.ingredientId ?? item.ingredient
+  const subject = ingredientId ? `i${ingredientId}` : item.productId ?? item.product
   const qty = Number(item.qty ?? item.quantity)
   const unit = item.unit || 'pcs'
-  return `${productId}:${Number.isFinite(qty) ? String(qty) : ''}:${unit}`
+  return `${subject}:${Number.isFinite(qty) ? String(qty) : ''}:${unit}`
 }
 
 const transferItemsMatchPayload = (storedItems, incomingItems) => {
@@ -578,9 +584,11 @@ const posController = {
       for (const [index, item] of items.entries()) {
         assertDecimalQuantity(Number(item.qty), `items[${index}].qty`)
       }
+      const productItems = items.filter((i) => i.productId)
+      const ingredientItems = items.filter((i) => i.ingredientId)
       // BRD BR-01: a product linked to an inventory item moves as the item.
       try {
-        await assertNoOwnStockWrites(items.map((i) => i.productId))
+        await assertNoOwnStockWrites(productItems.map((i) => i.productId))
       } catch (linkError) {
         if (linkError instanceof InventoryLinkError) {
           return res.status(linkError.statusCode).json(inventoryLinkErrorBody(linkError))
@@ -662,7 +670,7 @@ const posController = {
         // reproduced it reliably before this reordering. Locking first
         // means the FK check on insert sees a lock already held by this
         // same transaction (no upgrade, no conflict).
-        const sortedItems = [...items].sort(
+        const sortedItems = [...productItems].sort(
           (a, b) => (a.productId || 0) - (b.productId || 0)
         )
         const transferProductIds = [
@@ -679,7 +687,7 @@ const posController = {
           transferProducts.map((p) => [p.id, p])
         )
 
-        const transferItems = items.map((item) => ({
+        const transferItems = productItems.map((item) => ({
           stockTransfer: transfer.id,
           product: item.productId,
           qty: item.qty,
@@ -774,6 +782,13 @@ const posController = {
             { transaction: t }
           )
         }
+
+        await sendIngredients({
+          transfer,
+          items: ingredientItems,
+          userId: req.user?.id || null,
+          transaction: t
+        })
 
         await redactAndAudit(req, {
           action: AUDIT_ACTIONS.CREATE,
@@ -890,7 +905,7 @@ const posController = {
 
         // Locked in a stable (ascending product id) order — see the matching
         // comment in transfer() above.
-        const sortedTransferItems = [...transfer.items].sort(
+        const sortedTransferItems = transfer.items.filter((i) => i.product).sort(
           (a, b) => (a.product || 0) - (b.product || 0)
         )
 
@@ -990,6 +1005,13 @@ const posController = {
           }
         }
 
+        await receiveIngredients({
+          transfer,
+          lines: transfer.items.filter((i) => i.ingredient),
+          userId: req.user?.id || null,
+          transaction: t
+        })
+
         await transfer.update({ status: 'received' }, { transaction: t })
 
         await redactAndAudit(req, {
@@ -1066,7 +1088,7 @@ const posController = {
 
         // Locked in a stable (ascending product id) order — see the matching
         // comment in transfer() above.
-        const sortedCancelItems = [...transfer.items].sort(
+        const sortedCancelItems = transfer.items.filter((i) => i.product).sort(
           (a, b) => (a.product || 0) - (b.product || 0)
         )
 
@@ -1124,6 +1146,13 @@ const posController = {
             { transaction: t }
           )
         }
+
+        await returnIngredients({
+          transfer,
+          lines: transfer.items.filter((i) => i.ingredient),
+          userId: req.user?.id || null,
+          transaction: t
+        })
 
         await transfer.update({ status: 'cancelled' }, { transaction: t })
 
