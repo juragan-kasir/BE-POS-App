@@ -1034,9 +1034,11 @@ exports.editUser = async (req, res) => {
 
     // AUTH-1 P1: a profile edit mints no credential — only login does. The
     // caller keeps its existing session token.
+    // The outlet this session works from, not always the home outlet
+    // ("Ganti usaha"): the app writes this answer into its own session.
     const locationByIdUserLogin = await Location.findOne({
       where: {
-        id: updatedUser.dataValues.store
+        id: req.user.store
       }
     })
 
@@ -1050,6 +1052,7 @@ exports.editUser = async (req, res) => {
       message: 'Success Login',
       user: {
         ...updatedUser?.dataValues,
+        store: req.user.store,
         storeName: locationByIdUserLogin?.dataValues?.name ?? '',
         positionName: positionByIdUserLogin?.dataValues?.name ?? ''
       }

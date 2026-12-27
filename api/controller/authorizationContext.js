@@ -24,10 +24,22 @@ const {
 const { disconnectSession } = require('../service/socket')
 const { modulesFor } = require('../../utils/moduleGate')
 const { tenantAdministrationScope } = require('../../utils/tenantAdministration')
+const { isOwnerAccount, ownedBusinesses } = require('../../utils/ownedBusinesses')
+const { storeTenantId } = require('../../utils/tenantScope')
+const { createAudit } = require('../../utils/auditLog')
 
 const sessionOf = (req) => req.authSession || null
 
 const administrationOf = (scope) => (scope ? (scope.all ? 'all' : 'own') : null)
+
+// The businesses an owner can switch between ("Ganti usaha"), with the one in
+// use marked. `session.user` is the account row: its store is the home outlet.
+const businessesOf = async (req, session) => {
+  const businesses = session?.user ? await ownedBusinesses(db, session.user, session) : []
+  if (businesses.length === 0) return []
+  const current = await storeTenantId(req.user.store)
+  return businesses.map((b) => ({ ...b, isActive: b.id === Number(current) }))
+}
 
 exports.getContext = async (req, res) => {
   const session = sessionOf(req)
@@ -63,6 +75,7 @@ exports.getContext = async (req, res) => {
         // 'all' (platform), 'own' (a client's super admin: its own tenants
         // only) or null — what the /tenants page may administer.
         tenantAdministration: administrationOf(tenantAdministrationScope(ctx, req.user)),
+        businesses: await businessesOf(req, session),
         reason: ctx.reason
       }
     }
@@ -76,7 +89,31 @@ exports.selectTenant = async (req, res) => {
   }
   const { tenantId } = req.body || {}
   try {
+    // An owner's roleType reaches everything in the business it works in, so it
+    // may only open businesses it owns.
+    let business = null
+    if (isOwnerAccount(session.user) && Number.isInteger(Number(tenantId)) && Number(tenantId) > 0) {
+      business = (await ownedBusinesses(db, session.user, session)).find((b) => b.id === Number(tenantId))
+      if (!business) {
+        return res.status(403).json({
+          message: 'Tenant not authorized',
+          code: 'FOREIGN_TENANT',
+          reason: 'CONTEXT_TENANT_FORBIDDEN:foreign-or-inactive-tenant'
+        })
+      }
+      if (business.storeId == null) {
+        return res.status(409).json({ message: 'This business has no store yet', code: 'TENANT_HAS_NO_STORE' })
+      }
+    }
     const updated = await switchSessionTenant(db, session.sessionId, req.user.id, tenantId)
+    if (business) {
+      req.storeId = business.storeId
+      await createAudit(
+        req,
+        'update', 'auth_context', business.id, `Opened business ${business.name}`,
+        { tenantId: session.activeTenantId ?? null }, { tenantId: business.id }, undefined, business.id
+      )
+    }
     const ctx = await resolveAuthorizationContext(db, {
       userId: req.user.id,
       activeTenantId: updated.activeTenantId
@@ -87,6 +124,9 @@ exports.selectTenant = async (req, res) => {
       data: {
         activeTenantId: updated.activeTenantId,
         activeStoreId: updated.activeStoreId,
+        // Where the apps should start in the opened business.
+        storeId: business?.storeId ?? null,
+        storeName: business?.storeName ?? null,
         version: updated.version,
         activeRole: ctx.activeRole
       }
