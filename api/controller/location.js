@@ -592,9 +592,10 @@ exports.addNewLocation = async (req, res) => {
         .json({ success: false, message: 'Failed to allocate location id' })
     }
 
-    // Check for duplicate name
+    // Unique inside the business only: another owner may have the same name.
+    const tenantId = lifecycle.tenantId ?? null
     if (name) {
-      const existingLocationByName = await Location.findOne({ where: { name } })
+      const existingLocationByName = await Location.findOne({ where: { name, tenantId } })
       if (existingLocationByName) {
         return res
           .status(403)
@@ -609,7 +610,7 @@ exports.addNewLocation = async (req, res) => {
         'pos-app-locations'
       )
       const duplicate = await Location.findOne({
-        where: { image: url, id: { [Op.ne]: nextId } }
+        where: { image: url, tenantId, id: { [Op.ne]: nextId } }
       })
       if (duplicate) {
         return res.status(409).json({
@@ -811,7 +812,7 @@ exports.editLocationById = async (req, res) => {
         'pos-app-locations'
       )
       const duplicate = await Location.findOne({
-        where: { image: url, id: { [Op.ne]: id } }
+        where: { image: url, tenantId: dataExist.tenantId, id: { [Op.ne]: id } }
       })
       if (duplicate) {
         return res.status(409).json({
@@ -1392,7 +1393,7 @@ exports.updateStoreConfiguration = async (req, res) => {
         'pos-app-locations'
       )
       const duplicate = await Location.findOne({
-        where: { image: url, id: { [Op.ne]: dbId } }
+        where: { image: url, tenantId: location.tenantId, id: { [Op.ne]: dbId } }
       })
       if (duplicate) {
         return res.status(409).json({

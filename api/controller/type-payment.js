@@ -567,7 +567,8 @@ exports.importData = async (req, res) => {
       if (rowNumber === 1) return
 
       try {
-        const [name, type, _description, status] = row.values
+        // exceljs rows start at index 1
+        const [, name, type, _description, status] = row.values
 
         if (!name) {
           errors.push(`Row ${rowNumber}: Name is required`)
@@ -607,7 +608,7 @@ exports.importData = async (req, res) => {
     const skipped = []
     for (const item of toCreate) {
       const existing = await TypePayment.findOne({
-        where: { name: item.name }
+        where: { name: item.name, store: { [Op.or]: [item.store ?? null, null] } }
       })
       if (existing) {
         skipped.push(item.name)
