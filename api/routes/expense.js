@@ -15,6 +15,7 @@ const {
   bulkCreateExpensesSchema,
   generateSalarySchema,
   payDailyWagesSchema,
+  payWeeklyWagesSchema,
   markExpensePaidSchema
 } = require('../validation/schemas')
 
@@ -146,6 +147,21 @@ router.post(
   requireRole('super_admin', 'admin'),
   validate(payDailyWagesSchema),
   expenseController.payDailyWages
+)
+router.get(
+  '/weekly-wages',
+  authorization,
+  validateStoreAccess,
+  requireRole('super_admin', 'admin'),
+  expenseController.weeklyWages
+)
+router.post(
+  '/weekly-wages',
+  authorization,
+  validateStoreAccess,
+  requireRole('super_admin', 'admin'),
+  validate(payWeeklyWagesSchema),
+  expenseController.payWeeklyWages
 )
 
 module.exports = router

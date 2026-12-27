@@ -23,7 +23,9 @@ const {
   DailyWageError,
   salaryCategory,
   listDailyWages,
-  payDailyWages
+  payDailyWages,
+  listWeeklyWages,
+  payWeeklyWages
 } = require('../service/dailyWageService')
 const {
   normalizeLaundrySettings,
@@ -1453,6 +1455,42 @@ const expenseController = {
       if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
       const data = await listDailyWages({ store: Number(store), date: req.query.date || null })
       return res.status(200).json({ success: true, data })
+    } catch (error) {
+      return dailyWageFailure(res, error)
+    }
+  },
+
+  // The same people over the seven days up to payday.
+  async weeklyWages(req, res) {
+    try {
+      const store = getStore(req)
+      if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
+      const data = await listWeeklyWages({ store: Number(store), date: req.query.date || null })
+      return res.status(200).json({ success: true, data })
+    } catch (error) {
+      return dailyWageFailure(res, error)
+    }
+  },
+
+  async payWeeklyWages(req, res) {
+    try {
+      const store = getStore(req)
+      if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
+      const { date, items, paymentMethod } = req.body
+      const { jobs, ...data } = await payWeeklyWages({
+        store: Number(store),
+        date,
+        items,
+        paymentMethod,
+        userId: req.user?.id || null
+      })
+      for (const job of jobs) {
+        const result = await attemptJob(job)
+        await recordImmediateAttempt(job, result)
+        if (!result.ok) console.error('Wage journal deferred to retry queue:', result.error)
+      }
+      createAudit(req, 'create', 'expense', null, `Weekly wages ${data.from} to ${data.to} (${data.created} days)`)
+      return res.status(201).json({ success: true, data })
     } catch (error) {
       return dailyWageFailure(res, error)
     }

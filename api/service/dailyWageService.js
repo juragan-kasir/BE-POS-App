@@ -106,10 +106,78 @@ async function listDailyWages({ store, date }) {
   }
 }
 
-async function payDailyWages({ store, date, items, paymentMethod, userId }) {
+const weekUpTo = (day) =>
+  Array.from({ length: 7 }, (_, i) =>
+    new Date(Date.parse(`${day}T00:00:00Z`) + (i - 6) * 86400000).toISOString().slice(0, 10)
+  )
+
+// The seven days up to and including `date` (payday), one cell per day:
+// who clocked in, what is already paid.
+async function listWeeklyWages({ store, date }) {
+  const { day: to } = await dayOf(store, date)
+  const days = weekUpTo(to)
+  const lists = []
+  for (const day of days) lists.push(await listDailyWages({ store, date: day }))
+  return {
+    from: days[0],
+    to,
+    days,
+    employees: lists[6].employees.map(({ id, name, dailySalary }) => ({
+      id,
+      name,
+      dailySalary,
+      days: lists.map((list, i) => {
+        const cell = list.employees.find((e) => e.id === id)
+        return { date: days[i], clockInAt: cell?.clockInAt || null, paidAmount: cell?.paidAmount ?? null }
+      })
+    }))
+  }
+}
+
+// One payment for several days of work. It is stored as one wage per worked
+// day, so each day keeps its own cost and no day can be paid twice, whether
+// it was paid by the day or by the week.
+async function payWeeklyWages({ store, date, items, paymentMethod, userId }) {
+  const { day: to } = await dayOf(store, date)
+  const days = weekUpTo(to)
+  for (const item of items) {
+    if (item.dates.some((d) => !days.includes(d))) {
+      throw new DailyWageError(400, 'WAGE_DATE_OUTSIDE_WEEK', 'A worked day is outside the paid week')
+    }
+  }
+  return db.sequelize.transaction(async (transaction) => {
+    const result = { from: days[0], to, created: 0, skipped: 0, total: 0, jobs: [] }
+    for (const day of days) {
+      const dayItems = items
+        .filter((item) => item.dates.includes(day))
+        .map((item) => {
+          // Whole rupiah per day; the first days carry the remainder.
+          const dates = [...item.dates].sort()
+          const base = Math.floor(item.amount / dates.length)
+          return {
+            employeeId: item.employeeId,
+            amount: base + (dates.indexOf(day) < item.amount % dates.length ? 1 : 0)
+          }
+        })
+      if (dayItems.length === 0) continue
+      const paid = await payDailyWages({ store, date: day, items: dayItems, paymentMethod, userId, transaction })
+      // The amount covers exactly the chosen days. One of them paid meanwhile
+      // would leave the employee short, so nothing is saved.
+      if (paid.skipped > 0) {
+        throw new DailyWageError(409, 'WAGE_DAY_ALREADY_PAID', 'One of these days was already paid. Check the list again')
+      }
+      result.created += paid.created
+      result.total += paid.total
+      result.jobs.push(...paid.jobs)
+    }
+    return result
+  })
+}
+
+async function payDailyWages({ store, date, items, paymentMethod, userId, transaction: outer }) {
   const range = await dayOf(store, date)
   const amounts = new Map(items.map((i) => [i.employeeId, i.amount]))
-  return db.sequelize.transaction(async (transaction) => {
+  const run = async (transaction) => {
     // The lock makes a double click wait and then find the first payment.
     const employees = await db.user.findAll({
       where: { ...dailyEmployeeWhere(store), id: [...amounts.keys()] },
@@ -163,7 +231,15 @@ async function payDailyWages({ store, date, items, paymentMethod, userId }) {
       total += amount
     }
     return { date: range.day, created, skipped: employees.length - created, total, jobs }
-  })
+  }
+  return outer ? run(outer) : db.sequelize.transaction(run)
 }
 
-module.exports = { DailyWageError, salaryCategory, listDailyWages, payDailyWages }
+module.exports = {
+  DailyWageError,
+  salaryCategory,
+  listDailyWages,
+  payDailyWages,
+  listWeeklyWages,
+  payWeeklyWages
+}
