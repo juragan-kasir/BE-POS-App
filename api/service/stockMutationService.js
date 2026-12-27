@@ -59,7 +59,8 @@ async function adjustProductStock({
   createdBy = null,
   transaction,
   floorAtZero = true,
-  allowFractional = false
+  allowFractional = false,
+  wasteValue = null
 }) {
   if (!transaction) {
     throw new Error('adjustProductStock requires an explicit transaction')
@@ -119,6 +120,8 @@ async function adjustProductStock({
       quantityAfter,
       unit: product.unit || 'pcs',
       notes,
+      // Rupiah lost with these units; the profit reports subtract it.
+      ...(wasteValue ? { wasteValue } : {}),
       createdBy
     },
     { transaction }

@@ -1219,6 +1219,45 @@ exports.cancelIngredientProcessingSchema = z.object({
   reason: z.string().trim().min(1).max(200, tooLong(200))
 })
 
+// ===================== Consignment =====================
+const uniqueProducts = [
+  (items) => new Set(items.map((i) => i.productId)).size === items.length,
+  { message: 'A product may only appear once' }
+]
+exports.createConsignmentSchema = z.object({
+  store: strToNum().optional().nullable(),
+  consignorName: z.string().trim().min(1).max(100, tooLong(100)),
+  items: z
+    .array(
+      z.object({
+        productId: z.coerce.number().int().positive(),
+        qty: z.coerce.number().int().positive().max(100000),
+        unitCost: z.coerce.number().int().positive().max(100000000)
+      })
+    )
+    .min(1)
+    .max(50)
+    .refine(...uniqueProducts),
+  notes: z.string().max(500, tooLong(500)).optional().nullable(),
+  idempotencyKey: z.string().min(1).max(100).optional().nullable()
+})
+
+exports.settleConsignmentSchema = z.object({
+  store: strToNum().optional().nullable(),
+  items: z
+    .array(
+      z.object({
+        productId: z.coerce.number().int().positive(),
+        qtyLeft: z.coerce.number().int().nonnegative().max(100000)
+      })
+    )
+    .min(1)
+    .max(50)
+    .refine(...uniqueProducts),
+  paymentMethod: z.enum(['drawer', 'cash', 'bank']),
+  keepLeftovers: z.boolean().optional().default(false)
+})
+
 // ===================== User =====================
 // Rupiah per overtime hour; '' or 0 = not set (falls back to daily salary ÷ 8).
 const overtimeRateField = z

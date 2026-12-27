@@ -456,7 +456,11 @@ exports.getCashFlow = async (req, res) => {
 
     const [ppAgg] = await db.sequelize.query(
       `SELECT COALESCE(SUM("amount"), 0) as total
-       FROM purchase_payment
+       FROM (SELECT "store", "amount", "paymentDate", "createdAt" FROM purchase_payment
+             UNION ALL
+             -- Paid to the owners of consigned goods
+             SELECT "store", "paidAmount", "settledAt", "createdAt" FROM consignment
+              WHERE status = 'settled') pp
        WHERE ${ppConditions}`,
       { replacements: ppReplacements, type: db.sequelize.QueryTypes.SELECT }
     )

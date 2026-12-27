@@ -39,6 +39,8 @@ const MENU_WRITE_GATED_ROUTES = Object.freeze({
   'category.js': gate('/category-list', ALL6),
   'delivery.js': gate('/driver-list', CRUD, { only: ['/drivers'] }),
   'discount.js': gate('/discount-list', CRUD),
+  // Goods bought from someone, paid later: the purchasing menu.
+  'consignment.js': gate('/purchase-order', ['add', 'edit', 'view']),
   'expense.js': gate('/expense', ['add', 'edit', 'view', 'approve']),
   'expenseCategory.js': gate('/expense-category', CRUD),
   'goodsReceipt.js': gate('/goods-receipt', ['add', 'view', 'delete']),

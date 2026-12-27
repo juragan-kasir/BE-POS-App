@@ -51,6 +51,7 @@ describe('ck_<table>_store_tenant', () => {
   // the CHECK (and attachStoreTenant) or excluded here on purpose.
   const EXCLUDED = {
     auditLog: 'not business data; 10 UAT rows have a store and no tenant (W3-z discovery)',
+    consignment: 'tenantId is NOT NULL in the table (batch B47), stricter than the CHECK',
     ingredient_processing: 'tenantId is NOT NULL in the table (batch B45), stricter than the CHECK',
     laundry_order: 'tenant set by the laundry service, no attachStoreTenant hook yet',
     laundry_turnaround: 'tenant set by the laundry service, no attachStoreTenant hook yet',
