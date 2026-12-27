@@ -403,4 +403,17 @@ describe('every report tells the same story', () => {
       .toString()
     expect(text).toMatch(/Biaya Layanan\s+\S*463/)
   })
+
+  test('ingredient stock keeps the cents of its average cost, unless the price was retyped', async () => {
+    const wedang = (extra) => db.ingredient.create({
+      name: `MTR_WEDANG_${stamp}_${extra.costPrice}`, store: store.id, unit: 'ml', baseUnit: 'ml',
+      conversionFactor: 1, stock: 10000, status: 'active', ...extra
+    })
+    const before = await ingredientValue()
+    await wedang({ costPrice: 8, exactBaseCost: 8.3 })
+    expect((await ingredientValue()) - before).toBe(83000)
+    // 10 typed by hand: the older average no longer counts.
+    await wedang({ costPrice: 10, exactBaseCost: 8.3 })
+    expect((await ingredientValue()) - before).toBe(183000)
+  })
 })

@@ -348,6 +348,7 @@ module.exports = {
       const limit = Math.min(Number(req.query.limit) || 50, 500)
       const offset = Number(req.query.offset) || 0
       const { rows, count } = await db.journal_entry.findAndCountAll({
+        distinct: true,
         where,
         order: [
           ['date', 'DESC'],

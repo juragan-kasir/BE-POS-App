@@ -71,6 +71,7 @@ const salesReturnController = {
       const offset = (parseInt(page) - 1) * parseInt(limit)
 
       const { count, rows } = await db.sales_return.findAndCountAll({
+        distinct: true,
         where: scalarStoreScope(req, where),
         include: [
           {

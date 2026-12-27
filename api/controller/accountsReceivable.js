@@ -31,6 +31,7 @@ const accountsReceivableController = {
       const offset = (parseInt(page) - 1) * parseInt(limit)
 
       const { count, rows } = await db.accounts_receivable.findAndCountAll({
+        distinct: true,
         where,
         include: [
           {
