@@ -1385,7 +1385,39 @@ async function postIngredientWasteJournal({ store, historyId, name, amount, date
   })
 }
 
+// Settled consignment. The sales took the goods out of Inventory at the
+// agreed price, so what the owner of the goods is paid puts that value back:
+// Dr Inventory, Cr Cash/Bank. Pieces that were never rung up are paid too and
+// become a loss: Dr Inventory Waste, Cr Inventory.
+async function postConsignmentJournal({ store, consignmentId, name, paid, lost, method, date, createdBy, transaction }) {
+  const inventoryAcc = await findOrCreateAccount(store, '1200')
+  const moneyAcc = await findOrCreateAccount(store, method === 'bank' ? '1400' : '1000')
+  const wasteAcc = lost > 0 ? await findOrCreateAccount(store, '5100') : null
+  if (!inventoryAcc || !moneyAcc || (lost > 0 && !wasteAcc)) return null
+  const description = `Bayar titipan ${name}`
+  return createJournalEntry({
+    store,
+    date,
+    description,
+    sourceType: 'consignment',
+    referenceId: consignmentId,
+    lines: [
+      { account: inventoryAcc.id, debit: paid, credit: 0, description },
+      { account: moneyAcc.id, debit: 0, credit: paid, description },
+      ...(lost > 0
+        ? [
+            { account: wasteAcc.id, debit: lost, credit: 0, description: `Titipan hilang: ${name}` },
+            { account: inventoryAcc.id, debit: 0, credit: lost, description: `Titipan hilang: ${name}` }
+          ]
+        : [])
+    ],
+    createdBy,
+    transaction
+  })
+}
+
 module.exports = {
+  postConsignmentJournal,
   DEFAULT_ACCOUNTS,
   ensureDefaultAccounts,
   findAccount,

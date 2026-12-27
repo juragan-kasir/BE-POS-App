@@ -260,5 +260,11 @@ module.exports = {
     'This run was already saved with different contents. Reload the page.',
   'Satu bahan hanya boleh dipakai sekali, sebagai bahan atau sebagai hasil':
     'An ingredient can be used only once, as a material or as a result',
-  'Tanggal olahan tidak boleh lewat dari hari ini': 'The processing date cannot be in the future'
+  'Tanggal olahan tidak boleh lewat dari hari ini': 'The processing date cannot be in the future',
+  'Titipan tidak ditemukan': 'Consignment not found',
+  'Titipan ini sudah ditutup': 'This consignment is already closed',
+  'Produk tidak ditemukan di outlet ini': 'Product not found in this outlet',
+  'Isi sisa untuk semua barang titipan': 'Fill in what is left of every item',
+  'Shift kasir belum dibuka, jadi uang laci tidak bisa dipakai. Buka shift atau pilih cara bayar lain':
+    'No register shift is open, so drawer cash cannot be used. Open a shift or choose another payment method'
 }
