@@ -13,6 +13,7 @@ const { redactAndAudit, AUDIT_ACTIONS } = require('../../utils/auditLog')
 const {
   scalarStoreScope,
   isSuperAdmin,
+  requestStoreIds,
   resolveStoreId,
   callerStoreIds,
   productInCallerScope,
@@ -2058,7 +2059,11 @@ const posController = {
   // Dashboard summary
   async getDashboardSummary(req, res) {
     try {
-      const store = resolveStoreId(req)
+      // One outlet, or every outlet of the business when none is named.
+      const storeIds = requestStoreIds(req)
+      const store = storeIds?.length === 1 ? storeIds[0] : null
+      const storeCondition = storeIdsCondition(storeIds)
+      const scoped = storeCondition !== undefined
       let { startDate, endDate, filter, page, pageSize } = req.query
       page = Math.max(parseInt(page) || 1, 1)
       pageSize = Math.min(Math.max(parseInt(pageSize) || 5, 1), 50)
@@ -2068,7 +2073,7 @@ const posController = {
       const presetFilter = !startDate && !endDate ? DASHBOARD_FILTERS[filter] : undefined
       const range = getStoreFilterRange(
         { filter: presetFilter, startDate, endDate },
-        await resolveStoreTimezone(store)
+        await resolveStoreTimezone(storeIds?.[0])
       )
       if (range) {
         startDate = range.start ? range.start.toISOString() : undefined
@@ -2076,7 +2081,7 @@ const posController = {
       }
 
       const orderWhere = completedOrderWhere()
-      if (store) orderWhere.store = store
+      if (scoped) orderWhere.store = storeCondition
       if (startDate || endDate) {
         orderWhere.createdAt = {}
         if (startDate) orderWhere.createdAt[Op.gte] = new Date(startDate)
@@ -2087,14 +2092,14 @@ const posController = {
       // every outlet). A product belongs to an outlet through product_store;
       // a member through its own store column.
       const productWhere = { status: 'active' }
-      if (store) {
+      if (scoped) {
         productWhere.id = {
           [Op.in]: db.sequelize.literal(
-            `(SELECT ps.product FROM "product_store" ps WHERE ps.store = ${db.sequelize.escape(String(store))})`
+            `(SELECT ps.product FROM "product_store" ps WHERE ps.store IN (${storeIds.length ? storeIds.map(Number).join(',') : -1}))`
           )
         }
       }
-      const memberWhere = store ? { store } : {}
+      const memberWhere = scoped ? { store: storeCondition } : {}
 
       // Determine chart grouping based on filter
       let chartGroupBy, chartLimit
@@ -2113,7 +2118,7 @@ const posController = {
         {},
         startDate && { startDate },
         endDate && { endDate },
-        store && { store }
+        scoped && { storeIds: storeIds.length ? storeIds : [-1] }
       )
 
       const [
@@ -2136,7 +2141,7 @@ const posController = {
           FROM "order"
           WHERE ${completedSaleSql()}
           ${startDate && endDate ? 'AND "createdAt" >= :startDate AND "createdAt" <= :endDate' : ''}
-          ${store ? 'AND "store" = :store' : ''}
+          ${scoped ? 'AND "store" IN (:storeIds)' : ''}
           GROUP BY date
           ORDER BY date ASC
           LIMIT ${chartLimit}
@@ -2151,20 +2156,20 @@ const posController = {
           SELECT "productId", "nameProduct" as "productName", "image", SUM("totalSelling") as quantity
           FROM "best_selling"
           WHERE 1=1
-          ${store ? 'AND "store" = :store' : ''}
+          ${scoped ? 'AND "store" IN (:storeIds)' : ''}
           GROUP BY "productId", "nameProduct", "image"
           ORDER BY quantity DESC
           LIMIT 5
         `,
           {
-            replacements: store ? { store } : {},
+            replacements: scoped ? { storeIds: storeIds.length ? storeIds : [-1] } : {},
             type: db.sequelize.QueryTypes.SELECT
           }
         ),
         db.order
           .findAndCountAll({
             where: {
-              ...(store ? { store } : {}),
+              ...(scoped ? { store: storeCondition } : {}),
               ...(startDate || endDate
                 ? { createdAt: orderWhere.createdAt }
                 : {})
@@ -2213,7 +2218,7 @@ order: [['updatedAt', 'DESC']],
             AND o."deletedAt" IS NULL
             AND t."deletedAt" IS NULL
           ${startDate && endDate ? 'AND o."createdAt" >= :startDate AND o."createdAt" <= :endDate' : ''}
-          ${store ? 'AND o."store" = :store' : ''}
+          ${scoped ? 'AND o."store" IN (:storeIds)' : ''}
           GROUP BY 1, 2
         `,
           {
@@ -2231,9 +2236,9 @@ order: [['updatedAt', 'DESC']],
       // getLowStockAll), not a bare `AND store = :store`.
       let lowStockProductQuery = `SELECT COUNT(*)::int as count FROM "product" p WHERE p.status = 'active' AND p."deletedAt" IS NULL AND p."minStock" > 0 AND p."stock" <= p."minStock" AND COALESCE(p."inventoryMode", 'stocked') IN ('stocked', 'hybrid')`
       const productReplacements = {}
-      if (store) {
-        lowStockProductQuery += ` AND EXISTS (SELECT 1 FROM "product_store" ps WHERE ps.product = p.id AND ps.store = :store)`
-        productReplacements.store = store
+      if (scoped) {
+        lowStockProductQuery += ` AND EXISTS (SELECT 1 FROM "product_store" ps WHERE ps.product = p.id AND ps.store IN (:storeIds))`
+        productReplacements.storeIds = storeIds.length ? storeIds : [-1]
       }
       const [lowStockProductCount] = await db.sequelize.query(
         lowStockProductQuery,
@@ -2241,9 +2246,9 @@ order: [['updatedAt', 'DESC']],
       )
       let lowStockIngQuery = `SELECT COUNT(*)::int as count FROM "ingredient" WHERE status = 'active' AND "deletedAt" IS NULL AND "stock" <= "minStock"`
       const ingReplacements = {}
-      if (store) {
-        lowStockIngQuery += ` AND store = :store`
-        ingReplacements.store = store
+      if (scoped) {
+        lowStockIngQuery += ` AND store IN (:storeIds)`
+        ingReplacements.storeIds = storeIds.length ? storeIds : [-1]
       }
       const [lowStockIngredientCount] = await db.sequelize.query(
         lowStockIngQuery,
@@ -2254,7 +2259,7 @@ order: [['updatedAt', 'DESC']],
         parseInt(lowStockIngredientCount?.count || 0)
 
       const expenseWhere = { status: 'approved', isActive: true }
-      if (store) expenseWhere.store = store
+      if (scoped) expenseWhere.store = storeCondition
       if (startDate || endDate) {
         expenseWhere.date = {}
         if (startDate) expenseWhere.date[Op.gte] = new Date(startDate)
@@ -2342,14 +2347,14 @@ order: [['updatedAt', 'DESC']],
         try {
           dailyTarget =
             (await db.location.sum('dailyTarget', {
-              where: { status: 'active' }
+              where: { status: 'active', ...(scoped ? { id: storeCondition } : {}) }
             })) || 0
         } catch {
           dailyTarget = 0
         }
       }
 
-      const figureRange = { start: startDate, end: endDate, store }
+      const figureRange = { start: startDate, end: endDate, stores: scoped ? (storeIds.length ? storeIds : [-1]) : undefined }
       const [refunds, profit] = await Promise.all([
         refundTotals(figureRange),
         profitFigures(figureRange)

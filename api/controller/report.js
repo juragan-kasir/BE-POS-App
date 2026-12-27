@@ -417,7 +417,7 @@ exports.getCashFlow = async (req, res) => {
 
     // Aggregate expenses in SQL
     const expReplacements = {}
-    let expConditions = `"status" = 'approved' AND "isActive" IS NOT FALSE`
+    let expConditions = `"status" = 'approved' AND "isActive" IS NOT FALSE AND "deletedAt" IS NULL`
     if (stores.length) {
       expConditions += ` AND "store" IN (:storeIds)`
       expReplacements.storeIds = stores

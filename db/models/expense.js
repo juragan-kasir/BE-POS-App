@@ -108,6 +108,11 @@ module.exports = (sequelize, DataTypes) => {
       foreignKey: 'employeeId',
       as: 'employee'
     })
+    expense.belongsTo(models.location, {
+      foreignKey: 'store',
+      as: 'storeData',
+      constraints: false
+    })
     expense.belongsTo(models.expense, {
       foreignKey: 'parentId',
       as: 'parentExpense'

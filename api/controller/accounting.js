@@ -4,6 +4,7 @@ const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { getStoreLocalDate } = require('../../utils/businessDate')
 const { FIELD_MAX } = require('../validation/fieldLimits')
+const { requestStoreIds, storeIdsCondition, tenantStoreWhere } = require('../../utils/tenantScope')
 const { bodyFor } = require('../../utils/valueTooLong')
 const {
   ensureDefaultAccounts,
@@ -27,6 +28,18 @@ const getStore = (req) => {
 
 const toNumber = (v) => Math.round((Number(v) || 0) * 100) / 100
 
+// The outlets a report covers: the one asked for, or every outlet of the
+// caller's business when none is ("Semua toko"). null = global caller.
+const reportStoreIds = (req) =>
+  (Array.isArray(req.storeIds) && req.storeIds.length > 0) || isSuperAdmin(req)
+    ? requestStoreIds(req)
+    : [getStore(req)].filter(Boolean)
+const storeWhereOf = (storeIds) =>
+  storeIds === null ? {} : { store: storeIdsCondition(storeIds.map(Number)) }
+const ensureAccountsFor = async (storeIds, userId) => {
+  for (const id of storeIds || []) await ensureDefaultAccounts(id, userId)
+}
+
 const accountIncludes = () => ({
   model: db.account,
   as: 'accountData'
@@ -40,8 +53,8 @@ const BOOKED_STATUSES = ['posted', 'reversed']
 
 // Aggregates journal entry balances across one store (or all stores for super_admin),
 // keyed by account code so duplicate charts of accounts consolidate correctly.
-const buildBalanceMap = async ({ store, dateWhere }) => {
-  const storeWhere = store ? { store } : {}
+const buildBalanceMap = async ({ storeIds, dateWhere }) => {
+  const storeWhere = storeWhereOf(storeIds)
   const entries = await db.journal_entry.findAll({
     where: { ...storeWhere, ...(dateWhere || {}), status: BOOKED_STATUSES },
     include: [{ model: db.journal_entry_line, as: 'lines' }]
@@ -129,27 +142,33 @@ const aggregateFinancialSummary = ({ balances, accountByCode }) => {
 module.exports = {
   async listAccounts(req, res) {
     try {
-      const store = getStore(req)
-      if (!store && !isSuperAdmin(req)) {
+      const storeIds = reportStoreIds(req)
+      if (storeIds?.length === 0) {
         return res
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      if (store) await ensureDefaultAccounts(store, req.user?.id)
+      await ensureAccountsFor(storeIds, req.user?.id)
       const accounts = await db.account.findAll({
-        where: store
-          ? { store, ...(req.query.status ? { status: req.query.status } : {}) }
-          : {},
+        where: {
+          ...storeWhereOf(storeIds),
+          ...(storeIds && req.query.status ? { status: req.query.status } : {})
+        },
         order: [['code', 'ASC']]
       })
       let data = accounts
-      if (!store) {
-        // All-stores: consolidate the per-store chart of accounts by code
+      if (storeIds?.length !== 1) {
+        // All-stores: consolidate the per-store chart of accounts by code,
+        // represented by the outlet a write without a store goes to.
         const byCode = new Map()
-        for (const acc of accounts) {
+        const home = String(getStore(req) ?? '')
+        const homeFirst = [...accounts].sort(
+          (a, b) => (String(b.store) === home) - (String(a.store) === home)
+        )
+        for (const acc of homeFirst) {
           if (!byCode.has(acc.code)) byCode.set(acc.code, acc)
         }
-        data = [...byCode.values()]
+        data = [...byCode.values()].sort((a, b) => String(a.code).localeCompare(String(b.code)))
       }
       return res.status(200).json({ success: true, data })
     } catch (error) {
@@ -222,13 +241,8 @@ module.exports = {
 
   async updateAccount(req, res) {
     try {
-      const store = getStore(req)
-      if (!store)
-        return res
-          .status(400)
-          .json({ success: false, message: 'Store is required' })
       const { id } = req.params
-      const account = await db.account.findOne({ where: { id, store } })
+      const account = await db.account.findOne({ where: await tenantStoreWhere(req, { id }) })
       if (!account)
         return res
           .status(404)
@@ -242,7 +256,7 @@ module.exports = {
           return res.status(400).json(bodyFor({ field: 'code', max: FIELD_MAX.ACCOUNT_CODE }))
         }
         const clash = await db.account.findOne({ // codacy-ignore-line
-          where: { store, code: safeCode }
+          where: { store: account.store, code: safeCode }
         })
         if (clash)
           return res.status(400).json({
@@ -280,13 +294,8 @@ module.exports = {
 
   async deleteAccount(req, res) {
     try {
-      const store = getStore(req)
-      if (!store)
-        return res
-          .status(400)
-          .json({ success: false, message: 'Store is required' })
       const { id } = req.params
-      const account = await db.account.findOne({ where: { id, store } })
+      const account = await db.account.findOne({ where: await tenantStoreWhere(req, { id }) })
       if (!account)
         return res
           .status(404)
@@ -323,13 +332,13 @@ module.exports = {
 
   async listJournals(req, res) {
     try {
-      const store = getStore(req)
-      if (!store && !isSuperAdmin(req)) {
+      const storeIds = reportStoreIds(req)
+      if (storeIds?.length === 0) {
         return res
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      const where = store ? { store } : {}
+      const where = storeWhereOf(storeIds)
       if (req.query.sourceType) where.sourceType = req.query.sourceType
       if (req.query.startDate || req.query.endDate) {
         where.date = {}
@@ -355,8 +364,9 @@ module.exports = {
         ]
       })
       let data = rows
-      if (!store) {
+      if (storeIds?.length !== 1) {
         const locations = await db.location.findAll({
+          where: { id: [...new Set(rows.map((r) => r.store).filter(Boolean))] },
           attributes: ['id', 'name']
         })
         const locMap = new Map(
@@ -495,24 +505,16 @@ module.exports = {
   // source document (order, expense, purchase), not here.
   async deleteJournal(req, res) {
     try {
-      const store = getStore(req)
-      if (!store)
-        return res
-          .status(400)
-          .json({ success: false, message: 'Store is required' })
       const { id } = req.params
       const reason =
         String(req.body?.reason || req.query.reason || '')
           .trim()
           .slice(0, 500) || null
-      const location = await db.location.findByPk(store, {
-        attributes: ['timezone']
-      })
-      const today = getStoreLocalDate(location?.timezone)
+      const scopedWhere = await tenantStoreWhere(req, { id })
 
       const result = await db.sequelize.transaction(async (t) => {
         const entry = await db.journal_entry.findOne({
-          where: { id, store },
+          where: scopedWhere,
           transaction: t,
           lock: t.LOCK.UPDATE
         })
@@ -546,6 +548,12 @@ module.exports = {
           where: { journalEntry: entry.id },
           transaction: t
         })
+        const { store } = entry
+        const location = await db.location.findByPk(store, {
+          attributes: ['timezone'],
+          transaction: t
+        })
+        const today = getStoreLocalDate(location?.timezone)
         const reversal = await createJournalEntry({
           store,
           // Never before the entry it reverses (manual entries may be
@@ -597,13 +605,13 @@ module.exports = {
 
   async getTrialBalance(req, res) {
     try {
-      const store = getStore(req)
-      if (!store && !isSuperAdmin(req)) {
+      const storeIds = reportStoreIds(req)
+      if (storeIds?.length === 0) {
         return res
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      if (store) await ensureDefaultAccounts(store, req.user?.id)
+      await ensureAccountsFor(storeIds, req.user?.id)
       const dateWhere = {}
       if (req.query.startDate || req.query.endDate) {
         dateWhere.date = {}
@@ -611,7 +619,7 @@ module.exports = {
         if (req.query.endDate) dateWhere.date[Op.lte] = req.query.endDate
       }
       const { balances, accountByCode } = await buildBalanceMap({
-        store,
+        storeIds,
         dateWhere
       })
       const rows = [...balances.entries()]
@@ -647,13 +655,13 @@ module.exports = {
 
   async getIncomeStatement(req, res) {
     try {
-      const store = getStore(req)
-      if (!store && !isSuperAdmin(req)) {
+      const storeIds = reportStoreIds(req)
+      if (storeIds?.length === 0) {
         return res
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      if (store) await ensureDefaultAccounts(store, req.user?.id)
+      await ensureAccountsFor(storeIds, req.user?.id)
       const dateWhere = {}
       if (req.query.startDate || req.query.endDate) {
         dateWhere.date = {}
@@ -661,7 +669,7 @@ module.exports = {
         if (req.query.endDate) dateWhere.date[Op.lte] = req.query.endDate
       }
       const { balances, accountByCode } = await buildBalanceMap({
-        store,
+        storeIds,
         dateWhere
       })
       const revenues = []
@@ -702,17 +710,17 @@ module.exports = {
 
   async getBalanceSheet(req, res) {
     try {
-      const store = getStore(req)
-      if (!store && !isSuperAdmin(req)) {
+      const storeIds = reportStoreIds(req)
+      if (storeIds?.length === 0) {
         return res
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      if (store) await ensureDefaultAccounts(store, req.user?.id)
+      await ensureAccountsFor(storeIds, req.user?.id)
       const asOf = req.query.asOf || null
       const dateWhere = asOf ? { date: { [Op.lte]: asOf } } : {}
       const { balances, accountByCode } = await buildBalanceMap({
-        store,
+        storeIds,
         dateWhere
       })
 
@@ -786,13 +794,13 @@ module.exports = {
 
   async getOverview(req, res) {
     try {
-      const store = getStore(req)
-      if (!store && !isSuperAdmin(req)) {
+      const storeIds = reportStoreIds(req)
+      if (storeIds?.length === 0) {
         return res
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      if (store) await ensureDefaultAccounts(store, req.user?.id)
+      await ensureAccountsFor(storeIds, req.user?.id)
       const dateWhere = {}
       if (req.query.startDate || req.query.endDate) {
         dateWhere.date = {}
@@ -800,7 +808,7 @@ module.exports = {
         if (req.query.endDate) dateWhere.date[Op.lte] = req.query.endDate
       }
       const { balances, accountByCode } = await buildBalanceMap({
-        store,
+        storeIds,
         dateWhere
       })
 
@@ -808,7 +816,7 @@ module.exports = {
 
       const journalEntryCount = await db.journal_entry.count({
         where: {
-          ...(store ? { store } : {}),
+          ...storeWhereOf(storeIds),
           ...(Object.keys(dateWhere).length ? dateWhere : {}),
           status: BOOKED_STATUSES
         }

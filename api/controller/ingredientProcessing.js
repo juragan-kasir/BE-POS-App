@@ -3,7 +3,7 @@ const db = require('../../db/models')
 const { createAudit } = require('../../utils/auditLog')
 const { getStoreLocalDate } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
-const { resolveStoreId, storeTenantId, tenantStoreWhere } = require('../../utils/tenantScope')
+const { requestStoreWhere, resolveStoreId, storeTenantId, tenantStoreWhere } = require('../../utils/tenantScope')
 const { withDeadlockRetry } = require('../../utils/deadlockRetry')
 const { attemptJob, recordImmediateAttempt } = require('../service/accountingOutboxService')
 const { recipeCosting, recipeYield } = require('../service/itemCostService')
@@ -95,12 +95,11 @@ const menusUsing = async (ingredientIds, store) => {
 
 exports.list = async (req, res) => {
   try {
-    const store = resolveStoreId(req)
     const page = Math.max(1, parseInt(req.query.page, 10) || 1)
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10))
     const { startDate, endDate, status } = req.query
 
-    const where = await tenantStoreWhere(req, store ? { [Op.and]: [{ store }] } : {})
+    const where = requestStoreWhere(req)
     const range = {}
     if (DATE.test(startDate)) range[Op.gte] = startDate
     if (DATE.test(endDate)) range[Op.lte] = endDate

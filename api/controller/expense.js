@@ -1,7 +1,13 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
-const { resolveStoreId } = require('../../utils/tenantScope')
+const {
+  resolveStoreId,
+  requestStoreIds,
+  requestStoreWhere,
+  callerStoreIds,
+  tenantStoreWhere
+} = require('../../utils/tenantScope')
 const {
   getStoreDayBounds,
   getStoreLocalDate,
@@ -95,6 +101,16 @@ const getStore = (req) => {
   return toStoreId(raw)
 }
 
+// An expense belongs to one outlet. An owner with several must name it: the
+// fallback (first outlet) would book the cost on the wrong branch unnoticed.
+const outletNotNamed = (req) => (requestStoreIds(req) || []).length > 1
+const outletRequired = (res) =>
+  res.status(400).json({
+    success: false,
+    code: 'STORE_REQUIRED',
+    message: 'Pilih toko untuk pengeluaran ini'
+  })
+
 const IDEMPOTENCY_KEY_MAX = 255
 
 const readIdempotencyKey = (req) => {
@@ -153,13 +169,26 @@ const expenseController = {
         search
       } = req.query
 
-      const where = store ? { store } : {}
-      const statsWhere = store ? { store } : {}
+      const where = requestStoreWhere(req)
+      const statsWhere = requestStoreWhere(req)
 
       where.isActive = isActive === 'false' ? false : true
       statsWhere.isActive = true
 
-      if (category) where.category = category
+      const pickedCategory = category || req.query.categoryId
+      if (pickedCategory) {
+        const picked = await db.expense_category.findByPk(Number(pickedCategory) || 0, {
+          attributes: ['id', 'name']
+        })
+        const twins = picked
+          ? await db.expense_category.findAll({
+              where: { ...requestStoreWhere(req), name: picked.name },
+              attributes: ['id'],
+              raw: true
+            })
+          : []
+        where.category = [...new Set([Number(pickedCategory) || 0, ...twins.map((c) => Number(c.id))])]
+      }
       if (status) where.status = status
       if (paymentMethod) where.paymentMethod = paymentMethod
 
@@ -209,6 +238,11 @@ const expenseController = {
               model: db.expense,
               as: 'parentExpense',
               attributes: ['id', 'expenseNumber', 'description']
+            },
+            {
+              model: db.location,
+              as: 'storeData',
+              attributes: ['id', 'name']
             }
           ],
           order: [
@@ -218,7 +252,11 @@ const expenseController = {
           limit: parseInt(limit),
           offset
         }),
-        db.expense.count({ where }),
+        // The search reads the category's name, so the count joins it too.
+        db.expense.count({
+          where,
+          include: [{ model: db.expense_category, as: 'categoryData', attributes: [] }]
+        }),
         db.expense.count({ where: { ...statsWhere, status: 'draft' } }),
         db.expense.count({ where: { ...statsWhere, status: 'pending' } }),
         db.expense.count({ where: { ...statsWhere, status: 'approved' } }),
@@ -261,10 +299,8 @@ const expenseController = {
   async getById(req, res) {
     try {
       const { id } = req.params
-      const store = getStore(req)
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({
         where,
@@ -373,6 +409,7 @@ const expenseController = {
           message: 'Category and amount are required'
         })
       }
+      if (outletNotNamed(req)) return outletRequired(res)
 
       const expenseNumber = generateExpenseNumber()
       const resolvedDate = date || new Date()
@@ -413,7 +450,7 @@ const expenseController = {
         if (resolvedStatus === 'approved') {
           journalJob = await enqueueAccountingJob({
             jobType: 'expense_journal_sync',
-            store: store || created.store,
+            store: created.store,
             referenceType: 'expense',
             referenceId: created.id,
             payload: { expenseId: created.id },
@@ -477,6 +514,21 @@ const expenseController = {
       })
     }
 
+    // Each row names its own outlet; without one it takes the request's.
+    const itemStore = (item) => toStoreId(item.store) ?? (outletNotNamed(req) ? null : store)
+    const roster = await callerStoreIds(req)
+    for (const item of items) {
+      const target = itemStore(item)
+      if (target == null && roster !== null) return outletRequired(res)
+      if (target != null && roster !== null && !roster.includes(target)) {
+        return res.status(403).json({
+          success: false,
+          code: 'FOREIGN_STORE',
+          message: 'Anda hanya dapat mengakses data di toko Anda'
+        })
+      }
+    }
+
     let transaction
     let committed = false
     const journalJobs = []
@@ -498,7 +550,7 @@ const expenseController = {
 
         const expense = await db.expense.create(
           {
-            store: store || null,
+            store: itemStore(item),
             expenseNumber: generateExpenseNumber(),
             category: resolvedCategory || null,
             description: item.description,
@@ -524,7 +576,7 @@ const expenseController = {
         if (resolvedStatus === 'approved') {
           const job = await enqueueAccountingJob({
             jobType: 'expense_journal_sync',
-            store: store || expense.store,
+            store: expense.store,
             referenceType: 'expense',
             referenceId: expense.id,
             payload: { expenseId: expense.id },
@@ -590,7 +642,6 @@ const expenseController = {
   async update(req, res) {
     try {
       const { id } = req.params
-      const store = getStore(req)
       const {
         categoryId,
         category,
@@ -608,8 +659,7 @@ const expenseController = {
       } = req.body
       const modifiedBy = req.user?.id || null
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({ where })
 
@@ -685,7 +735,7 @@ const expenseController = {
         // needed in the controller at all).
         journalJob = await enqueueAccountingJob({
           jobType: 'expense_journal_sync',
-          store: store || expense.store,
+          store: expense.store,
           referenceType: 'expense',
           referenceId: expense.id,
           payload: { expenseId: expense.id },
@@ -718,10 +768,8 @@ const expenseController = {
   async approve(req, res) {
     try {
       const { id } = req.params
-      const store = getStore(req)
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({ where })
 
@@ -745,7 +793,7 @@ const expenseController = {
 
         journalJob = await enqueueAccountingJob({
           jobType: 'expense_journal_sync',
-          store: store || expense.store,
+          store: expense.store,
           referenceType: 'expense',
           referenceId: expense.id,
           payload: { expenseId: expense.id },
@@ -777,10 +825,8 @@ const expenseController = {
   async reject(req, res) {
     try {
       const { id } = req.params
-      const store = getStore(req)
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({ where })
 
@@ -808,7 +854,7 @@ const expenseController = {
         // mutation uses — one job type, no operation-specific variants.
         journalJob = await enqueueAccountingJob({
           jobType: 'expense_journal_sync',
-          store: store || expense.store,
+          store: expense.store,
           referenceType: 'expense',
           referenceId: expense.id,
           payload: { expenseId: expense.id },
@@ -840,7 +886,6 @@ const expenseController = {
   async markPaid(req, res) {
     try {
       const { id } = req.params
-      const store = getStore(req)
       const { paymentDate, paymentMethod, note } = req.body
       const createdBy = req.user?.id || null
       const idempotencyKey = readIdempotencyKey(req)
@@ -852,8 +897,7 @@ const expenseController = {
         })
       }
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({ where })
 
@@ -970,7 +1014,7 @@ const expenseController = {
           const payment = await db.expense_payment.create(
             {
               expenseId: locked.id,
-              store: store || locked.store,
+              store: locked.store,
               amount: locked.amount || 0,
               paymentDate: paymentDate || new Date(),
               paymentMethod: method,
@@ -1071,11 +1115,9 @@ const expenseController = {
   async markUnpaid(req, res) {
     try {
       const { id } = req.params
-      const store = getStore(req)
       const createdBy = req.user?.id || null
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({ where })
 
@@ -1127,7 +1169,7 @@ const expenseController = {
 
   async getUpcomingPayments(req, res) {
     try {
-      const store = getStore(req)
+      const storeIds = requestStoreIds(req)
       const days = parseInt(req.query.days, 10) || 7
 
       const now = new Date()
@@ -1138,9 +1180,9 @@ const expenseController = {
         isPaid: false,
         isActive: true,
         frequency: { [Op.not]: null },
-        nextDueDate: { [Op.gte]: now, [Op.lte]: horizon }
+        nextDueDate: { [Op.gte]: now, [Op.lte]: horizon },
+        ...requestStoreWhere(req)
       }
-      if (store) where.store = store
 
       const rows = await db.expense.findAll({
         where,
@@ -1164,7 +1206,7 @@ const expenseController = {
       try {
         const locations = await db.location.findAll({
           attributes: ['id', 'name'],
-          where: store ? { id: store } : undefined
+          where: storeIds ? { id: storeIds } : undefined
         })
         storeNameMap = Object.fromEntries(locations.map((l) => [l.id, l.name]))
       } catch {
@@ -1206,7 +1248,6 @@ const expenseController = {
     try {
       const { id } = req.params
       const { isActive } = req.body
-      const store = getStore(req)
 
       if (typeof isActive !== 'boolean') {
         return res.status(400).json({
@@ -1215,8 +1256,7 @@ const expenseController = {
         })
       }
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({ where })
 
@@ -1248,7 +1288,7 @@ const expenseController = {
 
           journalJob = await enqueueAccountingJob({
             jobType: 'expense_journal_sync',
-            store: store || expense.store,
+            store: expense.store,
             referenceType: 'expense',
             referenceId: expense.id,
             payload: { expenseId: expense.id },
@@ -1295,10 +1335,8 @@ const expenseController = {
   async delete(req, res) {
     try {
       const { id } = req.params
-      const store = getStore(req)
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const expense = await db.expense.findOne({ where })
 
@@ -1318,7 +1356,7 @@ const expenseController = {
         // syncExpenseJournalFromState's deletedAt check.
         journalJob = await enqueueAccountingJob({
           jobType: 'expense_journal_sync',
-          store: store || expense.store,
+          store: expense.store,
           referenceType: 'expense',
           referenceId: expense.id,
           payload: { expenseId: expense.id },
@@ -1352,9 +1390,7 @@ const expenseController = {
       const store = getStore(req)
       const { startDate, endDate } = req.query
 
-      const where = store
-        ? { store, status: 'approved', isActive: true }
-        : { status: 'approved', isActive: true }
+      const where = { ...requestStoreWhere(req), status: 'approved', isActive: true }
 
       const timezone = await resolveStoreTimezone(store)
       if (startDate || endDate) {
@@ -1403,9 +1439,7 @@ const expenseController = {
       const month = getStorePeriodBounds('month', timezone, now)
       const year = getStoreLocalDate(timezone, now).slice(0, 4)
 
-      const periodWhere = store
-        ? { store, status: 'approved', isActive: true }
-        : { status: 'approved', isActive: true }
+      const periodWhere = { ...requestStoreWhere(req), status: 'approved', isActive: true }
       const sumPeriod = async (from, to) => {
         const row = await db.expense.sum('amount', {
           where: { ...periodWhere, date: { [Op.gte]: from, [Op.lte]: to } }
@@ -1452,6 +1486,7 @@ const expenseController = {
   async dailyWages(req, res) {
     try {
       const store = getStore(req)
+      if (outletNotNamed(req)) return outletRequired(res)
       if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
       const data = await listDailyWages({ store: Number(store), date: req.query.date || null })
       return res.status(200).json({ success: true, data })
@@ -1464,6 +1499,7 @@ const expenseController = {
   async weeklyWages(req, res) {
     try {
       const store = getStore(req)
+      if (outletNotNamed(req)) return outletRequired(res)
       if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
       const data = await listWeeklyWages({ store: Number(store), date: req.query.date || null })
       return res.status(200).json({ success: true, data })
@@ -1475,6 +1511,7 @@ const expenseController = {
   async payWeeklyWages(req, res) {
     try {
       const store = getStore(req)
+      if (outletNotNamed(req)) return outletRequired(res)
       if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
       const { date, items, paymentMethod } = req.body
       const { jobs, ...data } = await payWeeklyWages({
@@ -1499,6 +1536,7 @@ const expenseController = {
   async payDailyWages(req, res) {
     try {
       const store = getStore(req)
+      if (outletNotNamed(req)) return outletRequired(res)
       if (!store) return res.status(400).json({ success: false, message: 'Store is required' })
       const { date, items, paymentMethod } = req.body
       const { jobs, ...data } = await payDailyWages({
@@ -1533,6 +1571,7 @@ const expenseController = {
       const resolvedStore =
         Number(store || req.body.storeId || req.body.store) || null
 
+      if (outletNotNamed(req)) return outletRequired(res)
       if (!resolvedStore) {
         return res.status(400).json({
           success: false,

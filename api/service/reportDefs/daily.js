@@ -114,7 +114,7 @@ const getData = async (req) => {
     }
 
     // Archived (voided) expenses are out of the ledger and the dashboard too.
-    let expenseConditions = `"status" = 'approved' AND "isActive" IS NOT FALSE`
+    let expenseConditions = `"status" = 'approved' AND "isActive" IS NOT FALSE AND "deletedAt" IS NULL`
     const expReplacements = { storeTimezone }
     if (stores.length) { expenseConditions += ` AND "store" IN (:storeIds)`; expReplacements.storeIds = stores }
     if (startDate) { expenseConditions += ` AND "date" >= :startDate`; expReplacements.startDate = replacements.startDate }

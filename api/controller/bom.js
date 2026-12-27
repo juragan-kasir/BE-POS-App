@@ -4,6 +4,7 @@ const { enrichAuditFields } = require('../../utils/auditFields')
 const { recipeCosting, recipeCostLines, recipeYield, refreshProductCosting } = require('../service/itemCostService')
 const { createAudit } = require('../../utils/auditLog')
 const { adoptRecipeMode } = require('../service/recipeModeService')
+const { requestStoreWhere, tenantStoreWhere } = require('../../utils/tenantScope')
 const { INVENTORY_ITEM_MODE } = require('../service/inventoryLinkService')
 
 // Thrown inside the authoring transaction to refuse a BOM with a 400 —
@@ -141,10 +142,9 @@ const bomController = {
   async getAll(req, res) {
     try {
       const { page = 1, limit = 20, search, status } = req.query
-      const store = req.storeId
       const offset = (parseInt(page) - 1) * parseInt(limit)
 
-      const where = { ...(store ? { store } : {}) }
+      const where = requestStoreWhere(req)
       if (status && status !== 'all') where.status = status
       if (search)
         where['$productData.nameProduct$'] = { [Op.iLike]: `%${search}%` }
@@ -158,6 +158,7 @@ const bomController = {
             attributes: ['id', 'nameProduct', 'sku', 'unit'],
             where: { inventoryMode: { [Op.ne]: INVENTORY_ITEM_MODE } }
           },
+          { model: db.location, as: 'storeData', attributes: ['id', 'name'], required: false },
           {
             model: db.bom_line,
             as: 'lines',
@@ -200,9 +201,7 @@ const bomController = {
   async getById(req, res) {
     try {
       const { id } = req.params
-      const store = req.storeId
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
       const bom = await db.bom_header.findOne({
         where,
         include: [
@@ -248,9 +247,7 @@ const bomController = {
   async getByProduct(req, res) {
     try {
       const { productId } = req.params
-      const store = req.storeId
-      const where = { productId }
-      if (store) where.store = store
+      const where = { productId, ...requestStoreWhere(req) }
       const bom = await db.bom_header.findOne({
         where,
         include: [
@@ -294,9 +291,8 @@ const bomController = {
       if (!product) {
         return res.status(404).json({ success: false, message: 'Product not found' })
       }
-      const store = req.storeId
       const boms = await db.bom_header.findAll({
-        where: { productId, ...(store ? { store } : {}) },
+        where: { productId, ...requestStoreWhere(req) },
         include: [
           { model: db.bom_line, as: 'lines' },
           { model: db.location, as: 'storeData', attributes: ['id', 'name'], required: false }
@@ -404,10 +400,8 @@ const bomController = {
     try {
       const { id } = req.params
       const { name, notes, lines, status } = req.body
-      const store = req.storeId
 
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
 
       const outcome = await db.sequelize.transaction(async (t) => {
         const bom = await db.bom_header.findOne({ where, transaction: t, lock: t.LOCK.UPDATE })
@@ -479,9 +473,7 @@ const bomController = {
   async delete(req, res) {
     try {
       const { id } = req.params
-      const store = req.storeId
-      const where = { id }
-      if (store) where.store = store
+      const where = await tenantStoreWhere(req, { id })
       const bom = await db.bom_header.findOne({ where })
       if (!bom)
         return res

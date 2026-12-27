@@ -1,9 +1,8 @@
-const { Op } = require('sequelize')
 const db = require('../../db/models')
 const { createAudit } = require('../../utils/auditLog')
 const { getStoreLocalDate } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
-const { resolveStoreId, storeTenantId, tenantStoreWhere } = require('../../utils/tenantScope')
+const { requestStoreWhere, resolveStoreId, storeTenantId, tenantStoreWhere } = require('../../utils/tenantScope')
 const { withDeadlockRetry } = require('../../utils/deadlockRetry')
 const { attemptJob, recordImmediateAttempt } = require('../service/accountingOutboxService')
 const {
@@ -80,10 +79,9 @@ const todayAt = async (store) => getStoreLocalDate(await resolveStoreTimezone(st
 
 exports.list = async (req, res) => {
   try {
-    const store = resolveStoreId(req)
     const page = Math.max(1, parseInt(req.query.page, 10) || 1)
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20))
-    const scope = await tenantStoreWhere(req, store ? { [Op.and]: [{ store }] } : {})
+    const scope = requestStoreWhere(req)
     const where = ['open', 'settled', 'cancelled'].includes(req.query.status)
       ? { ...scope, status: req.query.status }
       : scope

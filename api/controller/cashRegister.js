@@ -3,7 +3,7 @@ const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { redactAndAudit, AUDIT_ACTIONS } = require('../../utils/auditLog')
 const { withDeadlockRetry } = require('../../utils/deadlockRetry')
-const { scalarStoreScope, storesInCallerTenant } = require('../../utils/tenantScope')
+const { requestStoreWhere, scalarStoreScope, storesInCallerTenant } = require('../../utils/tenantScope')
 const { assertIntegerRupiah } = require('../../utils/moneyGuard')
 const { reportingBucket, CANONICAL_METHOD_ORDER } = require('../service/canonicalPayment')
 const {
@@ -168,6 +168,11 @@ const CASH_EXPENSE_RULE_EXCLUSIONS = `
                           JOIN cash_movement cm ON cm."idempotencyKey" = 'expense-payment:' || ep.id
                          WHERE ep."expenseId" = expense.id)`
 
+// A deleted expense was never paid out of this drawer. One deleted after the
+// shift closed still counts there, so a closed shift keeps its figures.
+const notDeletedByEndSql = (prefix = '') =>
+  `(${prefix}"deletedAt" IS NULL OR ${prefix}"deletedAt" > :endAt)`
+
 async function computeCashLedgerSummary({
   registerId,
   store,
@@ -242,7 +247,8 @@ async function computeCashLedgerSummary({
       WHERE "store" = :store
         AND "paymentMethod" = 'cash'
         AND "status" = 'approved'
-        AND "createdAt" >= :openedAt AND "createdAt" <= :endAt${CASH_EXPENSE_RULE_EXCLUSIONS}`,
+        AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
+        AND ${notDeletedByEndSql()}${CASH_EXPENSE_RULE_EXCLUSIONS}`,
     queryOpts
   )
 
@@ -359,6 +365,7 @@ async function buildReportData({
          LEFT JOIN expense_category ec ON ec.id = e."category"
          WHERE e."store" = :store
            AND e."createdAt" >= :openedAt AND e."createdAt" <= :endAt
+           AND ${notDeletedByEndSql('e.')}
            AND e."status" = 'approved'
          GROUP BY ec.name
          ORDER BY total DESC`,
@@ -552,6 +559,7 @@ async function buildCloseSnapshot({ registerId, store, user, openedAt, endAt, op
          LEFT JOIN expense_category ec ON ec.id = e."category"
         WHERE e."store" = :store
           AND e."createdAt" >= :openedAt AND e."createdAt" <= :endAt
+          AND ${notDeletedByEndSql('e.')}
           AND e."status" = 'approved'
          GROUP BY ec.name
          ORDER BY total DESC, ec.name ASC`,
@@ -752,33 +760,39 @@ async function buildRegisterReconciliation({ registerId, store, openedAt, endAt,
     db.sequelize.query(
       `SELECT id, amount FROM expense
         WHERE "store" = :store AND "paymentMethod" = 'cash' AND "status" = 'approved'
-          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt${CASH_EXPENSE_RULE_EXCLUSIONS} ORDER BY id`,
+          AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
+        AND ${notDeletedByEndSql()}${CASH_EXPENSE_RULE_EXCLUSIONS} ORDER BY id`,
       { replacements: base, ...queryOpts }
     ),
     db.sequelize.query(
       `SELECT id, amount FROM expense
         WHERE "store" = :store AND "paymentMethod" <> 'cash' AND "status" = 'approved'
+          AND ${notDeletedByEndSql()}
           AND "createdAt" >= :openedAt AND "createdAt" <= :endAt ORDER BY id`,
       { replacements: base, ...queryOpts }
     ),
     db.sequelize.query(
       `SELECT id, amount FROM expense
         WHERE "store" = :store AND "status" IN ('pending', 'rejected', 'draft')
+          AND ${notDeletedByEndSql()}
           AND "createdAt" >= :openedAt AND "createdAt" <= :endAt ORDER BY id`,
       { replacements: base, ...queryOpts }
     ),
     db.sequelize.query(
       `SELECT id, amount FROM expense
         WHERE "store" = :store AND "status" = 'approved'
+          AND ${notDeletedByEndSql()}
           AND ("createdAt" < :openedAt OR "createdAt" > :endAt) ORDER BY id`,
       { replacements: base, ...queryOpts }
     ),
     db.expense.findAll({
+      paranoid: false,
       where: {
         store,
         paymentMethod: 'cash',
         status: 'approved',
         createdAt: { [Op.gte]: openedAt, [Op.lte]: endAt },
+        deletedAt: { [Op.or]: [null, { [Op.gt]: endAt }] },
         [Op.and]: [db.sequelize.literal(`TRUE${CASH_EXPENSE_RULE_EXCLUSIONS.replace(/expense\./g, '"expense".')}`)]
       },
       include: [{ model: db.expense_category, as: 'categoryData', attributes: ['id', 'name'] }],
@@ -1850,7 +1864,7 @@ const cashRegisterController = {
 
       const where = {}
       if (store) {
-        where.store = store
+        Object.assign(where, requestStoreWhere(req))
       } else if (!isSuperAdmin) {
         return res.status(400).json({
           success: false,
@@ -1862,7 +1876,10 @@ const cashRegisterController = {
         where[Op.or] = [
           { '$userData.fullName$': { [Op.iLike]: `%${search}%` } },
           { '$storeData.name$': { [Op.iLike]: `%${search}%` } },
-          { status: { [Op.iLike]: `%${search}%` } }
+          // status is an enum: compared as text, or the whole search fails.
+          db.sequelize.where(db.sequelize.cast(db.sequelize.col('cashRegister.status'), 'text'), {
+            [Op.iLike]: `%${search}%`
+          })
         ]
       }
 
@@ -1936,7 +1953,8 @@ const cashRegisterController = {
             `SELECT COALESCE(SUM("amount"), 0) as "totalExpenses"
              FROM expense
              WHERE "store" = :store AND "paymentMethod" = 'cash' AND "status" = 'approved'
-               AND "createdAt" >= :openedAt AND "createdAt" <= :endAt`,
+               AND "createdAt" >= :openedAt AND "createdAt" <= :endAt
+               AND ${notDeletedByEndSql()}`,
             {
               replacements: {
                 store: d.store,
