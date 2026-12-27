@@ -34,6 +34,13 @@ const ingredientBaseUnitCost = (ingredient) => {
   return costPrice / units
 }
 
+// The same rule inside a query; `alias` is the ingredient table's alias.
+const ingredientBaseCostSql = (alias) => {
+  const units = `COALESCE(NULLIF(${alias}."conversionFactor", 0), 1)`
+  return `(CASE WHEN ${alias}."exactBaseCost" > 0 AND ROUND((${alias}."exactBaseCost" * ${units})::numeric) = ${alias}."costPrice"
+    THEN ${alias}."exactBaseCost" ELSE ${alias}."costPrice"::numeric / ${units} END)`
+}
+
 // Back to the stored convention: price of one purchase unit, whole rupiah
 // (ingredient.costPrice is an INTEGER column).
 const ingredientPurchaseUnitCost = (baseUnitCost, ingredient) => {
@@ -273,6 +280,7 @@ module.exports = {
   recipeCostLines,
   refreshProductCosting,
   ingredientBaseUnitCost,
+  ingredientBaseCostSql,
   ingredientPurchaseUnitCost,
   ingredientCostColumns,
   recipeYield,

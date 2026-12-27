@@ -35,6 +35,7 @@ const {
 } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { completedSaleSql } = require('../../utils/completedSaleSql')
+const { ingredientBaseCostSql } = require('../service/itemCostService')
 const {
   completedOrderWhere,
   refundTotals,
@@ -2828,7 +2829,7 @@ order: [['updatedAt', 'DESC']],
         db.sequelize.query(
           `SELECT
              (SELECT COALESCE(SUM(p.stock * p."costPrice"),0)::bigint FROM "product" p WHERE p.status='active' AND p."deletedAt" IS NULL ${productInScope('p.')}) as "productValue",
-             (SELECT COALESCE(SUM(i.stock * i."costPrice" / COALESCE(NULLIF(i."conversionFactor", 0), 1)),0)::bigint FROM "ingredient" i WHERE i.status='active' AND i."deletedAt" IS NULL ${storeCondI}) as "ingredientValue"`,
+             (SELECT COALESCE(SUM(i.stock * ${ingredientBaseCostSql('i')}),0)::bigint FROM "ingredient" i WHERE i.status='active' AND i."deletedAt" IS NULL ${storeCondI}) as "ingredientValue"`,
           { replacements, type: db.sequelize.QueryTypes.SELECT }
         ),
         // 21. Production status counts
