@@ -5972,6 +5972,7 @@ exports.getCustomerOrders = async (req, res) => {
     const offset = (Number(page) - 1) * Number(limit)
 
     const { count, rows } = await db.order.findAndCountAll({
+      distinct: true,
       where,
       attributes: [
         'id',

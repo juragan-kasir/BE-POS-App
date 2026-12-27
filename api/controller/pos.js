@@ -1252,6 +1252,7 @@ const posController = {
       const offset = (parseInt(page) - 1) * parseInt(limit)
 
       const { count, rows } = await db.stock_transfer.findAndCountAll({
+        distinct: true,
         where,
         include: [
           { model: db.stock_transfer_item, as: 'items' },

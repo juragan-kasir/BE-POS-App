@@ -169,6 +169,7 @@ const bundleController = {
       }
 
       const { count, rows } = await db.product_bundle.findAndCountAll({
+        distinct: true,
         where,
         include: [
           {
