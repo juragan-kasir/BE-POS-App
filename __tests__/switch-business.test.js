@@ -169,3 +169,17 @@ test('the switch is written to the audit log of the opened business', async () =
   const row = await db.auditLog.findOne({ where: { userId: owner.id, entity: 'auth_context' }, order: [['id', 'DESC']] })
   expect(row).toMatchObject({ tenantId: B.tenant.id, store: B.stores[0].id })
 })
+
+test('a second business made by the owner has the same kind, so it is offered in the list', async () => {
+  await A.tenant.update({ businessType: 'fnb' })
+  const res = await call(token, 'post', '/tenants', { code: `sw-new-${S}`, name: 'SW Baru' })
+  expect(res.status).toBe(201)
+  expect((await db.tenant.findByPk(res.body.data.id)).businessType).toBe('fnb')
+  expect((await businesses(token)).find((b) => b.name === 'SW Baru')).toMatchObject({ businessType: 'fnb', storeId: null })
+})
+
+test('a business without a type of its own takes the type of its outlet', async () => {
+  await A.tenant.update({ businessType: 'fnb' })
+  await B.stores[0].update({ businessType: 'fnb' })
+  expect((await businesses(token)).map((b) => b.businessType)).toEqual(['fnb', 'fnb'])
+})
