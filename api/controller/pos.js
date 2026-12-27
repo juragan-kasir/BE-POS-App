@@ -37,7 +37,7 @@ const { completedSaleSql } = require('../../utils/completedSaleSql')
 const {
   completedOrderWhere,
   refundTotals,
-  profitFigures,
+  profitByStore, profitFigures,
   marginPercent
 } = require('../service/salesFigures')
 
@@ -2421,7 +2421,7 @@ order: [['updatedAt', 'DESC']],
       const queueStoreCond = hasStoreScope
         ? ' AND ("store" @> ANY (ARRAY[:queueStores]::jsonb[]) OR "store" = ANY (ARRAY[:queueScalars]::jsonb[]))'
         : ''
-      const replacements = { startDate, endDate }
+      const replacements = { startDate, endDate, timezone }
       if (hasStoreScope) {
         replacements.storeIds = storeScope
         replacements.queueStores = storeScope.map((id) => JSON.stringify([id]))
@@ -2519,7 +2519,7 @@ order: [['updatedAt', 'DESC']],
         ),
         // 3. Daily sales trend
         db.sequelize.query(
-          `SELECT DATE(o."createdAt") as date,
+          `SELECT DATE(o."createdAt" AT TIME ZONE :timezone) as date,
              COALESCE(SUM(o."totalPrice"),0)::bigint as revenue,
              COUNT(DISTINCT o.id)::int as orders,
              COALESCE(SUM(o."totalQuantity"),0)::bigint as "itemsSold"
@@ -2528,7 +2528,7 @@ order: [['updatedAt', 'DESC']],
              AND o."deletedAt" IS NULL
              AND o."createdAt" >= :startDate AND o."createdAt" <= :endDate
              ${storeCondAlias}
-           GROUP BY DATE(o."createdAt")
+           GROUP BY DATE(o."createdAt" AT TIME ZONE :timezone)
            ORDER BY date ASC`,
           { replacements, type: db.sequelize.QueryTypes.SELECT }
         ),
@@ -2551,7 +2551,7 @@ order: [['updatedAt', 'DESC']],
         ),
         // 5. Daily incoming payment (cashflow inflow)
         db.sequelize.query(
-          `SELECT DATE(o."createdAt") as date,
+          `SELECT DATE(o."createdAt" AT TIME ZONE :timezone) as date,
              COALESCE(SUM(t.amount),0)::bigint as inflow
            FROM "transaction" t
            JOIN "order" o ON o.id = t."order"
@@ -2560,7 +2560,7 @@ order: [['updatedAt', 'DESC']],
              AND t."deletedAt" IS NULL
              AND o."createdAt" >= :startDate AND o."createdAt" <= :endDate
              ${storeCondAlias}
-           GROUP BY DATE(o."createdAt")`,
+           GROUP BY DATE(o."createdAt" AT TIME ZONE :timezone)`,
           { replacements, type: db.sequelize.QueryTypes.SELECT }
         ),
         // 6. Expense per store
@@ -2595,7 +2595,7 @@ order: [['updatedAt', 'DESC']],
         ),
         // 8. Daily expense (cashflow outflow)
         db.sequelize.query(
-          `SELECT DATE(e."date") as date,
+          `SELECT DATE(e."date" AT TIME ZONE :timezone) as date,
              COALESCE(SUM(e.amount),0)::bigint as outflow
            FROM "expense" e
            WHERE e.status = 'approved'
@@ -2603,7 +2603,7 @@ order: [['updatedAt', 'DESC']],
              AND e."isActive" IS NOT FALSE
              AND e."date" >= :startDate AND e."date" <= :endDate
              ${storeCond}
-           GROUP BY DATE(e."date")`,
+           GROUP BY DATE(e."date" AT TIME ZONE :timezone)`,
           { replacements, type: db.sequelize.QueryTypes.SELECT }
         ),
         // 9. Total expense
@@ -2908,9 +2908,10 @@ order: [['updatedAt', 'DESC']],
 
       // ---- Assemble ----
       const figureRange = { start: startDate, end: endDate, stores: storeScope }
-      const [refunds, profit] = await Promise.all([
-        refundTotals(figureRange),
-        profitFigures(figureRange)
+      const [refunds, profit, profitPerStore] = await Promise.all([
+        refundTotals({ ...figureRange, timezone }),
+        profitFigures(figureRange),
+        profitByStore(figureRange)
       ])
       const kpi = kpiRow[0] || {}
       const grossRevenue = Number(kpi.revenue || 0)
@@ -2955,7 +2956,8 @@ order: [['updatedAt', 'DESC']],
             discount: Number(sales.discount || 0),
             tax: Number(sales.tax || 0),
             expense: storeExpense,
-            net: storeRevenue - storeExpense,
+            // The same net profit as the card: sales without tax − HPP − waste − expenses.
+            net: (profitPerStore[s.id] || 0) - storeExpense,
             members: null,
             lowStock: null,
             target,

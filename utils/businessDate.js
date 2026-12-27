@@ -65,6 +65,18 @@ const getStoreLocalDate = (timezone, instant = new Date()) => {
 }
 
 /**
+ * The calendar day to store in a DATEONLY column: a plain YYYY-MM-DD is kept,
+ * an instant (or nothing = now) becomes the store's day. Handing a Date to a
+ * DATEONLY column writes the server's day, which is yesterday for a purchase
+ * paid before 07:00 WIB on a server running in UTC.
+ */
+const toStoreDateOnly = (value, timezone) => {
+  if (value && DATE_ONLY.test(String(value))) return String(value)
+  const instant = value ? new Date(value) : new Date()
+  return getStoreLocalDate(timezone, Number.isNaN(instant.getTime()) ? new Date() : instant)
+}
+
+/**
  * Signed calendar-day difference between two YYYY-MM-DD date strings:
  * dateA - dateB. Both inputs are already plain calendar dates (no time/
  * timezone component), so diffing via Date.UTC on both sides is safe —
@@ -287,6 +299,7 @@ module.exports = {
   DUE_DATE_CLASSIFICATIONS,
   isValidTimezone,
   getStoreLocalDate,
+  toStoreDateOnly,
   daysBetweenDateStrings,
   getDaysUntilDue,
   getDaysOverdue,

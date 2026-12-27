@@ -131,7 +131,37 @@ const profitFigures = async (opts) => {
   }
 }
 
+// Gross profit − waste per outlet, with the definitions of profitFigures.
+const profitByStore = async (opts) => {
+  const repl = replacementsFor(opts)
+  const storeO = storeSql('o."store"', opts)
+  const range = rangeSql('o."createdAt"', opts)
+  const rows = await select(
+    `SELECT "storeId", SUM(value)::bigint AS profit FROM (
+       SELECT o."store" AS "storeId", o."subTotal" - COALESCE(o."discountAmount", 0) AS value
+         FROM "order" o
+        WHERE ${completedSaleSql('o.')} AND o."deletedAt" IS NULL ${range}${storeO}
+       UNION ALL
+       SELECT o."store", -(${lineHppSql()})
+         FROM order_item oi JOIN "order" o ON o.id = oi."order"
+        WHERE ${completedSaleSql('o.')} AND o."deletedAt" IS NULL ${range}${storeO}
+       UNION ALL
+       SELECT rl."store", rl.hpp - rl.net
+         FROM ${refundLinesSql(storeSql('sr."store"', opts))} rl
+        WHERE TRUE ${rangeSql('rl."approvedAt"', opts)}
+       UNION ALL
+       SELECT sh."store", -sh."wasteValue"
+         FROM stock_history sh
+        WHERE sh."wasteValue" IS NOT NULL AND sh."deletedAt" IS NULL
+          ${rangeSql('sh."createdAt"', opts)}${storeSql('sh."store"', opts)}
+     ) parts
+     GROUP BY "storeId"`,
+    repl
+  )
+  return Object.fromEntries(rows.map((r) => [r.storeId, Number(r.profit || 0)]))
+}
+
 const marginPercent = (part, whole) =>
   whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0
 
-module.exports = { completedOrderWhere, refundTotals, wasteTotals, profitFigures, marginPercent, dayKey }
+module.exports = { completedOrderWhere, refundTotals, wasteTotals, profitByStore, profitFigures, marginPercent, dayKey }

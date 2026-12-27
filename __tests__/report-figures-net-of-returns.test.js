@@ -181,6 +181,8 @@ describe('report figures count partially refunded sales and subtract refunds', (
     expect(s.profitMargin).toBe(34.6)
     const row = res.body.data.storePerformance.find((p) => p.storeId === store.id)
     expect(row.revenue).toBe(144300)
+    // The ranking shows the same net profit as the card, not revenue − expense.
+    expect(row.net).toBe(45000)
     const trendTotal = res.body.data.kpiTrend.reduce((t, d) => t + d.revenue, 0)
     expect(trendTotal).toBe(144300)
   })
