@@ -764,7 +764,7 @@ const taxConfigController = {
       const skipped = []
       for (const item of taxesToCreate) {
         const existing = await db.taxConfig.findOne({
-          where: { name: item.name }
+          where: { name: item.name, store: { [Op.or]: [item.store ?? null, null] } }
         })
         if (existing) {
           skipped.push(item.name)
