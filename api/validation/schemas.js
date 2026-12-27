@@ -1623,6 +1623,33 @@ exports.payDailyWagesSchema = z.object({
     })
 })
 
+exports.payWeeklyWagesSchema = z.object({
+  store: strToNum().optional().nullable(),
+  // Payday: the week is the seven days up to and including it.
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  paymentMethod: z.enum(['cash', 'bank', 'e-wallet']).optional().default('cash'),
+  items: z
+    .array(
+      z
+        .object({
+          employeeId: z.coerce.number().int().positive(),
+          dates: z
+            .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/))
+            .min(1)
+            .max(7)
+            .refine((dates) => new Set(dates).size === dates.length, { message: 'A day may only appear once' }),
+          // What is really paid for those days together.
+          amount: z.coerce.number().int().positive().max(100000000)
+        })
+        .refine((item) => item.amount >= item.dates.length, { message: 'The amount is too small', path: ['amount'] })
+    )
+    .min(1)
+    .max(200)
+    .refine((items) => new Set(items.map((i) => i.employeeId)).size === items.length, {
+      message: 'An employee may only appear once'
+    })
+})
+
 exports.markExpensePaidSchema = z
   .object({
     paymentDate: z.string().optional().nullable(),
