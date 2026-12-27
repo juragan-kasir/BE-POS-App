@@ -101,7 +101,12 @@ const publicLocationValues = (values) => {
 }
 
 const resolveStoreLifecycleContext = (req) =>
-  resolveAuthorizationContext(db, { userId: req.user?.id })
+  resolveAuthorizationContext(db, {
+    userId: req.user?.id,
+    // The business selected in this session ("Ganti usaha").
+    activeTenantId: req.authSession?.activeTenantId,
+    authenticatedAt: req.authSession?.createdAt
+  })
 
 const assertApprovedTenant = async (tenantId) => {
   if (tenantId == null) {

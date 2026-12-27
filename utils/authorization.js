@@ -3,6 +3,7 @@ const userContext = require('./userContext')
 const { SESSION_COOKIE } = require('./sessionCookie')
 const { allowedOrigins, isDevLocalhost } = require('../api/utils/corsOptions')
 const { isDemoExpired, demoExpiredBody } = require('./demoExpiry')
+const { workingStoreFor } = require('./ownedBusinesses')
 const { disabledModuleOf, moduleDisabledBody } = require('./moduleGate')
 
 // ---------------------------------------------------------------------------
@@ -70,6 +71,17 @@ const csrfOriginRejected = (req, source) =>
   source === 'cookie' &&
   !SAFE_METHODS.has(String(req.method || 'GET').toUpperCase()) &&
   !isAllowedOrigin(req.headers?.origin)
+
+const STALE_TENANT = Object.freeze({
+  message: 'Context tenant is no longer authorized',
+  code: 'STALE_TENANT_CONTEXT',
+  reason: 'foreign-or-inactive-tenant'
+})
+// The only requests a session stuck in a closed business may still make: open
+// another business, or log out.
+const LEAVE_TENANT_PATHS = new Set(['/auth/context/tenant', '/auth/logout'])
+const leavesTenant = (req) =>
+  req.method === 'POST' && LEAVE_TENANT_PATHS.has(`${req.baseUrl || ''}${req.path || ''}`.replace(/\/+$/, ''))
 
 const SESSION_INVALID = { message: 'Session revoked or expired', code: 'SESSION_INVALID' }
 
@@ -188,7 +200,7 @@ const deny = (status, body) => ({ ok: false, status, body })
 // signature → sessionId → session+account (one query) → session live and
 // owned → account eligible (disabledAt/deletedAt only; presence `status` is
 // not authority) → hydrate. A lookup failure is a 500 denial, never success.
-const authenticateCredential = async (token) => {
+const authenticateCredential = async (token, { allowStaleTenant = false } = {}) => {
   if (!token) {
     return deny(401, { message: 'User Belum Login' })
   }
@@ -248,6 +260,16 @@ const authenticateCredential = async (token) => {
     return deny(403, { message: 'Akses Ditolak - Anda tidak memiliki izin' })
   }
 
+  // "Ganti usaha": the outlet this session works from. A selected business
+  // that may no longer be opened authorizes nothing, except leaving it.
+  let working
+  try {
+    working = await workingStoreFor(require('../db/models'), account, session)
+  } catch {
+    return deny(500, { message: 'Internal Server Error' })
+  }
+  if (working.stale && !allowStaleTenant) return deny(403, STALE_TENANT)
+
   return {
     ok: true,
     session,
@@ -257,7 +279,7 @@ const authenticateCredential = async (token) => {
       fullName: account.fullName,
       roleType: account.roleType,
       roleId: account.roleId,
-      store: account.store,
+      store: working.stale ? account.store : working.store,
       status: account.status,
       disabledAt: account.disabledAt,
       deletedAt: account.deletedAt,
@@ -275,7 +297,7 @@ const authorization = async (req, res, next) => {
       code: 'CSRF_ORIGIN_REJECTED'
     })
   }
-  const result = await authenticateCredential(token)
+  const result = await authenticateCredential(token, { allowStaleTenant: leavesTenant(req) })
   if (!result.ok) {
     return res.status(result.status).json(result.body)
   }
