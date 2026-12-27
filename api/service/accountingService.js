@@ -33,6 +33,13 @@ const DEFAULT_ACCOUNTS = [
     description: 'Pajak masukan atas pembelian'
   },
   {
+    code: '1290',
+    name: 'Inter-Branch Account',
+    type: 'asset',
+    normalBalance: 'debit',
+    description: 'Barang antar cabang: nol setelah kiriman diterima'
+  },
+  {
     code: '1300',
     name: 'Fixed Assets',
     type: 'asset',
@@ -1416,7 +1423,38 @@ async function postConsignmentJournal({ store, consignmentId, name, paid, lost, 
   })
 }
 
+// Goods sent between two outlets of one business. Each outlet keeps its own
+// books, so the value leaves the sender's Inventory and enters the receiver's
+// through the inter-branch account: across all outlets it nets to zero, and
+// what remains there is on the road. No profit, no cash.
+//   out: Dr Inter-Branch, Cr Inventory (sender)
+//   in: Dr Inventory, Cr Inter-Branch (receiver) — cancel: the same, at the sender
+async function postStockTransferJournal({ store, transferId, transferNumber, direction, amount, date, createdBy, transaction }) {
+  const total = toNumber(amount)
+  if (total <= 0) return null
+  const inventoryAcc = await findOrCreateAccount(store, '1200')
+  const branchAcc = await findOrCreateAccount(store, '1290')
+  if (!inventoryAcc || !branchAcc) return null
+  const [debitAcc, creditAcc] = direction === 'out' ? [branchAcc, inventoryAcc] : [inventoryAcc, branchAcc]
+  const label = { out: 'Kirim', in: 'Terima', cancel: 'Batal kirim' }[direction]
+  const description = `${label} stok antar toko ${transferNumber}`
+  return createJournalEntry({
+    store,
+    date,
+    description,
+    sourceType: `stock_transfer_${direction}`,
+    referenceId: transferId,
+    lines: [
+      { account: debitAcc.id, debit: total, credit: 0, description },
+      { account: creditAcc.id, debit: 0, credit: total, description }
+    ],
+    createdBy,
+    transaction
+  })
+}
+
 module.exports = {
+  postStockTransferJournal,
   postConsignmentJournal,
   DEFAULT_ACCOUNTS,
   ensureDefaultAccounts,

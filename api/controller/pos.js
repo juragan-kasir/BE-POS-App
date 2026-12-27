@@ -45,6 +45,11 @@ const {
   receiveIngredients,
   returnIngredients
 } = require('../service/ingredientTransferService')
+const {
+  enqueueTransferSent,
+  enqueueTransferEnded,
+  postTransferJournal
+} = require('../service/transferJournalService')
 
 const DASHBOARD_FILTERS = { daily: 'today', weekly: 'weekly', monthly: 'monthly' }
 const { mergeMethodRows, CANONICAL_METHOD_ORDER } = require('../service/canonicalPayment')
@@ -630,6 +635,7 @@ const posController = {
       }
 
       let result = null
+      let journalJob = null
       try {
         result = await withDeadlockRetry(() =>
           db.sequelize.transaction(async (t) => {
@@ -789,6 +795,11 @@ const posController = {
           userId: req.user?.id || null,
           transaction: t
         })
+        journalJob = await enqueueTransferSent({
+          transfer,
+          userId: req.user?.id || null,
+          transaction: t
+        })
 
         await redactAndAudit(req, {
           action: AUDIT_ACTIONS.CREATE,
@@ -827,6 +838,7 @@ const posController = {
         throw error
       }
 
+      await postTransferJournal(journalJob)
       return res.status(201).json({
         success: true,
         message: 'Stock transfer created',
@@ -875,6 +887,7 @@ const posController = {
       }
 
       let transfer = null
+      let journalJob = null
 
       await withDeadlockRetry(() =>
         db.sequelize.transaction(async (t) => {
@@ -1013,6 +1026,12 @@ const posController = {
         })
 
         await transfer.update({ status: 'received' }, { transaction: t })
+        journalJob = await enqueueTransferEnded({
+          transfer,
+          direction: 'in',
+          userId: req.user?.id || null,
+          transaction: t
+        })
 
         await redactAndAudit(req, {
           action: AUDIT_ACTIONS.UPDATE,
@@ -1026,6 +1045,7 @@ const posController = {
         })
       )
 
+      await postTransferJournal(journalJob)
       return res.status(200).json({
         success: true,
         message: 'Stock transfer received',
@@ -1057,6 +1077,7 @@ const posController = {
       }
 
       let transfer = null
+      let journalJob = null
 
       await withDeadlockRetry(() =>
         db.sequelize.transaction(async (t) => {
@@ -1155,6 +1176,12 @@ const posController = {
         })
 
         await transfer.update({ status: 'cancelled' }, { transaction: t })
+        journalJob = await enqueueTransferEnded({
+          transfer,
+          direction: 'cancel',
+          userId: req.user?.id || null,
+          transaction: t
+        })
 
         await redactAndAudit(req, {
           action: AUDIT_ACTIONS.UPDATE,
@@ -1168,6 +1195,7 @@ const posController = {
         })
       )
 
+      await postTransferJournal(journalJob)
       return res.status(200).json({
         success: true,
         message: 'Stock transfer cancelled',
