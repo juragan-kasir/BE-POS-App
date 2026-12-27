@@ -3,6 +3,8 @@ const { tenantStoreWhere } = require('../../utils/tenantScope')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { assertIntegerRupiah } = require('../../utils/moneyGuard')
+const { toStoreDateOnly } = require('../../utils/businessDate')
+const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 
 const accountsReceivableController = {
   async list(req, res) {
@@ -196,7 +198,7 @@ const accountsReceivableController = {
         customerId: customerId || null,
         customerName: customerName || order.customerName || null,
         invoiceNo,
-        invoiceDate: today.toISOString().split('T')[0],
+        invoiceDate: toStoreDateOnly(today, await resolveStoreTimezone(store)),
         dueDate: dueDate || null,
         creditTerm: creditTerm || null,
         totalAmount: totalAmountNum,
@@ -297,7 +299,7 @@ const accountsReceivableController = {
           {
             arId: ar.id,
             amount: amountNum,
-            paymentDate: paymentDate || new Date(),
+            paymentDate: toStoreDateOnly(paymentDate, await resolveStoreTimezone(ar.store, { transaction: t })),
             paymentMethod: paymentMethod || 'cash',
             reference: reference || null,
             notes: notes || null,

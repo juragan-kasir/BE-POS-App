@@ -3,10 +3,12 @@ const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { scalarStoreScope, tenantStoreWhere } = require('../../utils/tenantScope')
 const { assertIntegerRupiah } = require('../../utils/moneyGuard')
+const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const {
   getDaysUntilDue,
   getDaysOverdue,
-  classifyDueDate
+  classifyDueDate,
+  toStoreDateOnly
 } = require('../../utils/businessDate')
 const {
   enqueueAccountingJob,
@@ -274,7 +276,7 @@ const purchasePaymentController = {
             purchaseOrder,
             supplier: effectiveSupplier,
             amount: parseInt(amount),
-            paymentDate: paymentDate || new Date(),
+            paymentDate: toStoreDateOnly(paymentDate, await resolveStoreTimezone(po.store || store, { transaction: t })),
             paymentMethod: paymentMethod || 'cash',
             reference: reference || null,
             notes: notes || null,
