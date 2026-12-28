@@ -168,11 +168,14 @@ const resolveGrantableRole = async (req, roleId, currentRoleId = null) => {
   return { role }
 }
 
-// What a cashier needs to sell; owners can widen it in Role Management.
+// What a cashier needs to sell, plus their own shift and overtime requests;
+// owners can change it in Role Management.
 const CASHIER_MENU = [
   { menu: '/home', view: true, add: true },
   { menu: '/dashboard-user', view: true },
-  { menu: '/cash-register/current', view: true, add: true }
+  { menu: '/cash-register/current', view: true, add: true },
+  { menu: '/my-shift', view: true },
+  { menu: '/my-overtime', view: true }
 ]
 
 // The vertical apps have no Role Management, so they send only the account

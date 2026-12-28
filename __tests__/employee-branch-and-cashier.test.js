@@ -110,7 +110,7 @@ describe('userType "kasir" or "admin" without a roleId', () => {
     expect(rb.roleId).toBe(ra.roleId)
     const role = await db.role.findByPk(ra.roleId)
     expect([role.roleType, role.store]).toEqual(['kasir', branch.id])
-    expect(role.accessMenu.map((m) => m.menu)).toEqual(expect.arrayContaining(['/home', '/cash-register/current']))
+    expect(role.accessMenu.map((m) => m.menu)).toEqual(expect.arrayContaining(['/home', '/cash-register/current', '/my-shift', '/my-overtime']))
   })
 
   test('changing the type changes the role; re-saving the same type keeps a custom role', async () => {
