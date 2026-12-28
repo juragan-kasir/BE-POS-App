@@ -18,6 +18,11 @@ const receiptController = {
             model: db.location,
             as: 'storeData',
             attributes: ['id', 'name', 'address', 'phoneNumber']
+          },
+          {
+            model: db.transaction,
+            as: 'transactions',
+            attributes: ['id', 'amount', 'cashReceived', 'changeGiven']
           }
         ]
       })
@@ -37,6 +42,16 @@ const receiptController = {
         storeId: req.storeId ?? req.user?.store ?? store
       })
 
+      // What the customer handed over lives on the payment rows, not on the
+      // order. Only money in counts: refunds are negative rows. A split bill
+      // may mix cash (tender recorded) and non-cash (amount only).
+      const payments = (order.transactions || []).filter((row) => Number(row.amount) > 0)
+      const changeAmount = payments.reduce((sum, row) => sum + Number(row.changeGiven || 0), 0)
+      const cashAmount = payments.reduce(
+        (sum, row) => sum + Number(row.cashReceived ?? row.amount),
+        0
+      )
+
       const receipt = {
         storeName: order.storeData?.name || 'Toko',
         storeAddress: order.storeData?.address || '',
@@ -44,9 +59,9 @@ const receiptController = {
         orderNumber: order.orderNumber || `INV-${order.id}`,
         cashier: order.cashierName || '-',
         customer: order.customerName || 'Umum',
-        date: order.createdAt
-          ? new Date(order.createdAt).toLocaleString('id-ID')
-          : '',
+        // ISO on purpose: the app formats it in the outlet's own time. A string
+        // from toLocaleString() is server time (UTC on Vercel) and unparsable.
+        date: order.createdAt ? new Date(order.createdAt).toISOString() : '',
         items: (order.items || []).map((item) => ({
           name: item.productName || '-',
           qty: item.quantity || 0,
@@ -59,8 +74,8 @@ const receiptController = {
         serviceCharge: order.serviceChargeAmount || 0,
         total: order.totalPrice || order.finalAmount || 0,
         paymentMethod: order.paymentMethodName || order.paymentMethod || order.typePayment || 'Tunai',
-        cashAmount: order.cashAmount || order.total || 0,
-        changeAmount: order.changeAmount || 0,
+        cashAmount,
+        changeAmount,
         footer: 'Terima kasih atas kunjungan Anda'
       }
 
