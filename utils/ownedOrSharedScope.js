@@ -8,7 +8,7 @@
 // `store = null` are the shared defaults that existed before the data was
 // scoped: every outlet can read them, only a global caller can change them.
 const { Op } = require('sequelize')
-const { callerStoreIds, storeIdsCondition } = require('./tenantScope')
+const { callerStoreIds, storeIdsCondition, storesTenantIds } = require('./tenantScope')
 
 // WHERE for the rows a caller may read: its own outlets' rows plus the
 // shared ones. A global caller reads every row.
@@ -20,6 +20,27 @@ async function visibleWhere(req, where = {}, column = 'store') {
     [Op.and]: [
       ...(where[Op.and] || []),
       { [Op.or]: [{ [column]: null }, { [column]: storeIdsCondition(ids) }] }
+    ]
+  }
+}
+
+// visibleWhere for a table that also has `tenantId`: an outlet-less row that
+// names a tenant (salon positions apply to every outlet of the salon) belongs
+// to that tenant only. Shared = no outlet AND no tenant.
+async function visibleTenantWhere(req, where = {}) {
+  const ids = await callerStoreIds(req)
+  if (ids === null) return { ...where }
+  const tenantIds = (await storesTenantIds(ids)).filter((id) => id != null)
+  return {
+    ...where,
+    [Op.and]: [
+      ...(where[Op.and] || []),
+      {
+        [Op.or]: [
+          { store: storeIdsCondition(ids) },
+          { store: null, tenantId: { [Op.or]: [null, ...tenantIds] } }
+        ]
+      }
     ]
   }
 }
@@ -50,4 +71,4 @@ async function storeForNew(req) {
   return { store }
 }
 
-module.exports = { visibleWhere, ownedWhere, canWrite, storeForNew }
+module.exports = { visibleWhere, visibleTenantWhere, ownedWhere, canWrite, storeForNew }

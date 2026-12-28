@@ -16,6 +16,9 @@ const {
   recordImmediateAttempt
 } = require('../service/accountingOutboxService')
 
+// apDashboard groups PO lines without a supplier under this key.
+const NO_SUPPLIER = 'none'
+
 const purchasePaymentController = {
   async getById(req, res) {
     try {
@@ -482,12 +485,13 @@ const purchasePaymentController = {
         const itemsBySupplier = {}
         let totalItemsAmount = 0
         for (const item of po.items || []) {
-          const sId = item.supplier
-          if (!sId) continue
+          // A line without a supplier (e.g. an Excel import that did not
+          // recognise the name) is still owed.
+          const sId = item.supplier || NO_SUPPLIER
           if (!itemsBySupplier[sId]) {
             itemsBySupplier[sId] = {
-              supplierId: sId,
-              supplierName: item.supplierData?.name || 'Unknown',
+              supplierId: item.supplier || null,
+              supplierName: item.supplier ? item.supplierData?.name || 'Unknown' : 'Tanpa supplier',
               itemsAmount: 0
             }
           }
@@ -519,7 +523,7 @@ const purchasePaymentController = {
         }
 
         for (const detail of supplierDetails) {
-          const supId = detail.supplierId
+          const supId = detail.supplierId || NO_SUPPLIER
           const amount = detail.finalAmount
           const paid = paymentsBySupplier[supId] || 0
           const outstanding = amount - paid
@@ -529,7 +533,7 @@ const purchasePaymentController = {
 
           if (!supplierMap[supId]) {
             supplierMap[supId] = {
-              supplierId: supId,
+              supplierId: detail.supplierId,
               supplierName: detail.supplierName,
               totalPO: 0,
               totalPaid: 0,
@@ -553,7 +557,7 @@ const purchasePaymentController = {
             outstandingPOs.push({
               id: po.id,
               orderNumber: po.orderNumber,
-              supplierId: supId,
+              supplierId: detail.supplierId,
               supplierName: detail.supplierName,
               finalAmount: amount,
               totalPaid: paid,
