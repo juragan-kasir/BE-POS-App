@@ -94,4 +94,15 @@ describe('member notes are saved, updated and cleared', () => {
     const res = await editMember(memberIds[0], { notes: 'x'.repeat(5001) })
     expect(res.status).toBe(400)
   })
+
+  // Postgres LIKE is case-sensitive: typing "notes" on a phone or tablet
+  // never found "Notes ...".
+  test('the member search ignores upper and lower case', async () => {
+    const res = await request(app)
+      .get('/member/get-member')
+      .query({ store: store.id, nameMember: `nOTES ${stamp.toLowerCase()}` })
+      .set('Authorization', `Bearer ${token}`)
+    expect(res.status).toBe(200)
+    expect(res.body.data.map((m) => m.id)).toEqual([memberIds[0]])
+  })
 })
