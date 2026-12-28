@@ -41,7 +41,7 @@ router.put(
   '/cancel/:id',
   authorization,
   validateStoreAccess,
-  requireRole('super_admin', 'admin', 'user'),
+  requireRole('super_admin', 'admin', 'kasir', 'user'),
   shiftSwapController.cancelShiftSwap
 )
 
