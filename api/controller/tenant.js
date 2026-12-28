@@ -167,13 +167,23 @@ exports.getById = async (req, res) => {
   }
 }
 
-const businessTypeOfStore = async (storeId, transaction) => {
-  if (!storeId) return null
+// What an owner's next business takes over from the one they are working in:
+// its kind (without it "Ganti usaha" would not list it), and its plan and demo
+// period, so a second business never opens more, or longer, than the first.
+// The Console can change each business afterwards.
+const inheritedFromWorkingBusiness = async (storeId, transaction) => {
+  if (!storeId) return {}
   const store = await db.location.findByPk(storeId, { attributes: ['id', 'tenantId', 'businessType'], transaction })
   const tenant = store?.tenantId
-    ? await db.tenant.findByPk(store.tenantId, { attributes: ['id', 'businessType'], transaction })
+    ? await db.tenant.findByPk(store.tenantId, {
+      attributes: ['id', 'businessType', 'plan', 'moduleOverrides', 'isDemo', 'demoExpiresAt'],
+      transaction
+    })
     : null
-  return tenant?.businessType ?? store?.businessType ?? null
+  const businessType = tenant?.businessType ?? store?.businessType ?? null
+  if (!tenant) return { businessType }
+  const { plan, moduleOverrides, isDemo, demoExpiresAt } = tenant
+  return { businessType, plan, moduleOverrides, isDemo, demoExpiresAt }
 }
 
 exports.create = async (req, res) => {
@@ -198,10 +208,8 @@ exports.create = async (req, res) => {
       // owner (tenant.ownerId). A platform actor creates tenants for clients,
       // so it never becomes the owner of what it creates.
       const ownerId = req.tenantAdministration?.all === true ? null : req.user.id
-      // An owner's next business is of the kind they are working in; without a
-      // type it would be missing from "Ganti usaha".
-      const businessType = ownerId == null ? null : await businessTypeOfStore(req.user.store, t)
-      const row = await db.tenant.create({ code, name, status: 'active', ownerId, businessType }, { transaction: t })
+      const inherited = ownerId == null ? {} : await inheritedFromWorkingBusiness(req.user.store, t)
+      const row = await db.tenant.create({ ...inherited, code, name, status: 'active', ownerId }, { transaction: t })
       await audit(req, { action: 'create', row, before: null, after: snapshot(row), transaction: t })
       // A client's own super admin owns what it creates: without the
       // membership the new tenant would be invisible to it.

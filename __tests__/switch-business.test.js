@@ -220,3 +220,35 @@ test('an older business without type and outlet counts as the same kind as the h
   await join(owner, empty)
   expect((await businesses(token)).find((b) => b.id === empty.tenant.id).businessType).toBe('fnb')
 })
+
+describe('a second business takes over the plan and demo period', () => {
+  const create = async (suffix) => {
+    const res = await call(token, 'post', '/tenants', { code: `sw-${suffix}-${S}`, name: `SW ${suffix}` })
+    expect(res.status).toBe(201)
+    return db.tenant.findByPk(res.body.data.id)
+  }
+
+  test('of the business the owner is working in, not of the home one', async () => {
+    const demoExpiresAt = new Date(Date.now() + 5 * 86400000)
+    await A.tenant.update({ businessType: 'fnb', plan: 'full' })
+    await B.tenant.update({
+      businessType: 'fnb', plan: 'small', moduleOverrides: { promo: false }, isDemo: true, demoExpiresAt
+    })
+    expect((await open(token, B)).status).toBe(200)
+
+    const made = await create('demo')
+    expect(made).toMatchObject({ plan: 'small', moduleOverrides: { promo: false }, isDemo: true })
+    expect(made.demoExpiresAt.getTime()).toBe(demoExpiresAt.getTime())
+  })
+
+  test('a normal business without a plan keeps every module and is no demo', async () => {
+    await A.tenant.update({ businessType: 'fnb' })
+    expect(await create('biasa')).toMatchObject({ plan: null, moduleOverrides: null, isDemo: false, demoExpiresAt: null })
+  })
+
+  test('the request cannot name another plan or end the demo', async () => {
+    await A.tenant.update({ businessType: 'fnb', plan: 'small', isDemo: true })
+    const res = await call(token, 'post', '/tenants', { code: `sw-akal-${S}`, name: 'SW akal', plan: 'full', isDemo: false })
+    expect(await db.tenant.findByPk(res.body.data.id)).toMatchObject({ plan: 'small', isDemo: true })
+  })
+})
