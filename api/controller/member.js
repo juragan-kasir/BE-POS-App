@@ -351,7 +351,7 @@ exports.addNewMember = async (req, res) => {
       name: body.nameMember,
       phoneNumber,
       email: body.email || null,
-      dateOfBirth: body.birthDate,
+      dateOfBirth: body.birthDate || null,
       gender: body.gender,
       address: body.address,
       notes: body.notes || null,
@@ -506,7 +506,7 @@ exports.editMember = async (req, res) => {
     // value is a no-op and is not rewritten).
     if (phoneInput.kind === 'phone') updateData.phoneNumber = phoneInput.value
     if (email !== undefined) updateData.email = email || null
-    if (birthDate !== undefined) updateData.dateOfBirth = birthDate
+    if (birthDate !== undefined) updateData.dateOfBirth = birthDate || null
     if (gender !== undefined) updateData.gender = gender
     if (address !== undefined) updateData.address = address
     if (notes !== undefined) updateData.notes = notes || null

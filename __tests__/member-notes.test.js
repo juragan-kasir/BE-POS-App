@@ -75,6 +75,17 @@ describe('member notes are saved, updated and cleared', () => {
     expect(await storedNotes(res.body.data.id)).toBe('Jangan pakai pewangi')
   })
 
+  test('a member without a birth date is saved, not refused with a 500', async () => {
+    const res = await addMember({ nameMember: `Tanpa Tanggal ${stamp}`, phoneNumber: `0815${suffix}`, birthDate: '' })
+    expect(res.status).toBe(201)
+    const id = res.body.data.id
+    expect((await db.member.findByPk(id, { raw: true })).dateOfBirth).toBeNull()
+
+    expect((await editMember(id, { birthDate: '1990-05-01' })).status).toBe(200)
+    expect((await editMember(id, { birthDate: '' })).status).toBe(200)
+    expect((await db.member.findByPk(id, { raw: true })).dateOfBirth).toBeNull()
+  })
+
   test('edit updates the note, leaves it when omitted, and clears it with ""', async () => {
     const id = memberIds[0]
     const updated = await editMember(id, { notes: 'Setrika lipat' })

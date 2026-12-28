@@ -16,7 +16,8 @@ router.get(
   '/get-overtime',
   authorization,
   validateStoreAccess,
-  requireRole('super_admin', 'admin', 'user'),
+  // Every staff role; the controller limits non-managers to their own requests.
+  requireRole('super_admin', 'admin', 'kasir', 'user'),
   overtimeController.getOvertimes
 )
 
@@ -41,7 +42,7 @@ router.put(
   '/cancel/:id',
   authorization,
   validateStoreAccess,
-  requireRole('super_admin', 'admin', 'user'),
+  requireRole('super_admin', 'admin', 'kasir', 'user'),
   overtimeController.cancelOvertime
 )
 

@@ -122,7 +122,8 @@ const getWhere = async (req) => {
   }
 
   const { status, mine, from, to } = req.query
-  if (mine) where.employee_id = req.user.id
+  const isManager = ['super_admin', 'admin'].includes(req.user?.roleType)
+  if (mine || !isManager) where.employee_id = req.user.id
   if (status && ['pending', 'approved', 'rejected', 'cancelled'].includes(status)) {
     where.status = status
   }
