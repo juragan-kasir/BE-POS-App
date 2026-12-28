@@ -17,7 +17,7 @@ const positionInclude = [
 // Wave 4: a position may only be filed under a department its caller can see
 // (own outlets' or shared, see department.js), never another tenant's.
 const {
-  visibleWhere: visibleMasterWhere,
+  visibleTenantWhere: visibleMasterWhere,
   canWrite,
   storeForNew
 } = require('../../utils/ownedOrSharedScope')
