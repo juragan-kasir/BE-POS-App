@@ -191,6 +191,20 @@ describe('F21-07 — payment interaction is unaffected by the status fix', () =>
   })
 })
 
+describe('a PO line without a supplier is still a payable', () => {
+  const dashboard = async () =>
+    (await request(app).get('/purchase-payment/ap-dashboard').set('Authorization', `Bearer ${tokenA}`)).body.data
+
+  test('it counts in the totals as "Tanpa supplier"', async () => {
+    const before = await dashboard()
+    const po = await makePO({ id: null }, 'ordered', 10000)
+    const owed = await dashboard()
+    expect(owed.summary.totalOutstanding - before.summary.totalOutstanding).toBe(10000)
+    expect(owed.suppliers.find((s) => s.supplierId === null)).toMatchObject({ supplierName: 'Tanpa supplier', outstanding: 10000, poCount: 1 })
+    expect(owed.outstandingPOs.find((o) => o.id === po.id)).toMatchObject({ supplierId: null, supplierName: 'Tanpa supplier', outstanding: 10000 })
+  })
+})
+
 describe('F21-07 — supplier and store isolation preserved', () => {
   test('supplier isolation: Supplier B\'s orders never appear in Supplier A\'s balance', async () => {
     await makePO(supplierB, 'ordered', 999000)

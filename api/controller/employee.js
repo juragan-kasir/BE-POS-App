@@ -56,11 +56,45 @@ const asStoreConfined = (req) =>
     ? { user: { ...req.user, roleType: 'admin' }, body: req.body, query: req.query }
     : req
 
+const tenantStoreIdsOf = async (storeId) => {
+  const home = await Location.findByPk(storeId, { attributes: ['id', 'tenantId'] })
+  if (home?.tenantId == null) return [storeId]
+  const rows = await Location.findAll({ where: { tenantId: home.tenantId }, attributes: ['id'] })
+  return rows.map((row) => Number(row.id))
+}
+
+// The outlets whose staff the caller reads and edits: every outlet of the
+// business for its recorded owner (ACTIVE owner membership, never the role
+// claim alone), otherwise only the caller's own outlet.
+const staffStoreIdsOf = async (req) => {
+  const ownStore = ownStoreOf(req)
+  if (ownStore == null) return []
+  const home = await Location.findByPk(ownStore, { attributes: ['id', 'tenantId'] })
+  if (home?.tenantId == null) return [ownStore]
+  const membership = await db.tenantMembership.findOne({
+    where: {
+      userId: req.user.id,
+      tenantId: home.tenantId,
+      role: ['owner', 'tenant_admin'],
+      status: 'ACTIVE'
+    },
+    attributes: ['id']
+  })
+  return membership ? tenantStoreIdsOf(ownStore) : [ownStore]
+}
+
+const employeeScope = async (req, where) => {
+  if (req.user?.roleType !== 'super_admin' || isGlobalSuperAdmin(req)) {
+    return scalarStoreScope(asStoreConfined(req), where)
+  }
+  return { ...where, store: await staffStoreIdsOf(req) }
+}
+
 // The destination store of an employee write comes from here, never straight
 // from body.store. It runs in the controller, after multer and validate(), so
 // it also covers multipart and `data`-wrapped bodies: the route-level
 // validateStoreAccess runs before both and never sees their store.
-const employeeWriteStore = async (req) => {
+const employeeWriteStore = async (req, currentStore = null) => {
   if (isGlobalSuperAdmin(req)) return authorizedWriteStore(req)
   const ownStore = ownStoreOf(req)
   if (ownStore == null) return { ok: false }
@@ -73,14 +107,7 @@ const employeeWriteStore = async (req) => {
     ? req.storeIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)
     : []
   if (scope.length === 0) {
-    const home = await Location.findByPk(ownStore, { attributes: ['id', 'tenantId'] })
-    if (home?.tenantId != null) {
-      const rows = await Location.findAll({
-        where: { tenantId: home.tenantId },
-        attributes: ['id']
-      })
-      scope = rows.map((r) => Number(r.id))
-    }
+    scope = await tenantStoreIdsOf(ownStore)
   }
   if (scope.length === 0) scope = [ownStore]
   if (!scope.includes(ownStore)) scope.push(ownStore)
@@ -94,7 +121,8 @@ const employeeWriteStore = async (req) => {
           ? req.body.location
           : req.query?.store
   if (raw === undefined || raw === null || raw === '' || raw === 'all') {
-    return { ok: true, storeId: ownStore }
+    // An edit that names no outlet leaves the employee where they are.
+    return { ok: true, storeId: currentStore ?? ownStore }
   }
   const requested = normalizeStoreIds(raw)
   if (requested.length === 0 || requested.some((id) => !scope.includes(id))) {
@@ -138,6 +166,45 @@ const resolveGrantableRole = async (req, roleId, currentRoleId = null) => {
     }
   }
   return { role }
+}
+
+// What a cashier needs to sell; owners can widen it in Role Management.
+const CASHIER_MENU = [
+  { menu: '/home', view: true, add: true },
+  { menu: '/dashboard-user', view: true },
+  { menu: '/cash-register/current', view: true, add: true }
+]
+
+// The vertical apps have no Role Management, so they send only the account
+// type. "admin" maps to the built-in outlet admin role; "kasir" to the
+// outlet's cashier role, created on first use (no global one exists). Without
+// this the account silently became roleType "user" and could not work a till.
+const roleForType = async (req, userType, storeId) => {
+  if (userType === 'admin' || userType === 'user') {
+    const builtIn = await db.role.findOne({
+      where: { roleType: userType, store: null, status: 'active' },
+      order: [['id', 'ASC']]
+    })
+    // Without a seeded built-in role the account still gets the type.
+    return builtIn || { id: null, roleType: userType }
+  }
+  if (userType !== 'kasir' || storeId == null) return null
+  const existing = await db.role.findOne({
+    where: { roleType: 'kasir', store: storeId, status: 'active' },
+    order: [['id', 'ASC']]
+  })
+  if (existing) return existing
+  const taken = await db.role.findOne({ where: { name: 'Kasir', store: storeId } })
+  const role = await db.role.create({
+    name: taken ? 'Kasir (bawaan)' : 'Kasir',
+    roleType: 'kasir',
+    store: storeId,
+    status: 'active',
+    accessMenu: CASHIER_MENU,
+    createdBy: req.user?.id ?? null
+  })
+  createAudit(req, 'create', 'role', role.id, `Created role: ${role.id}`)
+  return role
 }
 
 exports.addEmployee = async (req, res) => {
@@ -189,7 +256,9 @@ exports.addEmployee = async (req, res) => {
       }
       role = grant.role
     } else {
-      role = await db.role.findOne({ where: { roleType: 'user' } })
+      role =
+        (await roleForType(req, body?.userType, destination.storeId)) ||
+        (await db.role.findOne({ where: { roleType: 'user' } }))
     }
 
     const userName = body?.userName || null
@@ -293,7 +362,8 @@ exports.addEmployee = async (req, res) => {
       fullName: body?.fullName || draftSuffix || '',
       userName: userName || draftSuffix || '',
       password: password || draftPassword || '',
-      email: body?.email || (isDraft ? `${draftSuffix}@placeholder.local` : ''),
+      // NULL, not '': the column is unique, so '' fits only one account.
+      email: body?.email || (isDraft ? `${draftSuffix}@placeholder.local` : null),
       address: body?.address || '',
       gender: body?.gender || '',
       phoneNumber: body?.phoneNumber || '',
@@ -436,8 +506,8 @@ exports.getAllEmployee = async (req, res) => {
     // P1: list confinement. Global super_admin keeps unrestricted behavior
     // (explicit location honored as a filter). Confined actors (admin +
     // store-bound super_admin, plus any other non-global role reaching this
-    // route) are scoped to their own store; location can only select the own
-    // store, never expand beyond it. validateStoreAccess does not inspect
+    // route) default to their own store; location can select another outlet of
+    // the same tenant for its owner only (staffStoreIdsOf), never beyond it. validateStoreAccess does not inspect
     // query.location, so the check lives here before any employee query.
     if (isGlobalSuperAdmin(req)) {
       if (location) {
@@ -451,10 +521,13 @@ exports.getAllEmployee = async (req, res) => {
       const normalized = normalizeLocationFilter(location)
       if (normalized.absent) {
         whereCondition.store = ownStore
-      } else if (!normalized.ok || normalized.storeId !== ownStore) {
-        return res.status(403).json({ success: false, message: LIST_DENIED })
       } else {
-        whereCondition.store = ownStore
+        const allowed =
+          req.user?.roleType === 'super_admin' ? await staffStoreIdsOf(req) : [ownStore]
+        if (!normalized.ok || !allowed.includes(normalized.storeId)) {
+          return res.status(403).json({ success: false, message: LIST_DENIED })
+        }
+        whereCondition.store = normalized.storeId
       }
     }
 
@@ -527,7 +600,7 @@ exports.getEmployeeById = async (req, res) => {
     // super_admin is evaluated with the single-store rule so it cannot read
     // another store's employee; misses stay indistinguishable (404).
     const employee = await User.findOne({
-      where: scalarStoreScope(asStoreConfined(req), { id }),
+      where: await employeeScope(req, { id }),
       attributes: employeeReadAttributes(req),
       include: [
         { model: Location, as: 'storeData', attributes: ['id', 'name'] },
@@ -568,7 +641,7 @@ exports.getEmployeeByEmployeeID = async (req, res) => {
     // lookup; without it any actor could pull another store's PII by
     // guessing a globally-unique employeeID.
     const employee = await User.findOne({
-      where: scalarStoreScope(asStoreConfined(req), { employeeID }),
+      where: await employeeScope(req, { employeeID }),
       attributes: employeeReadAttributes(req),
       include: [
         { model: Location, as: 'storeData', attributes: ['id', 'name'] },
@@ -612,7 +685,7 @@ exports.updateEmployee = async (req, res) => {
     // Store A admin to edit another store's staff record (id taken from
     // req.body, not the URL, but the same bug either way).
     const employee = await User.findOne({
-      where: scalarStoreScope(asStoreConfined(req), { id: employeeId })
+      where: await employeeScope(req, { id: employeeId })
     })
 
     if (!employee || employee.userType !== 'user') {
@@ -631,7 +704,7 @@ exports.updateEmployee = async (req, res) => {
       })
     }
 
-    const destination = await employeeWriteStore(req)
+    const destination = await employeeWriteStore(req, employee.store)
     if (!destination.ok) {
       return res.status(403).json({ success: false, message: STORE_DENIED })
     }
@@ -660,6 +733,8 @@ exports.updateEmployee = async (req, res) => {
           .json({ success: false, message: grant.message })
       }
       grantedRole = grant.role
+    } else if (body?.userType && body.userType !== employee.roleType) {
+      grantedRole = await roleForType(req, body.userType, targetStore)
     }
 
     if (body?.userName && body.userName !== employee.userName) {
@@ -779,7 +854,7 @@ exports.updateEmployee = async (req, res) => {
       image: imageUrl,
       fullName: body?.fullName ?? employee.fullName,
       userName: body?.userName ?? employee.userName,
-      email: body?.email ?? employee.email,
+      email: body?.email === undefined ? employee.email : body.email || null,
       address: body?.address ?? employee.address,
       gender: body?.gender ?? employee.gender,
       phoneNumber: body?.phoneNumber ?? employee.phoneNumber,
@@ -802,7 +877,7 @@ exports.updateEmployee = async (req, res) => {
       accessMenu: body?.accessMenu
         ? parseAccessMenu(body.accessMenu)
         : employee.accessMenu,
-      roleId: body?.roleId ?? employee.roleId,
+      roleId: grantedRole ? grantedRole.id : employee.roleId,
       contractDuration: body?.contractDuration ?? employee.contractDuration,
       endDate: dateOrNull(body?.endDate, employee.endDate),
       monthlySalary: body?.monthlySalary ?? employee.monthlySalary,
@@ -893,7 +968,7 @@ exports.deleteEmployee = async (req, res) => {
     // that cannot read a target can never delete it. Side-effects stay
     // after the scoped lookup (fail-closed ordering preserved).
     const employee = await User.findOne({
-      where: scalarStoreScope(asStoreConfined(req), { id })
+      where: await employeeScope(req, { id })
     })
 
     if (!employee || employee.userType !== 'user') {
@@ -927,7 +1002,7 @@ exports.deleteEmployee = async (req, res) => {
     // revive one — revoked rows stay revoked).
     const destroyedCount = await db.sequelize.transaction(async (t) => {
       const count = await User.destroy({
-        where: scalarStoreScope(asStoreConfined(req), { id }),
+        where: await employeeScope(req, { id }),
         transaction: t
       })
       if (count > 0) {

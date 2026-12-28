@@ -141,6 +141,27 @@ describe('positions are per tenant', () => {
     }
   })
 
+  test("a position without an outlet but with a tenant (salon) is that tenant's only", async () => {
+    const make = async (tenantId) => {
+      const p = await db.position.create({ name: uniq('STYLIST'), status: 'active', store: null, tenantId })
+      ids.positions.push(p.id)
+      return p
+    }
+    const own = await make(ids.tenants[0])
+    const foreign = await make(ids.tenants[1])
+    for (const token of [tokenAdminA, tokenOwnerA]) {
+      const table = await as(token, 'get', '/position/get-position-all?limit=1000')
+      const seen = table.body.data.map((p) => p.id)
+      expect(seen).toContain(own.id)
+      expect(seen).not.toContain(foreign.id)
+      const active = await as(token, 'get', '/position/get-position')
+      expect(active.body.data.map((p) => p.id)).not.toContain(foreign.id)
+      expect((await as(token, 'get', `/position/get-position/${foreign.id}`)).status).toBe(404)
+    }
+    const all = await as(tokenGlobal, 'get', '/position/get-position-all?limit=1000')
+    expect(all.body.data.map((p) => p.id)).toEqual(expect.arrayContaining([own.id, foreign.id]))
+  })
+
   test("another tenant's position is a 404 for detail, edit and delete, and stays unchanged", async () => {
     const foreign = await pos(storeB.id)
     for (const token of [tokenAdminA, tokenOwnerA]) {
