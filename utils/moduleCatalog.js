@@ -162,6 +162,7 @@ const CATALOG = {
       menu('/dashboard', 'Dashboard'),
       menu('/cashier', 'Kasir'),
       menu('/customers', 'Pelanggan'),
+      menu('/employees', 'Akun Kasir'),
       menu('/catalog', 'Katalog'),
       menu('/reports', 'Laporan'),
       menu('/settings', 'Pengaturan'),
