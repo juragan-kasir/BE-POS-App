@@ -617,9 +617,16 @@ const cancelInTransaction = async ({ bakery, row, user, reason, actor, idempoten
   await row.update({ processStatus: 'CANCELLED', cancelActor, modifiedBy: user.id }, { transaction: t })
 }
 
-exports.updateStatus = bakeryRoute({ perm: 'bakery.order.manage', store: true }, async ({ bakery, store, user, body, params }) => {
+// The kitchen (staff: production.read without order.manage) marks its own
+// steps; confirming, cancelling and handing over stay with the cashier.
+const KITCHEN_STATUSES = ['IN_PRODUCTION', 'READY']
+
+exports.updateStatus = bakeryRoute({ perm: ['bakery.order.manage', 'bakery.production.read'], store: true }, async ({ bakery, store, user, body, params }) => {
   const { store: _store, ...raw } = body
   const input = UpdateStatusInput.parse(raw)
+  if (!bakery.permissions.includes('bakery.order.manage') && !KITCHEN_STATUSES.includes(input.status)) {
+    throw new BakeryError('FORBIDDEN', 'Dapur hanya bisa menandai Diproduksi dan Siap', 403)
+  }
   const id = await db.sequelize.transaction(async (t) => {
     const row = await loadOrder(bakery, store, params.id, t, true)
     if (await appliedWithKey(row, input.idempotencyKey, t)) return row.id

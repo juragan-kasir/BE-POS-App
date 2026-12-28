@@ -391,4 +391,26 @@ describe('pre-orders', () => {
     const own = await call('otherOwner', 'get', `/bakery/orders/${f.order.id}?store=${stores.other.id}`)
     expect(own.status).toBe(404)
   })
+
+  test('the kitchen marks production and ready only; confirming, cancelling and money stay with the cashier', async () => {
+    const order = (await call('kasir', 'post', `/bakery/orders${qa()}`, orderBody({ scheduledAt: at('10:00', addDays(DAY, 20)) }))).body
+    const path = `/bakery/orders/${order.id}/status${qa()}`
+    const crew = (body) => call('crew', 'patch', path, { idempotencyKey: key(), ...body })
+    const confirm = await crew({ status: 'CONFIRMED' })
+    expect(confirm.status).toBe(403)
+    expect(confirm.body.code).toBe('FORBIDDEN')
+    expect((await call('kasir', 'patch', path, { status: 'CONFIRMED', idempotencyKey: key() })).status).toBe(200)
+    // The status machine still applies to the kitchen.
+    expect((await crew({ status: 'READY' })).status).toBe(409)
+    for (const status of ['IN_PRODUCTION', 'READY']) {
+      const res = await crew({ status })
+      expect(res.status).toBe(200)
+      expect(res.body.processStatus).toBe(status)
+    }
+    expect((await crew({ status: 'CANCELLED', reason: 'Gosong' })).status).toBe(403)
+    expect((await call('crew', 'post', `/bakery/orders/${order.id}/cancel${qa()}`, { reason: 'Gosong', idempotencyKey: key() })).status).toBe(403)
+    expect((await call('crew', 'post', `/bakery/orders/${order.id}/payments${qa()}`, { amount: 1000, method: 'cash', idempotencyKey: key() })).status).toBe(403)
+    const history = await db.bakery_status_history.findAll({ where: { bakeryOrderId: Number(order.id), toStatus: 'READY' } })
+    expect(history.map((h) => Number(h.createdBy))).toEqual([users.crew.id])
+  })
 })
