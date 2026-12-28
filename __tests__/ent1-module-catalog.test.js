@@ -152,6 +152,13 @@ describe('GET /platform/modules', () => {
     })
   })
 
+  test('salon has cashier accounts as a core menu, also without the hr module', async () => {
+    const res = await as('get', '/platform/modules?businessType=salon')
+    expect(res.status).toBe(200)
+    expect(res.body.core).toContainEqual({ href: '/employees', label: 'Akun Kasir' })
+    expect(res.body.modules.find((m) => m.key === 'hr').plans).not.toContain('small')
+  })
+
   test.each(['', '?businessType=apotek', '?businessType=constructor'])('unknown vertical %p → 400', async (query) => {
     const res = await as('get', `/platform/modules${query}`)
     expect(res.status).toBe(400)
