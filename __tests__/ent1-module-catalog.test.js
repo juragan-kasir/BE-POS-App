@@ -152,6 +152,12 @@ describe('GET /platform/modules', () => {
     })
   })
 
+  test('retail records expenses on every plan', async () => {
+    const res = await as('get', '/platform/modules?businessType=retail')
+    expect(res.status).toBe(200)
+    expect(res.body.core).toContainEqual({ href: '/expenses', label: 'Pengeluaran' })
+  })
+
   test('salon has cashier accounts as a core menu, also without the hr module', async () => {
     const res = await as('get', '/platform/modules?businessType=salon')
     expect(res.status).toBe(200)

@@ -146,6 +146,7 @@ const CATALOG = {
       menu('/transactions', 'Transaksi'),
       menu('/shift', 'Shift'),
       menu('/products', 'Produk'),
+      menu('/expenses', 'Pengeluaran'),
       menu('/reports', 'Laporan'),
       menu('/employees', 'Karyawan'),
       menu('/tax', 'Pajak'),
