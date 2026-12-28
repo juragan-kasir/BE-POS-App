@@ -430,11 +430,28 @@ describe('shift, checkout and refund', () => {
     expect(again.status).toBe(409)
   })
 
-  test('close = blind count against modal + tunai + deposit tunai − refund tunai', async () => {
-    const res = await call('kasir', 'post', `/salon/shift/close${qa()}`, { countedCash: 119000 })
+  test('cash paid out of the drawer lowers it; a transfer or a deleted expense does not', async () => {
+    const cat = await db.expense_category.create({ name: `Listrik ${stamp}`, store: stores.a.id, status: 'active' })
+    const today = localDate(Date.now(), TZ)
+    const spend = (who, amount, paymentMethod) =>
+      call(who, 'post', `/expense/add${qa()}`, { store: stores.a.id, categoryId: cat.id, amount, description: 'Listrik', date: today, paymentMethod, status: 'approved' })
+    const cash = await spend('admin', 7000, 'cash')
+    expect(cash.status).toBeLessThan(300)
+    expect((await spend('admin', 40000, 'bank')).status).toBeLessThan(300)
+    // A kasir's expense waits for approval, so it has not left the drawer yet.
+    expect((await spend('kasir', 3000, 'cash')).status).toBeLessThan(300)
+    const wrong = await spend('admin', 9000, 'cash')
+    const read = async () => (await call('kasir', 'get', `/salon/shift/current${qa()}`)).body.shift.cashExpenses
+    expect(await read()).toBe(16000)
+    expect((await call('admin', 'delete', `/expense/delete/${wrong.body.data.id}${qa()}`)).status).toBe(200)
+    expect(await read()).toBe(7000)
+  })
+
+  test('close = blind count against modal + tunai + deposit tunai − refund tunai − pengeluaran tunai', async () => {
+    const res = await call('kasir', 'post', `/salon/shift/close${qa()}`, { countedCash: 112000 })
     expect(res.status).toBe(200)
-    // 100000 + 52500 + 20000 − 52500
-    expect(res.body).toMatchObject({ status: 'closed', expectedCash: 120000, countedCash: 119000, variance: -1000, refunds: 52500 })
+    // 100000 + 52500 + 20000 − 52500 − 7000
+    expect(res.body).toMatchObject({ status: 'closed', expectedCash: 113000, countedCash: 112000, variance: -1000, refunds: 52500, cashExpenses: 7000 })
     const list = await call('admin', 'get', `/salon/shifts${qa()}`)
     expect(list.status).toBe(200)
     expect(list.body.data[0]).toMatchObject({ id: f.shiftId, status: 'closed' })

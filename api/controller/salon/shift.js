@@ -5,6 +5,7 @@ const { salonRoute, withStatus } = require('./http')
 const { SalonError } = require('../../service/salonContext')
 const { OpenShiftInput, CloseShiftInput } = require('../../validation/salonSchemas')
 const { expectedCash } = require('../../service/salonMoney')
+const { cashExpensesByRegister } = require('../../service/drawerExpense')
 const { toIso } = require('../../service/salonTime')
 
 // Salon shift (SALON-BA BR-SLN-009, BR-SLN-016) = the POS cash register of the
@@ -35,7 +36,7 @@ const requireOpenRegister = async (store, transaction, message = 'Buka shift kas
 }
 
 const statsFor = async (registerIds, transaction) => {
-  const empty = () => ({ cashSales: 0, nonCashSales: 0, refunds: 0, depositCash: 0, orderCount: 0 })
+  const empty = () => ({ cashSales: 0, nonCashSales: 0, refunds: 0, depositCash: 0, cashExpenses: 0, orderCount: 0 })
   const out = new Map(registerIds.map((id) => [id, empty()]))
   if (!registerIds.length) return out
   const opts = { replacements: { ids: registerIds, deposit: `${DEPOSIT_KEY_PREFIX}%` }, type: db.sequelize.QueryTypes.SELECT, transaction }
@@ -64,6 +65,8 @@ const statsFor = async (registerIds, transaction) => {
       GROUP BY o."cashRegisterId"`,
     opts
   )
+  const expenses = await cashExpensesByRegister(registerIds, transaction)
+  for (const [id, total] of expenses) out.get(id).cashExpenses = total
   for (const r of money) Object.assign(out.get(Number(r.id)), { cashSales: Number(r.cashSales), nonCashSales: Number(r.nonCashSales), refunds: Number(r.refunds) })
   for (const r of deposits) out.get(Number(r.id)).depositCash = Number(r.depositCash)
   for (const r of orders) out.get(Number(r.id)).orderCount = r.orderCount
@@ -98,6 +101,7 @@ const serializeShifts = async (registers, transaction) => {
       nonCashSales: s.nonCashSales,
       refunds: s.refunds,
       depositCash: s.depositCash,
+      cashExpenses: s.cashExpenses,
       orderCount: s.orderCount,
       status: open ? 'open' : 'closed'
     }
@@ -160,6 +164,7 @@ exports.closeShift = salonRoute({ perm: 'shift.manage', store: true }, async ({ 
         variance: countedCash - expected,
         cashSalesReceived: s.cashSales + s.depositCash - s.refunds,
         cashRefundsTotal: s.refunds,
+        totalExpenses: s.cashExpenses,
         modifiedBy: user.id
       },
       { transaction: t }
