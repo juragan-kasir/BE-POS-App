@@ -67,7 +67,10 @@ afterAll(async () => {
   await db.accounting_outbox.destroy({ where: { store: store.id }, force: true })
   await db.journal_entry_line.destroy({ where: {}, force: true })
   await db.journal_entry.destroy({ where: { store: store.id }, force: true })
-  await db.purchase_order_item.destroy({ where: {}, force: true })
+  // Only this file's rows: another suite in the same shard database may still
+  // have receipts pointing at its own PO items.
+  const ownOrders = await db.purchase_order.findAll({ where: { store: store.id }, attributes: ['id'], paranoid: false })
+  await db.purchase_order_item.destroy({ where: { purchaseOrder: ownOrders.map((po) => po.id) }, force: true })
   await db.purchase_order.destroy({ where: { store: store.id }, force: true })
   await db.product_store_stock.destroy({ where: { product: product.id }, force: true })
   await db.product.destroy({ where: { id: product.id }, force: true })
