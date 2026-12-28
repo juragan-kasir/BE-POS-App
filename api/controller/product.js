@@ -492,7 +492,7 @@ exports.getAllProduct = async (req, res) => {
 
     if (nameProduct) {
       filters.nameProduct = {
-        [Op.like]: `${nameProduct}%`
+        [Op.iLike]: `${nameProduct}%`
       }
     }
 

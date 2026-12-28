@@ -105,7 +105,7 @@ exports.getAllMember = async (req, res) => {
 
     if (nameMember) {
       filters.name = {
-        [Op.like]: `%${nameMember}%`
+        [Op.iLike]: `%${nameMember}%`
       }
     }
 
