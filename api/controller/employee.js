@@ -180,13 +180,13 @@ const CASHIER_MENU = [
 // outlet's cashier role, created on first use (no global one exists). Without
 // this the account silently became roleType "user" and could not work a till.
 const roleForType = async (req, userType, storeId) => {
-  if (userType === 'admin') {
+  if (userType === 'admin' || userType === 'user') {
     const builtIn = await db.role.findOne({
-      where: { roleType: 'admin', store: null, status: 'active' },
+      where: { roleType: userType, store: null, status: 'active' },
       order: [['id', 'ASC']]
     })
-    // Without a seeded built-in role the account is still an admin.
-    return builtIn || { id: null, roleType: 'admin' }
+    // Without a seeded built-in role the account still gets the type.
+    return builtIn || { id: null, roleType: userType }
   }
   if (userType !== 'kasir' || storeId == null) return null
   const existing = await db.role.findOne({
