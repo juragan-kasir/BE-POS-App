@@ -107,6 +107,14 @@ describe('drawer movements are booked', () => {
     expect(await journalOf(res.body.data.id)).toEqual({ 1000: -25000, 4900: 25000 })
   })
 
+  test('a correction cannot be reversed itself', async () => {
+    const mv = await move({ type: 'cash_out', reasonCode: 'owner_draw', amount: 7000 })
+    const undo = await post(`/cash-register/movement/${mv.id}/reverse`)
+    const again = await post(`/cash-register/movement/${undo.body.data.id}/reverse`)
+    expect(again.status).toBe(409)
+    expect((await db.cashMovement.findByPk(undo.body.data.id)).status).toBe('active')
+  })
+
   test('reversing a movement that was never booked books nothing', async () => {
     const old = await db.cashMovement.create({
       store: store.id, cashRegisterId: registerId, type: 'cash_out', reasonCode: 'owner_draw', amount: 5000, status: 'active'

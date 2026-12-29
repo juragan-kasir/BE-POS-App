@@ -63,6 +63,28 @@ router.delete(
 )
 
 router.get(
+  '/opening-balance',
+  authorization,
+  requireRole('super_admin', 'admin'),
+  validateStoreAccess,
+  accountingController.getOpeningBalance
+)
+router.post(
+  '/opening-balance',
+  authorization,
+  requireRole('super_admin', 'admin'),
+  validateStoreAccess,
+  accountingController.createOpeningBalance
+)
+router.delete(
+  '/opening-balance',
+  authorization,
+  requireRole('super_admin', 'admin'),
+  validateStoreAccess,
+  accountingController.cancelOpeningBalance
+)
+
+router.get(
   '/overview',
   authorization,
   requireRole('super_admin', 'admin'),
