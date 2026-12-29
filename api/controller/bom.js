@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { isBadReference, badReference } = require('../../utils/badReference')
 const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { recipeCosting, recipeCostLines, recipeYield, refreshProductCosting } = require('../service/itemCostService')
@@ -386,6 +387,7 @@ const bomController = {
         .status(201)
         .json({ success: true, message: 'BOM created', data: result, recipeModeAdopted: created.recipeModeAdopted })
     } catch (error) {
+      if (isBadReference(error)) return badReference(res)
       if (error instanceof BomAuthoringError) {
         return res.status(error.statusCode).json({ success: false, message: error.message })
       }

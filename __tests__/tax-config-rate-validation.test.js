@@ -29,9 +29,9 @@ describe('tax-config rate finiteness (T1)', () => {
     ).toThrow()
   })
 
-  test('finite integers, decimals, and numeric strings remain accepted', () => {
+  test('whole percents and numeric strings remain accepted; 10.5 is refused (the column is an integer and stored 11)', () => {
     expect(createTaxConfigSchema.parse({ name: 'x', rate: 11 }).rate).toBe(11)
-    expect(createTaxConfigSchema.parse({ name: 'x', rate: 10.5 }).rate).toBe(10.5)
+    expect(() => createTaxConfigSchema.parse({ name: 'x', rate: 10.5 })).toThrow()
     expect(createTaxConfigSchema.parse({ name: 'x', rate: '11' }).rate).toBe(11)
     expect(updateTaxConfigSchema.parse({ name: 'x', rate: 0 }).rate).toBe(0)
   })
