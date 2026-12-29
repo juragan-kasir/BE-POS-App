@@ -1736,6 +1736,14 @@ const cashRegisterController = {
             throw e
           }
 
+          // The drawer total leaves corrections out, the books do not: undoing
+          // one would put the two apart. Record the movement again instead.
+          if (lockedOriginal.reversalOfId) {
+            const e = new Error('A correction cannot be reversed; record the movement again')
+            e.statusCode = 409
+            throw e
+          }
+
           await lockedOriginal.update({ status: 'reversed' }, { transaction: t })
 
           const created = await db.cashMovement.create(
@@ -1745,7 +1753,7 @@ const cashRegisterController = {
               type: lockedOriginal.type === 'cash_in' ? 'cash_out' : 'cash_in',
               reasonCode: 'correction',
               amount: lockedOriginal.amount,
-              notes: notes || `Reversal of movement #${lockedOriginal.id}`,
+              notes: notes || `Pembatalan mutasi #${lockedOriginal.id}`,
               status: 'active',
               reversalOfId: lockedOriginal.id,
               createdBy: req.user?.id || null

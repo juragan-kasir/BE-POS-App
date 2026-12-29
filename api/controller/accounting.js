@@ -12,6 +12,7 @@ const {
   nextEntrySeq,
   createJournalEntry
 } = require('../service/accountingService')
+const openingBalance = require('../service/openingBalanceService')
 
 const getStore = (req) => {
   if (req.user?.roleType === 'super_admin') return req.storeId || null
@@ -139,7 +140,70 @@ const aggregateFinancialSummary = ({ balances, accountByCode }) => {
   }
 }
 
+// Known refusals carry a status and a code; the rest is a server error.
+const answerOpeningError = (res, error) => {
+  if (error.status) {
+    const { code, message, field } = error
+    return res.status(error.status).json({ success: false, code, message, ...(field && { field }) })
+  }
+  console.error('opening balance error:', error)
+  return res.status(500).json({ success: false, message: 'Internal server error' })
+}
+
+// One outlet at a time: an owner looking at "Semua toko" has to pick one.
+const openingStore = (req) => {
+  const store = Number(getStore(req))
+  if (Number.isInteger(store) && store > 0) return store
+  throw Object.assign(new Error('Choose one outlet'), { status: 400, code: 'STORE_REQUIRED' })
+}
+
 module.exports = {
+  // BR-FIN-014
+  async getOpeningBalance(req, res) {
+    try {
+      const store = openingStore(req)
+      const { date } = req.query
+      if (date) await openingBalance.checkDate(store, date)
+      return res.status(200).json({
+        success: true,
+        data: {
+          entry: await openingBalance.activeEntry(store),
+          booked: date ? await openingBalance.bookedBefore(store, date) : null
+        }
+      })
+    } catch (error) {
+      return answerOpeningError(res, error)
+    }
+  },
+
+  async createOpeningBalance(req, res) {
+    try {
+      const store = openingStore(req)
+      const entry = await openingBalance.create({ store, body: req.body || {}, userId: req.user?.id })
+      createAudit(req, 'create', 'journal_entry', entry.id, `Recorded opening balance ${entry.entryNumber}`)
+      return res.status(201).json({ success: true, data: entry })
+    } catch (error) {
+      return answerOpeningError(res, error)
+    }
+  },
+
+  async cancelOpeningBalance(req, res) {
+    try {
+      const store = openingStore(req)
+      const { entry, reversal } = await openingBalance.cancel({ store, userId: req.user?.id })
+      createAudit(
+        req,
+        'delete',
+        'journal_entry',
+        entry.id,
+        `Cancelled opening balance ${entry.entryNumber} with ${reversal.entryNumber}`
+      )
+      return res.status(200).json({ success: true, data: { original: entry, reversal } })
+    } catch (error) {
+      return answerOpeningError(res, error)
+    }
+  },
+
   async listAccounts(req, res) {
     try {
       const storeIds = reportStoreIds(req)
