@@ -79,6 +79,12 @@ const buildBalanceMap = async ({ storeIds, dateWhere }) => {
   return { balances, accountByCode }
 }
 
+// Total of one side of the balance sheet; `net` is debit minus credit. The side
+// comes from the group, not from the account's normal balance: Owner Drawings
+// is an equity account with a debit balance and must lower equity.
+const debitSideTotal = (rows) => rows.reduce((sum, r) => sum + r.net, 0)
+const creditSideTotal = (rows) => -debitSideTotal(rows)
+
 // Aggregates financial summary from balance map and account data.
 // Returns revenue, expense, net income, and balance sheet totals.
 const aggregateFinancialSummary = ({ balances, accountByCode }) => {
@@ -92,9 +98,9 @@ const aggregateFinancialSummary = ({ balances, accountByCode }) => {
     const b = balances.get(acc.code) || { debit: 0, credit: 0 }
     const net = toNumber(b.debit - b.credit)
     if (acc.type === 'revenue') {
-      totalRevenue += Math.abs(net)
+      totalRevenue -= net
     } else if (acc.type === 'expense') {
-      totalExpense += Math.abs(net)
+      totalExpense += net
     } else if (typeGroups[acc.type]) {
       typeGroups[acc.type].push({
         code: acc.code,
@@ -112,16 +118,10 @@ const aggregateFinancialSummary = ({ balances, accountByCode }) => {
   const expense = toNumber(totalExpense)
   const netIncome = toNumber(revenue - expense)
 
-  const computeBalance = (rows) =>
-    rows.reduce((sum, r) => {
-      if (r.normalBalance === 'debit') return sum + r.net
-      return sum - r.net
-    }, 0)
-
-  const totalAssets = toNumber(computeBalance(typeGroups.asset))
-  const totalLiabilities = toNumber(computeBalance(typeGroups.liability))
+  const totalAssets = toNumber(debitSideTotal(typeGroups.asset))
+  const totalLiabilities = toNumber(creditSideTotal(typeGroups.liability))
   const totalEquity = toNumber(
-    computeBalance(typeGroups.equity) + netIncome
+    creditSideTotal(typeGroups.equity) + netIncome
   )
   const totalLiabilitiesEquity = toNumber(totalLiabilities + totalEquity)
 
@@ -679,10 +679,12 @@ module.exports = {
       let totalExpense = 0
       for (const acc of accountByCode.values()) {
         const b = balances.get(acc.code) || { debit: 0, credit: 0 }
-        const net = Math.abs(toNumber(b.debit - b.credit))
+        // Signed: an account on its unusual side (a cash surplus on 6900)
+        // lowers its group instead of adding to it.
+        const net = toNumber(b.debit - b.credit)
         if (acc.type === 'revenue') {
-          revenues.push({ code: acc.code, name: acc.name, value: net })
-          totalRevenue += net
+          revenues.push({ code: acc.code, name: acc.name, value: toNumber(0 - net) })
+          totalRevenue -= net
         } else if (acc.type === 'expense') {
           expenses.push({ code: acc.code, name: acc.name, value: net })
           totalExpense += net
@@ -749,12 +751,6 @@ module.exports = {
         }
       }
       const netIncome = toNumber(-currentNetIncome)
-      const computeBalance = (rows) =>
-        rows.reduce((sum, r) => {
-          if (r.normalBalance === 'debit') return sum + r.net
-          return sum - r.net
-        }, 0)
-
       for (const type of ['asset', 'liability', 'equity']) {
         typeGroups[type].sort((a, b) => a.code.localeCompare(b.code))
       }
@@ -766,9 +762,9 @@ module.exports = {
         isComputed: true
       })
 
-      const totalAssets = toNumber(computeBalance(typeGroups.asset))
-      const totalLiabilities = toNumber(computeBalance(typeGroups.liability))
-      const totalEquity = toNumber(computeBalance(typeGroups.equity))
+      const totalAssets = toNumber(debitSideTotal(typeGroups.asset))
+      const totalLiabilities = toNumber(creditSideTotal(typeGroups.liability))
+      const totalEquity = toNumber(creditSideTotal(typeGroups.equity))
       const totalLiabilitiesEquity = toNumber(totalLiabilities + totalEquity)
 
       return res.status(200).json({
