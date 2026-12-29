@@ -15,6 +15,36 @@ const { toStoreRangeBound } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { otherStaffActivity } = require('../service/registerOtherStaff')
 const { CASH_EXPENSE_RULE_EXCLUSIONS, notDeletedByEndSql } = require('../service/drawerExpense')
+const { cashMovementAccountCode } = require('../service/accountingService')
+const { enqueueAccountingJob, attemptJob, recordImmediateAttempt } = require('../service/accountingOutboxService')
+
+const MOVEMENT_JOURNAL = 'cash_movement_journal'
+
+// Queues the journal of a movement that counts in the drawer, inside the same
+// transaction as the movement. A movement without an account of its own
+// (petty cash, change fund) has nothing to book.
+const enqueueMovementJournal = (movement, userId, transaction) =>
+  enqueueAccountingJob({
+    jobType: MOVEMENT_JOURNAL,
+    store: movement.store,
+    referenceType: 'cash_movement',
+    referenceId: movement.id,
+    payload: { movementId: movement.id, date: new Date().toISOString(), createdBy: userId || null },
+    transaction
+  })
+
+// After the commit. The movement is already saved, so a failure here is left
+// to the outbox retry and never fails the request.
+const postMovementJournal = async (job) => {
+  if (!job) return
+  try {
+    const result = await attemptJob(job)
+    await recordImmediateAttempt(job, result)
+    if (!result.ok) console.error('Cash movement journal deferred to retry queue:', result.error)
+  } catch (error) {
+    console.error('Cash movement journal deferred to retry queue:', error.message)
+  }
+}
 
 // P1 (DR-PAY-ATTR-06): payment-breakdown bucketing speaks canonical
 // methods. Historical rows whose tender cannot be mapped are summed into
@@ -1454,6 +1484,7 @@ const cashRegisterController = {
       }
 
       let movement
+      let journalJob = null
       try {
         movement = await withDeadlockRetry(() =>
           db.sequelize.transaction(async (t) => {
@@ -1514,6 +1545,11 @@ const cashRegisterController = {
               transaction: t
             })
 
+            journalJob =
+              status === 'active' && cashMovementAccountCode(created)
+                ? await enqueueMovementJournal(created, req.user?.id, t)
+                : null
+
             return created
           })
         )
@@ -1548,6 +1584,8 @@ const cashRegisterController = {
         throw error
       }
 
+      await postMovementJournal(journalJob)
+
       return res.status(201).json({
         success: true,
         message: 'Cash movement recorded',
@@ -1568,6 +1606,7 @@ const cashRegisterController = {
       const { id } = req.params
       const { decision } = req.body
 
+      let journalJob = null
       const movement = await withDeadlockRetry(() =>
         db.sequelize.transaction(async (t) => {
           const mv = await db.cashMovement.findOne({
@@ -1627,9 +1666,16 @@ const cashRegisterController = {
             transaction: t
           })
 
+          journalJob =
+            newStatus === 'active' && cashMovementAccountCode(lockedMv)
+              ? await enqueueMovementJournal(lockedMv, req.user?.id, t)
+              : null
+
           return lockedMv
         })
       )
+
+      await postMovementJournal(journalJob)
 
       return res.status(200).json({
         success: true,
@@ -1651,6 +1697,7 @@ const cashRegisterController = {
       const { id } = req.params
       const { notes } = req.body
 
+      let journalJob = null
       const reversal = await withDeadlockRetry(() =>
         db.sequelize.transaction(async (t) => {
           const original = await db.cashMovement.findOne({
@@ -1712,9 +1759,21 @@ const cashRegisterController = {
             transaction: t
           })
 
+          // Only undo what was booked: movements from before these journals
+          // existed, and drawer money of an expense or consignment (booked by
+          // their own journals), have no job of this type.
+          const booked = await db.accounting_outbox.findOne({
+            where: { jobType: MOVEMENT_JOURNAL, referenceId: lockedOriginal.id },
+            attributes: ['id'],
+            transaction: t
+          })
+          journalJob = booked ? await enqueueMovementJournal(created, req.user?.id, t) : null
+
           return created
         })
       )
+
+      await postMovementJournal(journalJob)
 
       return res.status(201).json({
         success: true,

@@ -91,6 +91,13 @@ const DEFAULT_ACCOUNTS = [
     description: 'Laba ditahan'
   },
   {
+    code: '3200',
+    name: 'Owner Drawings',
+    type: 'equity',
+    normalBalance: 'debit',
+    description: 'Prive (uang usaha yang diambil pemilik)'
+  },
+  {
     code: '4000',
     name: 'Sales Revenue',
     type: 'revenue',
@@ -103,6 +110,13 @@ const DEFAULT_ACCOUNTS = [
     type: 'revenue',
     normalBalance: 'credit',
     description: 'Pendapatan service charge'
+  },
+  {
+    code: '4900',
+    name: 'Other Income',
+    type: 'revenue',
+    normalBalance: 'credit',
+    description: 'Pendapatan lain di luar penjualan'
   },
   {
     code: '5000',
@@ -131,6 +145,13 @@ const DEFAULT_ACCOUNTS = [
     type: 'expense',
     normalBalance: 'debit',
     description: 'Beban gaji'
+  },
+  {
+    code: '6900',
+    name: 'Cash Over/Short',
+    type: 'expense',
+    normalBalance: 'debit',
+    description: 'Selisih kas laci'
   }
 ]
 
@@ -1464,7 +1485,55 @@ async function postStockTransferJournal({ store, transferId, transferNumber, dir
   })
 }
 
+// DR-36: the account on the other side of 1000 Cash for each drawer movement.
+// float_topup is "Tambah Modal" in every app. petty_cash and change_fund are
+// absent on purpose: that money leaves the drawer but stays the business's own
+// cash (1000), and what it is spent on is recorded as an expense.
+const CASH_MOVEMENT_ACCOUNTS = {
+  float_topup: { cash_in: '3000', cash_out: '3000' },
+  owner_draw: { cash_in: '3200', cash_out: '3200' },
+  bank_drop: { cash_in: '1400', cash_out: '1400' },
+  correction: { cash_in: '6900', cash_out: '6900' },
+  other: { cash_in: '4900', cash_out: '6000' }
+}
+
+const cashMovementAccountCode = ({ type, reasonCode }) =>
+  CASH_MOVEMENT_ACCOUNTS[reasonCode]?.[type] || null
+
+// Journal of one drawer movement. A reversal books the opposite of the
+// movement it cancels, on that movement's own account.
+async function postCashMovementJournal({ movementId, date, createdBy }) {
+  const movement = await db.cashMovement.findByPk(movementId)
+  if (!movement) throw new Error(`Cash movement ${movementId} not found`)
+  const booked = movement.reversalOfId
+    ? await db.cashMovement.findByPk(movement.reversalOfId)
+    : movement
+  const code = booked && cashMovementAccountCode(booked)
+  if (!code) return null
+
+  const { store } = movement
+  const cash = await findOrCreateAccount(store, '1000', {}, createdBy)
+  const other = await findOrCreateAccount(store, code, {}, createdBy)
+  const cashIn = movement.type === 'cash_in'
+  const amount = toNumber(movement.amount)
+  const description = `Cash movement #${movement.id}${movement.notes ? `: ${movement.notes}` : ''}`
+  return createJournalEntry({
+    store,
+    date: date || movement.createdAt,
+    description,
+    sourceType: 'cash_movement',
+    referenceId: movement.id,
+    lines: [
+      { account: cash.id, debit: cashIn ? amount : 0, credit: cashIn ? 0 : amount, description },
+      { account: other.id, debit: cashIn ? 0 : amount, credit: cashIn ? amount : 0, description }
+    ],
+    createdBy
+  })
+}
+
 module.exports = {
+  cashMovementAccountCode,
+  postCashMovementJournal,
   postStockTransferJournal,
   postConsignmentJournal,
   DEFAULT_ACCOUNTS,
