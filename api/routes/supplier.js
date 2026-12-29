@@ -6,6 +6,7 @@ const router = express.Router()
 router.use(menuWriteGate('supplier.js'))
 const multer = require('multer')
 const supplierController = require('../controller/supplier')
+const oneSaveAtATime = require('../../utils/oneSaveAtATime')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
@@ -74,6 +75,7 @@ router.post(
   validateStoreAccess,
   requireRole('super_admin', 'admin'),
   validate(createSupplierSchema),
+  oneSaveAtATime('supplier', (b) => b.name && `${JSON.stringify(b.store ?? '')}:${b.name}`, { holdMs: 5000 }),
   supplierController.create
 )
 router.post(

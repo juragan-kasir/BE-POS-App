@@ -5,6 +5,7 @@ const router = express.Router()
 // Role Management checkboxes guard the writes (api/menuRouteMap.js)
 router.use(menuWriteGate('product.js'))
 const productController = require('../controller/product')
+const oneSaveAtATime = require('../../utils/oneSaveAtATime')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
@@ -134,6 +135,7 @@ router.post(
   requireRole('super_admin', 'admin'),
   upload,
   validate(createProductSchema),
+  oneSaveAtATime('product', (b) => b.nameProduct),
   productController.postAddProduct
 )
 router.put(

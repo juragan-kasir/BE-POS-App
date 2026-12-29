@@ -6,6 +6,7 @@ const router = express.Router()
 router.use(menuWriteGate('ingredient.js'))
 const multer = require('multer')
 const ingredientController = require('../controller/ingredient')
+const oneSaveAtATime = require('../../utils/oneSaveAtATime')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
@@ -55,6 +56,7 @@ router.post(
   validateStoreAccess,
   requireRole('super_admin', 'admin'),
   validate(createIngredientSchema),
+  oneSaveAtATime('ingredient', (b) => b.name && `${b.store ?? ''}:${b.name}`, { holdMs: 5000 }),
   ingredientController.create
 )
 router.put(
