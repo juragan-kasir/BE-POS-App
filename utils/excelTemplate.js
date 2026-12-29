@@ -117,8 +117,8 @@ const downloadProductTemplate = async ({
   }
 
   const maxRows = Math.max(existingProducts.length + 2, 12)
+  // "No." is the product id the importer updates by, so a new row has none.
   for (let row = 2; row <= maxRows; row++) {
-    worksheet.getCell(`A${row}`).value = row - 1
     applyDataValidation(row)
   }
 
@@ -232,7 +232,8 @@ const parseProductTemplate = async (buffer) => {
   worksheet.eachRow((row, rowNumber) => {
     if (rowNumber >= startRow) {
       const rowData = row.values
-      if (rowData[1] || rowData[2]) {
+      // A row holding only its number is an unused template row.
+      if (rowData.some((value, col) => col > 1 && value != null && value !== '')) {
         const storeVal =
           storeColIdx >= 0 && rowData[storeColIdx + 1]
             ? String(rowData[storeColIdx + 1]).trim()
