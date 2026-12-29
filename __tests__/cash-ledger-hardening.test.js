@@ -783,13 +783,14 @@ describe('Accounting — expectedCash / cashSalesReceived / expense attribution'
     current = await request(app)
       .get('/cash-register/current')
       .set('Authorization', `Bearer ${adminToken}`)
-    // The original cash_in becomes 'reversed' (excluded, contributes 0 —
-    // not -50000). The reversal itself is a fresh, real 'active' cash_out
-    // of the same amount, which DOES count. Net: 100000 opening - 50000
-    // (the reversal's own cash_out) = 50000 — reversal is an explicit
-    // opposite correction, not a no-op that restores the pre-original
-    // baseline. This is the approved F2 design, not a bug.
-    expect(current.body.data.expectedCash).toBe(50000)
+    // Back to where the drawer was before the movement: the original is out of
+    // the totals and its opposite row is history, not a second withdrawal.
+    expect(current.body.data.expectedCash).toBe(100000)
+
+    const z = await request(app)
+      .get(`/cash-register/z-report/${registerId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+    expect(z.body.data.summary).toMatchObject({ expectedCash: 100000, activeCashIn: 0, activeCashOut: 0 })
 
     await closeRegister(adminToken, registerId)
   })

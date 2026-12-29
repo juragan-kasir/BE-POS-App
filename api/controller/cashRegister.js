@@ -19,6 +19,10 @@ const { cashMovementAccountCode } = require('../service/accountingService')
 const { enqueueAccountingJob, attemptJob, recordImmediateAttempt } = require('../service/accountingOutboxService')
 
 const MOVEMENT_JOURNAL = 'cash_movement_journal'
+// Reversing marks the original 'reversed' (so it leaves the totals) and writes
+// an opposite row for the history and the books. Counting that row as well
+// would take the money out of the drawer twice.
+const COUNTED_MOVEMENT = '"reversalOfId" IS NULL'
 
 // Queues the journal of a movement that counts in the drawer, inside the same
 // transaction as the movement. A movement without an account of its own
@@ -270,7 +274,7 @@ async function computeCashLedgerSummary({
         COALESCE(SUM(CASE WHEN type = 'cash_in'  AND status = 'active' THEN amount ELSE 0 END), 0) as "activeCashIn",
         COALESCE(SUM(CASE WHEN type = 'cash_out' AND status = 'active' THEN amount ELSE 0 END), 0) as "activeCashOut"
        FROM cash_movement
-      WHERE "cashRegisterId" = :registerId`,
+      WHERE "cashRegisterId" = :registerId AND ${COUNTED_MOVEMENT}`,
     queryOpts
   )
 
@@ -818,12 +822,12 @@ async function buildRegisterReconciliation({ registerId, store, openedAt, endAt,
   const [moveInRows, moveOutRows, movePendingRows] = await Promise.all([
     db.sequelize.query(
       `SELECT COALESCE(SUM(amount), 0) as total, COUNT(*)::int as count FROM cash_movement
-        WHERE "cashRegisterId" = :registerId AND type = 'cash_in' AND status = 'active'`,
+        WHERE "cashRegisterId" = :registerId AND type = 'cash_in' AND status = 'active' AND ${COUNTED_MOVEMENT}`,
       { replacements: { registerId }, ...queryOpts }
     ).then((r) => r[0]),
     db.sequelize.query(
       `SELECT COALESCE(SUM(amount), 0) as total, COUNT(*)::int as count FROM cash_movement
-        WHERE "cashRegisterId" = :registerId AND type = 'cash_out' AND status = 'active'`,
+        WHERE "cashRegisterId" = :registerId AND type = 'cash_out' AND status = 'active' AND ${COUNTED_MOVEMENT}`,
       { replacements: { registerId }, ...queryOpts }
     ).then((r) => r[0]),
     db.sequelize.query(
