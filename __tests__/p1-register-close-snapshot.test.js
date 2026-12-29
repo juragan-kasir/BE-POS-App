@@ -261,7 +261,7 @@ describe('SNAPSHOT — close persists the frozen contract', () => {
     expect(closed.body.data.summary.variance).toBe(10000)
   })
 
-  test('SNAPSHOT-08: reversed cash movement is excluded (compensating leg counted once)', async () => {
+  test('SNAPSHOT-08: a reversed cash movement leaves the drawer as it was', async () => {
     const openedId = await rotateRegister(16)
     const registerId = openedId
     const created = await createMovement(registerId, { type: 'cash_out', reasonCode: 'bank_drop', amount: 100000 })
@@ -271,14 +271,14 @@ describe('SNAPSHOT — close persists the frozen contract', () => {
       .set(auth(adminToken))
       .send({})
     expect([200, 201]).toContain(reversed.status)
-    const closed = await closeRegister(registerId, 100000)
+    const closed = await closeRegister(registerId, 0)
     expect(closed.status).toBe(200)
     const row = await db.cashRegister.findByPk(registerId)
-    // The original cash_out leg is 'reversed' (excluded); its compensating
-    // cash_in leg is real drawer money: 0 + 0 + 100000 - 0 - 0.
+    // Opened with 0 and the deposit was undone: nothing left and nothing came
+    // in. The opposite row is history only.
     expect(Number(row.activeCashOut)).toBe(0)
-    expect(Number(row.activeCashIn)).toBe(100000)
-    expect(Number(row.expectedCash)).toBe(100000)
+    expect(Number(row.activeCashIn)).toBe(0)
+    expect(Number(row.expectedCash)).toBe(0)
   })
 
   test('SNAPSHOT-09: payment breakdown uses canonical methods', async () => {
