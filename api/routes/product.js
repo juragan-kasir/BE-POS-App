@@ -74,6 +74,30 @@ router.post(
   productController.importProduct
 )
 
+// Simple goods sheet for one outlet (?store=), previewed with ?dryRun=1.
+const simpleSheet = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } }).single('file')
+const uploadSimpleSheet = (req, res, next) =>
+  simpleSheet(req, res, (error) =>
+    error
+      ? res.status(400).json({ success: false, code: 'IMPORT_FILE_INVALID', message: 'File maksimal 5 MB.' })
+      : next()
+  )
+router.get(
+  '/simple-import/template',
+  authorization,
+  validateStoreAccess,
+  requireRole('super_admin', 'admin'),
+  productController.downloadSimpleTemplate
+)
+router.post(
+  '/simple-import',
+  authorization,
+  validateStoreAccess,
+  requireRole('super_admin', 'admin'),
+  uploadSimpleSheet,
+  productController.importSimpleProducts
+)
+
 // Product CRUD
 // Read products - All authenticated users
 router.get(

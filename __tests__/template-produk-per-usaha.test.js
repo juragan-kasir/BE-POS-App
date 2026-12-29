@@ -79,6 +79,12 @@ const sheetOf = async (path) => {
   return { buffer: res.body, ws: wb.worksheets[0], wb }
 }
 const everything = (ws) => JSON.stringify(ws.model)
+// First row below the products already listed.
+const emptyRow = (ws) => {
+  let n = 2
+  while (ws.getRow(n).getCell(2).value) n += 1
+  return ws.getRow(n)
+}
 const importBuffer = (buffer) =>
   request(app)
     .post(`/product/import?store=${A.store.id}`)
@@ -132,7 +138,7 @@ describe('product Excel template and download stay inside the business', () => {
   test('a product typed into an empty template row is added as a new product', async () => {
     const { ws, wb } = await sheetOf(`/product/template?store=${A.store.id}`)
     const name = uniq('baru')
-    const row = ws.getRow(3) // row 2 = the existing product
+    const row = emptyRow(ws)
     expect(row.getCell(1).value).toBeNull()
     row.getCell(2).value = name
     row.getCell(6).value = A.category.name
@@ -148,14 +154,23 @@ describe('product Excel template and download stay inside the business', () => {
     expect(Number(created.price)).toBe(5000)
   })
 
+  test('products are listed in a fixed order, also after one was edited', async () => {
+    await db.product.update({ price: 1500 }, { where: { id: A.product.id } }) // moves the row on disk
+    const { ws } = await sheetOf(`/product/template?store=${A.store.id}`)
+    const listed = [2, 3].map((n) => Number(ws.getRow(n).getCell(1).value))
+    expect(listed[0]).toBe(A.product.id)
+    expect(listed[1]).toBeGreaterThan(listed[0])
+  })
+
   test("an old sheet whose running number is a neighbour's product id adds a new product", async () => {
     const { ws, wb } = await sheetOf(`/product/template?store=${A.store.id}`)
     const name = uniq('nomorlama')
-    ws.getRow(3).getCell(1).value = B.product.id
-    ws.getRow(3).getCell(2).value = name
-    ws.getRow(3).getCell(6).value = A.category.name
-    ws.getRow(3).getCell(9).value = A.store.name
-    ws.getRow(4).getCell(1).value = 3 // numbered but otherwise empty: skipped
+    const row = emptyRow(ws)
+    row.getCell(1).value = B.product.id
+    row.getCell(2).value = name
+    row.getCell(6).value = A.category.name
+    row.getCell(9).value = A.store.name
+    ws.getRow(row.number + 1).getCell(1).value = 3 // numbered but otherwise empty: skipped
     const res = await importBuffer(await wb.xlsx.writeBuffer())
     expect(res.body.message).toMatch(/Berhasil/)
     expect(res.body.data.created.map((p) => p.nameProduct)).toEqual([name])
