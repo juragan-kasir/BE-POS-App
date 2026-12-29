@@ -47,6 +47,7 @@ const { assertSellableProductAssignment } = require('../validation/schemas')
 // display use one rule).
 const { getEffectivePriceMap, normalizePriceTiers } = require('../../utils/outletPricing')
 const { normalizeServiceConfig, validateServiceConfig } = require('../service/laundryPricing')
+const simpleImport = require('../service/simpleProductImport')
 
 const normalizeStores = (stores) => {
   if (!Array.isArray(stores)) return []
@@ -2310,6 +2311,76 @@ exports.importProduct = async (req, res) => {
       message: 'Gagal mengimport produk',
       error: err.message
     })
+  }
+}
+
+// Simple goods sheet (V1 F-7): one outlet, few columns, preview first.
+exports.downloadSimpleTemplate = async (req, res) => {
+  try {
+    const buffer = await simpleImport.buildTemplate()
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    res.setHeader('Content-Disposition', 'attachment; filename=contoh-impor-barang.xlsx')
+    return res.send(buffer)
+  } catch (error) {
+    console.error('Error building simple product template:', error)
+    return res.status(500).json({ success: false, message: 'Gagal mengunduh contoh file' })
+  }
+}
+
+// ?dryRun=1 answers the plan without writing. Any faulty row refuses the whole
+// file; rows that already exist are skipped, so a repeated upload adds nothing.
+exports.importSimpleProducts = async (req, res) => {
+  try {
+    const storeId = Number(req.query.store)
+    if (!Number.isInteger(storeId) || storeId <= 0) {
+      return res.status(400).json({ success: false, code: 'STORE_REQUIRED', message: 'Pilih satu outlet dulu.' })
+    }
+    if (!(await storesInCallerTenant(req, [storeId]))) {
+      return res.status(403).json({ success: false, code: 'FOREIGN_STORE', message: 'Anda hanya dapat mengakses data di toko Anda' })
+    }
+    if (!req.file?.buffer) {
+      return res.status(400).json({ success: false, code: 'IMPORT_FILE_INVALID', message: 'Pilih file Excel dulu.' })
+    }
+    const tenantId = await resolveStoresTenant([storeId])
+    if (tenantId == null) {
+      return res.status(422).json({ success: false, code: 'STORE_TENANT_REQUIRED', message: 'Outlet ini belum terhubung ke tenant. Hubungkan outlet ke tenant dulu.' })
+    }
+    const scope = { storeId, tenantId, userId: req.user?.id }
+    const answer = (plan, extra) => ({
+      success: true,
+      data: { ...extra, counts: plan.counts, newCategories: plan.newCategories, rows: plan.rows }
+    })
+
+    if (['1', 'true'].includes(String(req.query.dryRun))) {
+      return res.status(200).json(answer(await simpleImport.buildPlan(req.file.buffer, scope), { saved: false }))
+    }
+
+    const plan = await db.sequelize.transaction(async (t) => {
+      await simpleImport.lockTenant(tenantId, t)
+      const fresh = await simpleImport.buildPlan(req.file.buffer, scope, t)
+      if (fresh.counts.error === 0) await simpleImport.applyPlan(fresh, scope, t)
+      return fresh
+    })
+    if (plan.counts.error > 0) {
+      return res.status(400).json({
+        success: false,
+        code: 'IMPORT_ROWS_INVALID',
+        message: `Ada ${plan.counts.error} baris yang perlu diperbaiki. Belum ada barang yang disimpan.`
+      })
+    }
+    if (plan.counts.new > 0) {
+      createAudit(req, 'import', 'product', null, `Imported ${plan.counts.new} products from the simple sheet (${plan.counts.skipped} already existed)`)
+    }
+    return res.status(200).json(answer(plan, { saved: true }))
+  } catch (error) {
+    if (error instanceof simpleImport.ImportFileError) {
+      return res.status(error.statusCode).json({ success: false, code: error.code, message: error.message })
+    }
+    if (isSkuUniqueViolation(error)) {
+      return res.status(409).json(skuTakenBody({ message: 'SKU sudah dipakai produk lain' }))
+    }
+    console.error('Error importing simple products:', error)
+    return res.status(500).json({ success: false, message: 'Gagal mengimpor barang' })
   }
 }
 
