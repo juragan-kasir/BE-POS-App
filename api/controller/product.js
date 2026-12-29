@@ -1824,7 +1824,8 @@ exports.downloadTemplate = async (req, res) => {
     // product is left out: importing the sheet again would claim it.
     const existingProducts = await Product.findAll({
       where: scopeIds === null ? {} : { [Op.and]: [getProductStoreSubQuery(scopeIds)] },
-      include: [{ model: Category, as: 'categoryData', attributes: ['name'] }]
+      include: [{ model: Category, as: 'categoryData', attributes: ['name'] }],
+      order: [['id', 'ASC']]
     })
 
     const supplierMap = {}
