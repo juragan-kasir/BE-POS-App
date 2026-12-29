@@ -56,7 +56,7 @@ router.post(
   validateStoreAccess,
   requireRole('super_admin', 'admin'),
   validate(createIngredientSchema),
-  oneSaveAtATime('ingredient', (b) => b.name && `${b.store ?? ''}:${b.name}`),
+  oneSaveAtATime('ingredient', (b) => b.name && `${b.store ?? ''}:${b.name}`, { holdMs: 5000 }),
   ingredientController.create
 )
 router.put(

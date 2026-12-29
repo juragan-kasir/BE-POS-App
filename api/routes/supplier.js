@@ -75,7 +75,7 @@ router.post(
   validateStoreAccess,
   requireRole('super_admin', 'admin'),
   validate(createSupplierSchema),
-  oneSaveAtATime('supplier', (b) => b.name),
+  oneSaveAtATime('supplier', (b) => b.name && `${JSON.stringify(b.store ?? '')}:${b.name}`, { holdMs: 5000 }),
   supplierController.create
 )
 router.post(

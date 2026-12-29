@@ -15,8 +15,11 @@ const TTL_MS = 30 * 1000
  *
  * @param {string} entity   part of the lease key, e.g. 'category'
  * @param {(body: object) => unknown} nameOf  the unique value in the body
+ * @param {{ holdMs?: number }} [options]  keep the lease this long after a
+ *   successful save. For records whose name may repeat (ingredient, supplier):
+ *   nothing else would stop the second click that arrives just after the first.
  */
-module.exports = (entity, nameOf) => async (req, res, next) => {
+module.exports = (entity, nameOf, { holdMs = 0 } = {}) => async (req, res, next) => {
   const value = String(nameOf(req.body || {}) ?? '').trim().toLowerCase()
   if (!value) return next()
 
@@ -52,10 +55,20 @@ module.exports = (entity, nameOf) => async (req, res, next) => {
   }
 
   let released
-  const release = () =>
-    (released ??= db.sequelize
-      .query('DELETE FROM scheduler_lock WHERE name = :name AND "lockedBy" = :holder', { replacements: { name, holder } })
-      .catch((err) => console.error('oneSaveAtATime release:', err.message)))
+  const release = () => {
+    if (released) return released
+    const hold = holdMs > 0 && res.statusCode < 300
+    released = db.sequelize
+      .query(
+        hold
+          ? 'UPDATE scheduler_lock SET "lockedUntil" = :until WHERE name = :name AND "lockedBy" = :holder'
+          : `DELETE FROM scheduler_lock WHERE (name = :name AND "lockedBy" = :holder)
+             OR (name LIKE 'save:%' AND "lockedUntil" < NOW() - INTERVAL '1 hour')`,
+        { replacements: { name, holder, until: new Date(Date.now() + holdMs) } }
+      )
+      .catch((err) => console.error('oneSaveAtATime release:', err.message))
+    return released
+  }
 
   // Release before the answer goes out: a serverless instance may be frozen
   // right after it, and the user may correct the form and save again at once.

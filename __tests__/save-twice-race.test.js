@@ -64,7 +64,15 @@ describe('the same record saved five times at once is stored once', () => {
     expect(wrong.status).toBe(201)
     const again = await save('/table/create', { name: `M2 ${tag}`, store: store.id, capacity: 4 })
     expect([again.status, again.body.code]).toEqual([400, undefined]) // the name check, not SAVE_IN_PROGRESS
-    const [rows] = await db.sequelize.query("SELECT count(*)::int AS n FROM scheduler_lock WHERE name LIKE 'save:%' AND \"lockedUntil\" > NOW()")
+    const [rows] = await db.sequelize.query("SELECT count(*)::int AS n FROM scheduler_lock WHERE name LIKE 'save:table:%'")
     expect(rows[0].n).toBe(0)
+  })
+  test.each(['ingredient', 'supplier'])('%s: a second click just after the first answered is refused too', async (name) => {
+    const [url, body, field] = FORMS[name]
+    const own = { ...body(), [field]: `Klik ${tag}`, ...(name === 'supplier' && { phone: '081200000002' }) }
+    expect((await save(url, own)).status).toBeLessThan(300)
+    const second = await save(url, own)
+    expect([second.status, second.body.code]).toEqual([409, 'SAVE_IN_PROGRESS'])
+    expect((await save(url, { ...own, [field]: `Klik lain ${tag}`, ...(name === 'supplier' && { phone: '081200000003' }) })).status).toBeLessThan(300)
   })
 })
