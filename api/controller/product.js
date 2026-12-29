@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { isBadReference, badReference } = require('../../utils/badReference')
 const { outletHasModule } = require('../../utils/moduleGate')
 const { bundlesAtOutlets } = require('../service/bundleScope')
 const { applyStoreInventoryModes } = require('../service/recipeModeService')
@@ -1123,6 +1124,7 @@ exports.postAddProduct = async (req, res) => {
       data: postData
     })
   } catch (error) {
+    if (isBadReference(error)) return badReference(res)
     if (error instanceof InventoryLinkError) {
       return res.status(error.statusCode).json(inventoryLinkErrorBody(error))
     }

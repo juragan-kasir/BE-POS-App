@@ -26,6 +26,10 @@ const handle = (res, err) => {
   })
 }
 
+// Sequelize throws on an undefined where value, which answered 500.
+const parentRequired = (res, what) =>
+  res.status(400).json({ success: false, code: 'PARENT_REQUIRED', message: `Pilih ${what} dulu` })
+
 exports.getProvince = async (req, res) => {
   try {
     const data = await Region.findAll({
@@ -46,6 +50,7 @@ exports.getProvince = async (req, res) => {
 exports.getRegency = async (req, res) => {
   try {
     const { province_code } = req.query
+    if (!province_code) return parentRequired(res, 'provinsi')
     const data = await Region.findAll({
       attributes: selectAttrs,
       where: { level: 'city', parentCode: province_code },
@@ -64,6 +69,7 @@ exports.getRegency = async (req, res) => {
 exports.getDistrict = async (req, res) => {
   try {
     const { regency_code } = req.query
+    if (!regency_code) return parentRequired(res, 'kota atau kabupaten')
     const data = await Region.findAll({
       attributes: selectAttrs,
       where: { level: 'district', parentCode: regency_code },
@@ -82,6 +88,7 @@ exports.getDistrict = async (req, res) => {
 exports.getVillage = async (req, res) => {
   try {
     const { district_code } = req.query
+    if (!district_code) return parentRequired(res, 'kecamatan')
     const data = await Region.findAll({
       attributes: selectAttrs,
       where: { level: 'village', parentCode: district_code },
@@ -100,6 +107,7 @@ exports.getVillage = async (req, res) => {
 exports.getPostalCode = async (req, res) => {
   try {
     const { village_code } = req.query
+    if (!village_code) return parentRequired(res, 'kelurahan')
     const data = await Region.findAll({
       attributes: selectAttrs,
       where: { level: 'village', code: village_code }

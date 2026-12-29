@@ -71,6 +71,23 @@ const strToNum = () =>
     .refine((v) => !isNaN(v), { message: 'must be a number' })
     .refine((v) => v >= 0, { message: 'must not be negative' })
 
+// --- Rules a wrong form must not get past (Playwright FRM scenarios) ---
+const positiveQty = () => strToNum().refine((v) => v > 0, { message: 'harus lebih dari 0' })
+const wholeRupiah = (field) => field.refine((v) => v === null || v === undefined || Number.isInteger(v), { message: 'harus angka bulat' })
+const clock = (label) => z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, `${label} harus format 00:00 sampai 23:59`)
+const percentField = (field) => field.refine((v) => v === null || v === undefined || (v >= 0 && v <= 100), { message: 'harus 0 sampai 100' })
+const conversionField = () => z.coerce.string().refine((v) => Number(v) > 0, { message: 'Isi per satuan harus lebih dari 0' })
+// Checks between two fields. Applied last: zod refuses .partial()/.extend()
+// on a schema that already carries one.
+const issue = (ctx, path, message) => ctx.addIssue({ code: 'custom', path: [path], message })
+const endNotBeforeStart = (v, ctx) => {
+  const [from, to] = [Date.parse(v.startDate), Date.parse(v.endDate)]
+  if (from > to) issue(ctx, 'endDate', 'Tanggal akhir tidak boleh sebelum tanggal mulai')
+}
+const percentAtMost100 = (type, percent, value) => (v, ctx) => {
+  if (v[type] === percent && v[value] > 100) issue(ctx, value, 'Diskon persen maksimal 100')
+}
+
 // BA DR-28 decision 4: digits (or a whole number), empty = 1, stored as a number.
 const minOrderQtyField = () =>
   z
@@ -183,7 +200,7 @@ exports.loginSchema = z.object({
 // an authorized admin via /auth/change-profile-user. (CRIT-1)
 exports.registerSchema = z
   .object({
-    userName: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Username is required'),
+    userName: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Username is required'),
     password: z.string().min(6, 'Password min 6 characters'),
     confirmPassword: z.string().min(1, 'Confirm password is required'),
     email: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).email('Invalid email').optional().or(z.literal('')),
@@ -216,8 +233,8 @@ exports.createProductSchema = z.object({
   category: optionalStrToNum(),
   status: statusEnum,
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
-  price: optionalStrToNum().default(0),
-  costPrice: optionalStrToNum().default(0),
+  price: wholeRupiah(optionalStrToNum()).default(0),
+  costPrice: wholeRupiah(optionalStrToNum()).default(0),
   stock: strToNum().optional().default(0),
   minStock: strToNum().optional().default(0),
   unit: z.string().max(FIELD_MAX.UNIT, tooLong(FIELD_MAX.UNIT)).optional().default('pcs'),
@@ -933,7 +950,7 @@ exports.setOwnerPinSchema = z.object({
 })
 
 exports.createLocationSchema = z.object({
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Location name is required'),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Location name is required'),
   store: strToNum().optional().nullable(),
   // Target-tenant candidate for the new store. It is validated against the
   // resolved authorization context by assertOperationalStoreTenant and is
@@ -1014,7 +1031,7 @@ const w3JsonField = () =>
 exports.storeConfigurationSchema = z
   .object({
     id: locationIdSelector,
-    name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Location name is required').optional(),
+    name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Location name is required').optional(),
     phoneNumber: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable(),
     email: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).email().optional().or(z.literal('')),
     address: z.string().max(FIELD_MAX.ADDRESS, tooLong(FIELD_MAX.ADDRESS)).optional().nullable(),
@@ -1050,7 +1067,7 @@ exports.assertSellableProductAssignment = assertSellableProductAssignment
 
 // ===================== Supplier =====================
 exports.createSupplierSchema = z.object({
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Supplier name is required'),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Supplier name is required'),
   store: storeArray().optional().nullable(),
   phone: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable(),
   email: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).email().optional().or(z.literal('')),
@@ -1077,7 +1094,7 @@ exports.createSupplierSchema = z.object({
     .array(
       z
         .object({
-          name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1),
+          name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1),
           price: strToNum().optional().default(0),
           unit: z.string().max(FIELD_MAX.UNIT, tooLong(FIELD_MAX.UNIT)).optional().default('pcs'),
           leadTime: z.number().optional().default(0),
@@ -1096,7 +1113,7 @@ exports.createSupplierSchema = z.object({
     .array(
       z
         .object({
-          fullName: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1),
+          fullName: z.string().trim().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1),
           position: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).optional().nullable(),
           email: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).optional().nullable(),
           phone: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable()
@@ -1109,9 +1126,9 @@ exports.createSupplierSchema = z.object({
     .array(
       z
         .object({
-          bankName: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1),
-          accountNumber: z.string().max(FIELD_MAX.BANK_ACCOUNT, tooLong(FIELD_MAX.BANK_ACCOUNT)).min(1),
-          accountName: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1),
+          bankName: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1),
+          accountNumber: z.string().trim().max(FIELD_MAX.BANK_ACCOUNT, tooLong(FIELD_MAX.BANK_ACCOUNT)).min(1),
+          accountName: z.string().trim().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1),
           isDefault: z.boolean().optional().default(false),
           status: statusEnum.optional().default('active')
         })
@@ -1125,17 +1142,17 @@ exports.updateSupplierSchema = partialUpdate(exports.createSupplierSchema)
 
 // ===================== Supplier Category =====================
 exports.createSupplierCategorySchema = z.object({
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Category name is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Category name is required'),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
   status: statusEnum
-})
+}).passthrough()
 
 exports.updateSupplierCategorySchema =
   partialUpdate(exports.createSupplierCategorySchema)
 
 // ===================== Ingredient =====================
 exports.createIngredientSchema = z.object({
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Ingredient name is required'),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Ingredient name is required'),
   store: strToNum().optional().nullable(),
   category: strToNum().optional().nullable(),
   supplier: strToNum().optional().nullable(),
@@ -1143,7 +1160,7 @@ exports.createIngredientSchema = z.object({
   minStock: strToNum().optional().default(0),
   unit: z.string().max(FIELD_MAX.UNIT, tooLong(FIELD_MAX.UNIT)).optional().default('pcs'),
   baseUnit: z.string().max(FIELD_MAX.UNIT, tooLong(FIELD_MAX.UNIT)).optional().default('pcs'),
-  conversionFactor: z.coerce.string().optional().default('1'),
+  conversionFactor: conversionField().optional().default('1'),
   costPrice: strToNum().optional().default(0),
   status: statusEnum
 })
@@ -1153,7 +1170,7 @@ exports.createIngredientSchema = z.object({
 // parsed it as 0 and silently zeroed the ingredient's stock (and reset
 // unit/costPrice/status). Omitted = unchanged.
 exports.updateIngredientSchema = z.object({
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Ingredient name is required').optional(),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Ingredient name is required').optional(),
   store: strToNum().optional().nullable(),
   category: strToNum().optional().nullable(),
   supplier: strToNum().optional().nullable(),
@@ -1161,7 +1178,7 @@ exports.updateIngredientSchema = z.object({
   minStock: strToNum().optional(),
   unit: z.string().max(FIELD_MAX.UNIT, tooLong(FIELD_MAX.UNIT)).optional(),
   baseUnit: z.string().max(FIELD_MAX.UNIT, tooLong(FIELD_MAX.UNIT)).optional(),
-  conversionFactor: z.coerce.string().optional(),
+  conversionFactor: conversionField().optional(),
   costPrice: strToNum().optional(),
   status: statusEnumBase.optional()
 })
@@ -1268,7 +1285,7 @@ const overtimeRateField = z
   .nullable()
 
 const userBaseSchema = z.object({
-  userName: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Username is required'),
+  userName: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Username is required'),
   password: z.string().min(6, 'Password min 6 characters'),
   confirmPassword: z.string().min(1, 'Confirm password is required'),
   email: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).email().optional().or(z.literal('')),
@@ -1290,7 +1307,7 @@ const userBaseSchema = z.object({
   status: statusEnum,
   accessMenu: jsonField().optional().nullable(),
   monthlySalary: z.string().optional().nullable(),
-  dailySalary: z.string().optional().nullable(),
+  dailySalary: z.string().regex(/^(\d+([.,]\d+)?)?$/, 'Upah harian tidak boleh minus').optional().nullable(),
   overtimeRate: overtimeRateField
 })
 exports.createUserSchema = userBaseSchema.refine(
@@ -1327,7 +1344,7 @@ const employeeBaseSchema = z.object({
   status: statusEnum,
   accessMenu: jsonField().optional().nullable(),
   monthlySalary: z.string().optional().nullable(),
-  dailySalary: z.string().optional().nullable(),
+  dailySalary: z.string().regex(/^(\d+([.,]\d+)?)?$/, 'Upah harian tidak boleh minus').optional().nullable(),
   overtimeRate: overtimeRateField
 })
 exports.createEmployeeSchema = employeeBaseSchema.superRefine((d, ctx) => {
@@ -1365,8 +1382,8 @@ exports.updateUserSchema = partialUpdate(userBaseSchema).extend({
 })
 
 // ===================== Discount =====================
-exports.createDiscountSchema = z.object({
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Discount name is required'),
+const discountBase = z.object({
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Discount name is required'),
   store: strToNum().nullable().optional(),
   type: z.preprocess(
     (val) => (val === '' || val === undefined ? 'percent' : val),
@@ -1383,7 +1400,12 @@ exports.createDiscountSchema = z.object({
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).nullable().optional()
 })
 
-exports.updateDiscountSchema = partialUpdate(exports.createDiscountSchema)
+const discountRules = (v, ctx) => {
+  percentAtMost100('type', 'percent', 'value')(v, ctx)
+  endNotBeforeStart(v, ctx)
+}
+exports.createDiscountSchema = discountBase.superRefine(discountRules)
+exports.updateDiscountSchema = partialUpdate(discountBase).superRefine(discountRules)
 
 // ===================== Purchase Order =====================
 const poItemSchema = z.object({
@@ -1392,7 +1414,7 @@ const poItemSchema = z.object({
   ingredient: strToNum().optional().nullable(),
   ingredientName: z.string().optional(),
   supplier: strToNum().optional().nullable(),
-  quantity: strToNum(),
+  quantity: positiveQty(),
   price: strToNum().optional().default(0),
   unit: z.string().optional().default('pcs'),
   conversionToBase: strToNum().optional().default(1)
@@ -1467,7 +1489,7 @@ const goodsRequestItemSchema = z.object({
   ingredient: strToNum().optional().nullable(),
   ingredientName: z.string().optional().nullable(),
   supplier: strToNum().optional().nullable(),
-  qty: strToNum(),
+  qty: positiveQty(),
   unit: z.string().optional().default('pcs'),
   notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable()
 })
@@ -1488,13 +1510,13 @@ exports.updateGoodsRequestSchema = partialUpdate(exports.createGoodsRequestSchem
 // ===================== Reservation =====================
 exports.createReservationSchema = z.object({
   store: strToNum(),
-  customerName: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Customer name is required'),
+  customerName: z.string().trim().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Customer name is required'),
   customerPhone: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable(),
   customerEmail: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).email().optional().or(z.literal('')),
   reservationDate: z.string().min(1, 'Date is required'),
   startTime: z.string().min(1, 'Time is required'),
   endTime: z.string().optional().nullable(),
-  guestCount: strToNum().optional().default(1),
+  guestCount: positiveQty().optional().default(1),
   tableId: strToNum().optional().nullable(),
   notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
   status: z
@@ -1508,8 +1530,8 @@ exports.updateReservationSchema = partialUpdate(exports.createReservationSchema)
 // ===================== Table =====================
 exports.createTableSchema = z.object({
   store: strToNum().optional().nullable(),
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Table name is required'),
-  capacity: strToNum().optional().default(4),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Table name is required'),
+  capacity: positiveQty().optional().default(4),
   status: z
     .enum(['available', 'occupied', 'reserved', 'maintenance'])
     .optional()
@@ -1524,19 +1546,19 @@ exports.updateTableSchema = partialUpdate(exports.createTableSchema).extend({
 // ===================== Tax Config =====================
 exports.createTaxConfigSchema = z.object({
   store: strToNum().optional().nullable(),
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Tax name is required'),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Tax name is required'),
   rate: z.union([z.number(), z.string()])
     .transform((v) => {
       if (typeof v === 'number') return v
       return parseFloat(v)
     })
-    // T1: a rate must be finite. NaN (e.g. from a non-numeric string)
-    // and Infinity can never be valid under any rate policy; finite
-    // decimals, zero, negatives, and large integers remain accepted
-    // (no maximum or decimal policy decided here). Flows into the
-    // update schema via .partial() below.
+    // T1: a rate must be finite. The column holds whole percents: 7.5 used to
+    // be saved as 8 without a word, and -1 or 101 were charged as typed.
     .refine((v) => Number.isFinite(v), {
       message: 'rate must be a finite number'
+    })
+    .refine((v) => !Number.isFinite(v) || (Number.isInteger(v) && v >= 0 && v <= 100), {
+      message: 'Tarif harus angka bulat 0 sampai 100'
     }),
   type: z.enum(['ppn', 'service_charge', 'other']).optional().default('ppn'),
   status: statusEnum,
@@ -1559,7 +1581,7 @@ exports.createExpenseSchema = z
   .object({
     store: strToNum().optional().nullable(),
     categoryId: strToNum().optional().nullable(),
-    amount: strToNum().optional().nullable(),
+    amount: wholeRupiah(strToNum()).optional().nullable(),
     description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
     date: z.string().optional(),
     notes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
@@ -1702,7 +1724,7 @@ exports.markExpensePaidSchema = z
 // ===================== Member =====================
 exports.createMemberSchema = z.object({
   store: strToNum().optional().nullable(),
-  nameMember: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Member name is required'),
+  nameMember: z.string().trim().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Member name is required'),
   phoneNumber: memberPhoneNumber(),
   email: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).email().optional().or(z.literal('')),
   point: strToNum().optional().default(0),
@@ -1812,7 +1834,7 @@ const shiftTypeSchema = z.enum(SHIFT_TYPES, {
 
 exports.createShiftSchema = z.object({
   store: z.any().optional().nullable(),
-  nama_shift: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Shift name is required'),
+  nama_shift: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Shift name is required'),
   tipe_shift: shiftTypeSchema.optional().default(SHIFT_TYPES[0]),
   jam_mulai: z.string().min(1, 'Start time is required'),
   jam_selesai: z.string().min(1, 'End time is required'),
@@ -1829,7 +1851,7 @@ exports.updateShiftSchema = partialUpdate(exports.createShiftSchema).extend({
 // ===================== Department / Position =====================
 exports.createDepartmentSchema = z.object({
   store: strToNum().optional().nullable(),
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Department name is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Department name is required'),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
   status: statusEnum
 })
@@ -1842,9 +1864,9 @@ exports.updateDepartmentSchema = partialUpdate(exports.createDepartmentSchema)
 // ===================== Shift Template =====================
 exports.createShiftTemplateSchema = z.object({
   store: strToNum().optional().nullable(),
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Template name is required'),
-  startTime: z.string().min(1, 'Start time is required'),
-  endTime: z.string().min(1, 'End time is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'Template name is required'),
+  startTime: clock('Jam mulai'),
+  endTime: clock('Jam selesai'),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
   status: statusEnum
 })
@@ -2013,9 +2035,9 @@ exports.createCheckoutSchema = z.object({
 
 // ===================== Type Payment =====================
 exports.createTypePaymentSchema = z.object({
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
   icon: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).optional().default(''),
-  type: z.string().optional().default('cash'),
+  type: z.enum(['cash', 'debit', 'credit', 'e-wallet', 'other'], { message: 'Jenis pembayaran tidak dikenal' }).optional().default('cash'),
   status: z.union([z.boolean(), z.string()]).optional().default('active'),
   store: z
     .union([z.string(), z.array(z.number().int()), z.array(strToNum())])
@@ -2039,7 +2061,7 @@ exports.updateTypePaymentSchema = partialUpdate(exports.createTypePaymentSchema)
 
 // ===================== Expense Category =====================
 exports.createExpenseCategorySchema = z.object({
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
   icon: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).optional().default(''),
   accountCode: z.string().max(FIELD_MAX.ACCOUNT_CODE, tooLong(FIELD_MAX.ACCOUNT_CODE)).optional().default(''),
@@ -2050,7 +2072,7 @@ exports.updateExpenseCategorySchema =
 
 // ===================== Ingredient Category =====================
 exports.createIngredientCategorySchema = z.object({
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
   status: z.enum(['active', 'inactive', 'draft']).optional().default('active')
 })
@@ -2083,12 +2105,12 @@ const normalizeBenefitsInput = (v) => {
   return v
 }
 
-exports.createMemberTierSchema = z.object({
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
-  minPoints: z.union([z.number(), strToNum()]).optional().default(0),
-  maxPoints: z.union([z.number(), strToNum()]).nullable().optional(),
-  discountPercent: z.union([z.number(), strToNum()]).optional().default(0),
-  pointMultiplier: z.union([z.number(), strToNum()]).optional().default(1),
+const memberTierBase = z.object({
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
+  minPoints: strToNum().optional().default(0),
+  maxPoints: strToNum().nullable().optional(),
+  discountPercent: percentField(strToNum()).optional().default(0),
+  pointMultiplier: strToNum().optional().default(1),
   benefits: z.preprocess(
     normalizeBenefitsInput,
     z.array(z.union([z.string(), z.object({ text: z.string() })])).optional().default([])
@@ -2096,7 +2118,11 @@ exports.createMemberTierSchema = z.object({
   color: z.string().max(FIELD_MAX.HEX_COLOR, tooLong(FIELD_MAX.HEX_COLOR)).optional().default(''),
   status: statusEnum
 })
-exports.updateMemberTierSchema = partialUpdate(exports.createMemberTierSchema)
+const memberTierRules = (v, ctx) => {
+  if (v.maxPoints > 0 && v.maxPoints < v.minPoints) issue(ctx, 'maxPoints', 'Batas atas poin tidak boleh di bawah batas bawah')
+}
+exports.createMemberTierSchema = memberTierBase.superRefine(memberTierRules)
+exports.updateMemberTierSchema = partialUpdate(memberTierBase).superRefine(memberTierRules)
 
 // ===================== Role =====================
 // R-07 / DR-12 §35.4: accessMenu is a presentation list (never the security
@@ -2110,7 +2136,7 @@ const roleAccessMenuSchema = z.array(
 exports.roleAccessMenuSchema = roleAccessMenuSchema
 
 exports.createRoleSchema = z.object({
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
   status: z.string().optional().default('active'),
   createdBy: z.union([z.number(), z.string()]).optional().nullable(),
@@ -2131,7 +2157,7 @@ exports.createRoleSchema = z.object({
 // An edit changes only the fields it sends.
 exports.updateRoleSchema = z.object({
   id: z.union([z.number(), z.string()]).optional(),
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required').optional(),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required').optional(),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional(),
   status: z.string().optional(),
   roleType: z.enum(['super_admin', 'admin', 'kasir', 'user']).optional(),
@@ -2191,7 +2217,7 @@ exports.createSplitBillSchema = z.object({
 // ===================== Currency =====================
 exports.createCurrencySchema = z.object({
   code: z.string().min(1, 'code is required').max(10),
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
   symbol: z.string().max(FIELD_MAX.CURRENCY_CODE, tooLong(FIELD_MAX.CURRENCY_CODE)).optional().default(''),
   exchangeRate: z.union([z.number(), strToNum()]).optional().default(1),
   isDefault: z
@@ -2206,8 +2232,8 @@ exports.updateCurrencySchema = partialUpdate(exports.createCurrencySchema)
 
 // ===================== Social Media =====================
 exports.createSocialMediaSchema = z.object({
-  name: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
-  url: z.string().max(FIELD_MAX.URL, tooLong(FIELD_MAX.URL)).min(1, 'url is required'),
+  name: z.string().trim().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).min(1, 'name is required'),
+  url: z.string().trim().max(FIELD_MAX.URL, tooLong(FIELD_MAX.URL)).min(1, 'url is required'),
   icon: z.string().max(FIELD_MAX.SHORT_LABEL, tooLong(FIELD_MAX.SHORT_LABEL)).optional().default(''),
   isActive: z
     .union([
@@ -2358,7 +2384,7 @@ exports.sendInvoiceEmailSchema = z.object({
 
 exports.addBatchSchema = z.object({
   productId: strToNum(),
-  batchCode: z.string().max(FIELD_MAX.CODE, tooLong(FIELD_MAX.CODE)).min(1, 'Batch code is required'),
+  batchCode: z.string().trim().max(FIELD_MAX.CODE, tooLong(FIELD_MAX.CODE)).min(1, 'Batch code is required'),
   expiryDate: z.string().optional().nullable(),
   qty: strToNum(),
   store: strToNum()
@@ -2366,7 +2392,7 @@ exports.addBatchSchema = z.object({
 
 // ===================== DELIVERY =====================
 exports.createDriverSchema = z.object({
-  name: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Driver name is required'),
+  name: z.string().trim().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Driver name is required'),
   store: storeArray().optional().nullable(),
   phone: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable(),
   email: z.string().max(FIELD_MAX.EMAIL, tooLong(FIELD_MAX.EMAIL)).email().optional().or(z.literal('')),
@@ -2382,7 +2408,7 @@ exports.createDeliveryOrderSchema = z.object({
   store: strToNum(),
   customerName: z.string().min(1, 'Customer name is required'),
   customerPhone: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable(),
-  deliveryAddress: z.string().max(FIELD_MAX.ADDRESS, tooLong(FIELD_MAX.ADDRESS)).min(1, 'Delivery address is required'),
+  deliveryAddress: z.string().trim().max(FIELD_MAX.ADDRESS, tooLong(FIELD_MAX.ADDRESS)).min(1, 'Delivery address is required'),
   deliveryNotes: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
   destinationLat: optionalStrToNum(),
   destinationLng: optionalStrToNum(),
@@ -2412,7 +2438,7 @@ exports.assignDriverSchema = z.object({
 })
 
 exports.cancelDeliverySchema = z.object({
-  reason: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).min(1, 'Cancellation reason is required')
+  reason: z.string().trim().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).min(1, 'Cancellation reason is required')
 })
 
 exports.updateDriverStatusSchema = z.object({
@@ -2455,7 +2481,7 @@ exports.askFaqSchema = z.object({
 // ===================== Queue / Waitlist =====================
 exports.createQueueSchema = z.object({
   store: strToNum(),
-  customerName: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Customer name is required'),
+  customerName: z.string().trim().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1, 'Customer name is required'),
   customerPhone: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable(),
   partySize: z
     .number()
@@ -2471,7 +2497,7 @@ exports.createQueueSchema = z.object({
 })
 
 exports.updateQueueSchema = z.object({
-  customerName: z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1).optional(),
+  customerName: z.string().trim().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME)).min(1).optional(),
   customerPhone: z.string().max(FIELD_MAX.PHONE, tooLong(FIELD_MAX.PHONE)).optional().nullable(),
   partySize: z.number().int().min(1).optional(),
   priority: z
@@ -2502,10 +2528,15 @@ exports.updateSupplierScoreNoteSchema = z.object({
 })
 
 // ===================== Automated Promotions =====================
+const promoRules = (v, ctx) => {
+  percentAtMost100('discountType', 'percentage', 'discountValue')(v, ctx)
+  if ((v.rewards || []).some((r) => r.rewardType === 'discount_percentage' && r.rewardValue > 100)) issue(ctx, 'rewards', 'Diskon persen maksimal 100')
+  endNotBeforeStart(v, ctx)
+}
 exports.createPromoCampaignSchema = z.object({
   // ponytail: null = "semua toko" — strToNumNullable agar FE boleh kirim null
   store: strToNumNullable(),
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Campaign name is required'),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Campaign name is required'),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
   code: z.string().max(FIELD_MAX.CODE, tooLong(FIELD_MAX.CODE)).optional().nullable(),
   type: z.enum([
@@ -2582,10 +2613,10 @@ exports.createPromoCampaignSchema = z.object({
       })
     )
     .optional()
-})
+}).superRefine(promoRules)
 
 exports.updatePromoCampaignSchema = z.object({
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1).optional(),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1).optional(),
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().nullable(),
   code: z.string().max(FIELD_MAX.CODE, tooLong(FIELD_MAX.CODE)).optional().nullable(),
   type: z
@@ -2626,7 +2657,7 @@ exports.updatePromoCampaignSchema = z.object({
   status: z
     .enum(['draft', 'active', 'paused', 'expired', 'cancelled'])
     .optional()
-})
+}).superRefine(promoRules)
 
 exports.applyPromoSchema = z.object({
   store: strToNum(),
@@ -2699,7 +2730,7 @@ const returnItemSchema = z.object({
 
 exports.createSalesReturnSchema = z.object({
   items: z.array(returnItemSchema).min(1, 'At least one item required'),
-  reason: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).min(1, 'Reason is required'),
+  reason: z.string().trim().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).min(1, 'Reason is required'),
   returnedBy: z.union([strToNum(), z.string().max(FIELD_MAX.PERSON_NAME, tooLong(FIELD_MAX.PERSON_NAME))]).optional(),
   refundMethod: z.string().max(50).optional(),
   idempotencyKey: z.string().max(255).optional().nullable(),
@@ -2889,7 +2920,7 @@ const laundryItemSchema = z
 
 exports.createLaundryTurnaroundSchema = z.object({
   store: strToNum().optional(),
-  name: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Name is required'),
+  name: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).min(1, 'Name is required'),
   durationHours: strToNum().optional().default(72),
   surchargeType: z.enum(['none', 'percent', 'fixed']).optional().default('none'),
   surchargeValue: strToNum().optional().default(0),
@@ -2957,7 +2988,7 @@ exports.laundryPickupSchema = z.object({
 
 exports.cancelLaundryOrderSchema = z.object({
   store: strToNum().optional(),
-  reason: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).min(1, 'reason is required'),
+  reason: z.string().trim().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).min(1, 'reason is required'),
   refundAmount: strToNum().optional().default(0),
   refundMethod: z.string().max(50).optional().nullable(),
   referenceNumber: z.string().max(255).optional().nullable(),

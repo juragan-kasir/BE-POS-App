@@ -7,6 +7,8 @@ router.use(menuWriteGate('supplierCategory.js'))
 const supplierCategoryController = require('../controller/supplierCategory')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
+const { validate } = require('../middleware/validate')
+const { createSupplierCategorySchema, updateSupplierCategorySchema } = require('../validation/schemas')
 const { validateStoreAccess } = require('../../utils/storeValidation')
 
 router.get('/', authorization, validateStoreAccess, supplierCategoryController.getAll)
@@ -16,6 +18,7 @@ router.post(
   authorization,
   validateStoreAccess,
   requireRole('super_admin', 'admin'),
+  validate(createSupplierCategorySchema),
   supplierCategoryController.create
 )
 router.put(
@@ -23,6 +26,7 @@ router.put(
   authorization,
   validateStoreAccess,
   requireRole('super_admin', 'admin'),
+  validate(updateSupplierCategorySchema),
   supplierCategoryController.update
 )
 router.delete(

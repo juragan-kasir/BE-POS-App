@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { isBadReference, badReference } = require('../../utils/badReference')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
@@ -344,6 +345,7 @@ const goodsRequestController = {
         throw error
       }
     } catch (error) {
+      if (isBadReference(error)) return badReference(res)
       console.error(error)
       return res
         .status(500)

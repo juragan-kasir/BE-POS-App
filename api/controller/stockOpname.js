@@ -42,6 +42,10 @@ function validateOpnameItemQuantities(items) {
       if (value === null || value === undefined) continue
       assertDecimalQuantity(value, field)
     }
+    const counted = physicalCount(item)
+    if (counted !== null && Number(counted) < 0) {
+      throw new OpnameInputError(422, `Stok fisik ${item.namaBarang || item.ingredientName || ''} tidak boleh minus`)
+    }
   }
 }
 

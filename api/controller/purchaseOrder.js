@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { isBadReference, badReference } = require('../../utils/badReference')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { Op } = require('sequelize')
 const ExcelJS = require('exceljs')
@@ -626,46 +627,51 @@ const purchaseOrderController = {
         additionalCost
       })
 
-      const purchaseOrder = await db.purchase_order.create({
-        store: store || null,
-        orderNumber,
-        totalAmount,
-        discount,
-        taxRate: safeTaxRate,
-        taxAmount: computedTaxAmount,
-        finalAmount,
-        status: status || 'pending',
-        orderDate: orderDate || new Date(),
-        notes,
-        createdBy,
-        pic: pic || null,
-        dueDate,
-        paymentMethod: paymentMethod || 'cash',
-        tenor: tenor || 0,
-        dpPercent: dpPercent || 0,
-        additionalCost: Number(additionalCost) || 0,
-        additionalCostNotes: additionalCostNotes || null,
-        overDeliveryTolerance:
-          Number.isFinite(Number(overDeliveryTolerance)) ? Number(overDeliveryTolerance) : 10
+      // One transaction: an item that cannot be saved must not leave an empty
+      // purchase order with a total behind.
+      const purchaseOrder = await db.sequelize.transaction(async (transaction) => {
+        const header = await db.purchase_order.create({
+          store: store || null,
+          orderNumber,
+          totalAmount,
+          discount,
+          taxRate: safeTaxRate,
+          taxAmount: computedTaxAmount,
+          finalAmount,
+          status: status || 'pending',
+          orderDate: orderDate || new Date(),
+          notes,
+          createdBy,
+          pic: pic || null,
+          dueDate,
+          paymentMethod: paymentMethod || 'cash',
+          tenor: tenor || 0,
+          dpPercent: dpPercent || 0,
+          additionalCost: Number(additionalCost) || 0,
+          additionalCostNotes: additionalCostNotes || null,
+          overDeliveryTolerance:
+            Number.isFinite(Number(overDeliveryTolerance)) ? Number(overDeliveryTolerance) : 10
+        }, { transaction })
+
+        if (items?.length > 0) {
+          const orderItems = items.map((item) => ({
+            purchaseOrder: header.id,
+            product: item.product || null,
+            ingredient: item.ingredient || null,
+            ingredientName: item.ingredientName || null,
+            supplier: item.supplier || null,
+            quantity: item.quantity,
+            unit: item.unit || 'pcs',
+            price: item.price,
+            total: item.quantity * item.price,
+            receivedQuantity: 0,
+            conversionToBase: Number(item.conversionToBase) || 1
+          }))
+
+          await db.purchase_order_item.bulkCreate(orderItems, { transaction })
+        }
+        return header
       })
-
-      if (items?.length > 0) {
-        const orderItems = items.map((item) => ({
-          purchaseOrder: purchaseOrder.id,
-          product: item.product || null,
-          ingredient: item.ingredient || null,
-          ingredientName: item.ingredientName || null,
-          supplier: item.supplier || null,
-          quantity: item.quantity,
-          unit: item.unit || 'pcs',
-          price: item.price,
-          total: item.quantity * item.price,
-          receivedQuantity: 0,
-          conversionToBase: Number(item.conversionToBase) || 1
-        }))
-
-        await db.purchase_order_item.bulkCreate(orderItems)
-      }
 
       const createdOrder = await db.purchase_order.findOne({
         where: { id: purchaseOrder.id },
@@ -691,6 +697,7 @@ const purchaseOrderController = {
         data: createdOrder
       })
     } catch (error) {
+      if (isBadReference(error)) return badReference(res)
       console.log(error)
       return res.status(500).json({
         success: false,
