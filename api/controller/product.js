@@ -1775,12 +1775,37 @@ exports.downloadData = async (req, res) => {
   }
 }
 
+// PGA-23 (2026-11-08): the names a product sheet may offer or resolve are only
+// what the caller may use — its own outlets, and categories / suppliers / tax
+// configs that are shared or assigned to one of those outlets. The template
+// (2026-12-29) and the importer read the same lists: the template used to hand
+// out every tenant's.
+const sheetLookups = async (req) => {
+  const scopeIds = await callerStoreIds(req) // null = global caller
+  const inScope = (ids) => scopeIds === null || ids.some((id) => scopeIds.includes(Number(id)))
+  const [categoriesAll, suppliersAll, taxConfigsAll, storesAll] = await Promise.all([
+    Category.findAll({ attributes: ['id', 'name'], include: [{ model: db.category_store, as: 'storeAssignments', attributes: ['store'], required: false }] }),
+    db.supplier.findAll({ attributes: ['id', 'name', 'store', 'status'] }),
+    db.taxConfig.findAll({ attributes: ['id', 'name', 'rate', 'store', 'status'] }),
+    db.location.findAll({ attributes: ['id', 'name', 'status'], order: [['name', 'ASC']] })
+  ])
+  const storeListOf = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map(Number).filter((n) => n > 0)
+  return {
+    scopeIds,
+    categories: categoriesAll.filter((c) => {
+      const assigned = (c.storeAssignments || []).map((r) => Number(r.store))
+      return assigned.length === 0 || inScope(assigned)
+    }),
+    suppliers: suppliersAll.filter((x) => { const st = storeListOf(x.store); return st.length === 0 || inScope(st) }),
+    taxConfigs: taxConfigsAll.filter((x) => x.store == null || inScope([x.store])),
+    stores: scopeIds === null ? storesAll : storesAll.filter((l) => scopeIds.includes(Number(l.id)))
+  }
+}
+
 // Download Product Template
 exports.downloadTemplate = async (req, res) => {
   try {
-    const categories = await Category.findAll({
-      attributes: ['name']
-    })
+    const { scopeIds, categories, ...lookups } = await sheetLookups(req)
 
     if (!categories.length) {
       return res.status(404).json({
@@ -1789,32 +1814,17 @@ exports.downloadTemplate = async (req, res) => {
       })
     }
 
-    const Supplier = db.supplier
-    const TaxConfig = db.taxConfig
-    const Location = db.location
+    const isActive = (row) => row.status === 'active'
+    const suppliers = lookups.suppliers.filter(isActive)
+    const taxConfigs = lookups.taxConfigs.filter(isActive)
+    const stores = lookups.stores.filter(isActive)
 
-    const [existingProducts, suppliers, taxConfigs, stores] = await Promise.all(
-      [
-        Product.findAll({
-          include: [
-            { model: Category, as: 'categoryData', attributes: ['name'] }
-          ]
-        }),
-        Supplier.findAll({
-          attributes: ['id', 'name'],
-          where: { status: 'active' }
-        }),
-        TaxConfig.findAll({
-          attributes: ['id', 'name', 'rate'],
-          where: { status: 'active' }
-        }),
-        Location.findAll({
-          where: { status: 'active' },
-          attributes: ['id', 'name'],
-          order: [['name', 'ASC']]
-        })
-      ]
-    )
+    // Only products sold at the caller's outlets. A shared (outlet-less)
+    // product is left out: importing the sheet again would claim it.
+    const existingProducts = await Product.findAll({
+      where: scopeIds === null ? {} : { [Op.and]: [getProductStoreSubQuery(scopeIds)] },
+      include: [{ model: Category, as: 'categoryData', attributes: ['name'] }]
+    })
 
     const supplierMap = {}
     suppliers.forEach((s) => {
@@ -1850,6 +1860,7 @@ exports.downloadTemplate = async (req, res) => {
           : taxMap[p.tax] || ''
       }
       return {
+        id: p.id,
         nameProduct: p.nameProduct,
         sku: p.sku || '',
         barcode: p.barcode || '',
@@ -1932,30 +1943,7 @@ exports.importProduct = async (req, res) => {
       imageMap[baseName] = file.path
     })
 
-    const Supplier = db.supplier
-    const TaxConfig = db.taxConfig
-    const Location = db.location
-
-    // PGA-23 (2026-11-08): every name in the sheet resolves only against
-    // what the caller may use — its own outlets, and categories / suppliers /
-    // tax configs that are shared or assigned to one of those outlets. A
-    // store-bound owner used to resolve names across every tenant.
-    const scopeIds = await callerStoreIds(req) // null = global caller
-    const inScope = (ids) => scopeIds === null || ids.some((id) => scopeIds.includes(Number(id)))
-    const [categoriesAll, suppliersAll, taxConfigsAll, storesAll] = await Promise.all([
-      Category.findAll({ attributes: ['id', 'name'], include: [{ model: db.category_store, as: 'storeAssignments', attributes: ['store'], required: false }] }),
-      Supplier.findAll({ attributes: ['id', 'name', 'store'] }),
-      TaxConfig.findAll({ attributes: ['id', 'name', 'rate', 'store'] }),
-      Location.findAll({ attributes: ['id', 'name'] })
-    ])
-    const storeListOf = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map(Number).filter((n) => n > 0)
-    const categories = categoriesAll.filter((c) => {
-      const assigned = (c.storeAssignments || []).map((r) => Number(r.store))
-      return assigned.length === 0 || inScope(assigned)
-    })
-    const suppliers = suppliersAll.filter((x) => { const st = storeListOf(x.store); return st.length === 0 || inScope(st) })
-    const taxConfigs = taxConfigsAll.filter((x) => x.store == null || inScope([x.store]))
-    const stores = scopeIds === null ? storesAll : storesAll.filter((l) => scopeIds.includes(Number(l.id)))
+    const { scopeIds, categories, suppliers, taxConfigs, stores } = await sheetLookups(req)
 
     const categoryMap = categories.reduce((acc, cat) => {
       acc[cat.name.toLowerCase()] = cat.id
@@ -2150,15 +2138,8 @@ exports.importProduct = async (req, res) => {
               transaction: t,
               paranoid: false
             })
-            if (!existingProduct && scopeIds !== null) {
-              const existsGlobally = await Product.findByPk(no, {
-                transaction: t,
-                paranoid: false
-              })
-              if (existsGlobally) {
-                throw new Error(`Produk dengan No "${no}" milik toko lain`)
-              }
-            }
+            // A number that is not one of the caller's products is a plain row
+            // number (sheets made before 2026-12-29 numbered the empty rows).
           }
           // Fallback: find by SKU if No didn't match (handles old templates)
           if (!existingProduct && product.sku) {
