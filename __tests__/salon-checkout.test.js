@@ -452,6 +452,14 @@ describe('shift, checkout and refund', () => {
     expect(res.status).toBe(200)
     // 100000 + 52500 + 20000 − 52500 − 7000
     expect(res.body).toMatchObject({ status: 'closed', expectedCash: 113000, countedCash: 112000, variance: -1000, refunds: 52500, cashExpenses: 7000 })
+    // BR-FIN-017: the missing 1,000 is booked against Cash Over/Short
+    const [booked] = await db.sequelize.query(
+      `SELECT a.code, (l.debit - l.credit)::int AS net FROM journal_entry e
+         JOIN journal_entry_line l ON l."journalEntry" = e.id JOIN account a ON a.id = l.account
+        WHERE e."sourceType" = 'cash_variance' AND e."referenceId" = :id ORDER BY a.code`,
+      { replacements: { id: f.shiftId } }
+    )
+    expect(booked).toEqual([{ code: '1000', net: -1000 }, { code: '6900', net: 1000 }])
     const list = await call('admin', 'get', `/salon/shifts${qa()}`)
     expect(list.status).toBe(200)
     expect(list.body.data[0]).toMatchObject({ id: f.shiftId, status: 'closed' })

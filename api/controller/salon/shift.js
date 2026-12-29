@@ -6,6 +6,7 @@ const { SalonError } = require('../../service/salonContext')
 const { OpenShiftInput, CloseShiftInput } = require('../../validation/salonSchemas')
 const { expectedCash } = require('../../service/salonMoney')
 const { cashExpensesByRegister } = require('../../service/drawerExpense')
+const { enqueueVarianceJournal, postDrawerJournal } = require('../../service/drawerJournal')
 const { toIso } = require('../../service/salonTime')
 
 // Salon shift (SALON-BA BR-SLN-009, BR-SLN-016) = the POS cash register of the
@@ -147,6 +148,7 @@ exports.openShift = salonRoute({ perm: 'shift.manage', store: true }, async ({ s
 
 exports.closeShift = salonRoute({ perm: 'shift.manage', store: true }, async ({ store, user, body }) => {
   const { countedCash } = CloseShiftInput.parse(body)
+  let journalJob = null
   const id = await db.sequelize.transaction(async (t) => {
     const register = await findOpenRegister(store, t, t.LOCK.UPDATE)
     if (!register) throw new SalonError('SHIFT_CLOSED', 'Tidak ada shift yang terbuka', 409)
@@ -169,8 +171,11 @@ exports.closeShift = salonRoute({ perm: 'shift.manage', store: true }, async ({ 
       },
       { transaction: t }
     )
+    // The salon has no approval step: the counted difference stands.
+    journalJob = await enqueueVarianceJournal(register, user.id, t)
     return register.id
   })
+  await postDrawerJournal(journalJob)
   return serializeShift(await db.cashRegister.findByPk(id))
 })
 

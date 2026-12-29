@@ -16,7 +16,8 @@ const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { otherStaffActivity } = require('../service/registerOtherStaff')
 const { CASH_EXPENSE_RULE_EXCLUSIONS, notDeletedByEndSql } = require('../service/drawerExpense')
 const { cashMovementAccountCode } = require('../service/accountingService')
-const { enqueueAccountingJob, attemptJob, recordImmediateAttempt } = require('../service/accountingOutboxService')
+const { enqueueAccountingJob } = require('../service/accountingOutboxService')
+const { enqueueVarianceJournal, postDrawerJournal } = require('../service/drawerJournal')
 
 const MOVEMENT_JOURNAL = 'cash_movement_journal'
 // Reversing marks the original 'reversed' (so it leaves the totals) and writes
@@ -36,19 +37,6 @@ const enqueueMovementJournal = (movement, userId, transaction) =>
     payload: { movementId: movement.id, date: new Date().toISOString(), createdBy: userId || null },
     transaction
   })
-
-// After the commit. The movement is already saved, so a failure here is left
-// to the outbox retry and never fails the request.
-const postMovementJournal = async (job) => {
-  if (!job) return
-  try {
-    const result = await attemptJob(job)
-    await recordImmediateAttempt(job, result)
-    if (!result.ok) console.error('Cash movement journal deferred to retry queue:', result.error)
-  } catch (error) {
-    console.error('Cash movement journal deferred to retry queue:', error.message)
-  }
-}
 
 // P1 (DR-PAY-ATTR-06): payment-breakdown bucketing speaks canonical
 // methods. Historical rows whose tender cannot be mapped are summed into
@@ -1064,6 +1052,7 @@ const cashRegisterController = {
       // the `closingBalance || 0` persistence below.
       assertIntegerRupiah(closingBalance ?? 0, 'closingBalance')
 
+      let journalJob = null
       const result = await withDeadlockRetry(() =>
         db.sequelize.transaction(async (t) => {
           // This lock is the SAME lock createMovement/decideMovement/
@@ -1209,6 +1198,10 @@ const cashRegisterController = {
             transaction: t
           })
 
+          if (varianceApprovalStatus === 'auto_approved') {
+            journalJob = await enqueueVarianceJournal(cashRegister, req.user?.id, t)
+          }
+
           return {
             cashRegister,
             totalSales,
@@ -1234,6 +1227,8 @@ const cashRegisterController = {
           }
         })
       )
+
+      await postDrawerJournal(journalJob)
 
       // P1 (DR-PAY-ATTR-04): the close response carries the same report
       // shape a frozen Z serves (summary/payments/expenses), so a closed
@@ -1333,6 +1328,7 @@ const cashRegisterController = {
       // decideMovement/createMovement). The eligibility check and the
       // winning state transition are atomic: the loser blocks on the lock,
       // then re-reads decided state and receives 409 without writing audit.
+      let journalJob = null
       const cashRegister = await withDeadlockRetry(() =>
         db.sequelize.transaction(async (t) => {
           const locked = await db.cashRegister.findOne({
@@ -1380,10 +1376,15 @@ const cashRegisterController = {
             transaction: t
           })
 
+          if (newStatus === 'approved') {
+            journalJob = await enqueueVarianceJournal(locked, req.user?.id, t)
+          }
+
           return locked
         })
       )
 
+      await postDrawerJournal(journalJob)
       return res.status(200).json({
         success: true,
         message: `Variance ${decision}d`,
@@ -1588,7 +1589,7 @@ const cashRegisterController = {
         throw error
       }
 
-      await postMovementJournal(journalJob)
+      await postDrawerJournal(journalJob)
 
       return res.status(201).json({
         success: true,
@@ -1679,7 +1680,7 @@ const cashRegisterController = {
         })
       )
 
-      await postMovementJournal(journalJob)
+      await postDrawerJournal(journalJob)
 
       return res.status(200).json({
         success: true,
@@ -1785,7 +1786,7 @@ const cashRegisterController = {
         })
       )
 
-      await postMovementJournal(journalJob)
+      await postDrawerJournal(journalJob)
 
       return res.status(201).json({
         success: true,

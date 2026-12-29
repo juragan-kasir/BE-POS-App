@@ -47,7 +47,8 @@ const JOB_HANDLERS = {
   ingredient_waste_journal: accountingService.postIngredientWasteJournal,
   consignment_journal: accountingService.postConsignmentJournal,
   stock_transfer_journal: accountingService.postStockTransferJournal,
-  cash_movement_journal: accountingService.postCashMovementJournal
+  cash_movement_journal: accountingService.postCashMovementJournal,
+  cash_variance_journal: accountingService.postCashVarianceJournal
 }
 
 function assertKnownJobType(jobType) {
