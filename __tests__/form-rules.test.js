@@ -15,6 +15,9 @@ const cases = [
   ['name of spaces only', 'createMemberSchema', { nameMember: 'Ani' }, { nameMember: '  ' }],
   ['name of spaces only', 'createTableSchema', { name: 'M1' }, { name: ' ' }],
   ['name of spaces only', 'createLocationSchema', { name: 'Pusat', category: 'Branch' }, { name: ' ' }],
+  ['name of spaces only', 'createPositionSchema', { name: 'Koki' }, { name: '  ' }],
+  // 0 kg was billed as the 3 kg minimum.
+  ['laundry of 0 kg', 'laundryQuoteSchema', { items: [{ product: 1, quantity: 0.5 }] }, { items: [{ product: 1, quantity: 0 }] }],
   ['units per pack 0', 'createIngredientSchema', { name: 'Gula', conversionFactor: 1000 }, { conversionFactor: 0 }],
   ['units per pack negative', 'updateIngredientSchema', { conversionFactor: '0.5' }, { conversionFactor: -10 }],
   ['price with a fraction', 'createProductSchema', product, { price: 1000.5 }],
@@ -57,4 +60,8 @@ test('empty and optional values keep working', () => {
 test('only a missing reference counts as one', () => {
   expect(isBadReference({ name: 'SequelizeForeignKeyConstraintError' })).toBe(true)
   expect(isBadReference(new Error('boom'))).toBe(false)
+})
+
+test('a product name of spaces only counts as empty (the controller refuses an empty name)', () => {
+  expect(s.createProductSchema.parse({ ...product, nameProduct: '   ' }).nameProduct).toBe('')
 })

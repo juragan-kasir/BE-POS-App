@@ -229,7 +229,7 @@ exports.changePasswordSchema = z.object({
 
 // ===================== Product =====================
 exports.createProductSchema = z.object({
-  nameProduct: z.string().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).optional().default(''),
+  nameProduct: z.string().trim().max(FIELD_MAX.BUSINESS_NAME, tooLong(FIELD_MAX.BUSINESS_NAME)).optional().default(''),
   category: optionalStrToNum(),
   status: statusEnum,
   description: z.string().max(FIELD_MAX.TEXT, tooLong(FIELD_MAX.TEXT)).optional().default(''),
@@ -1878,7 +1878,7 @@ exports.updateShiftTemplateSchema = partialUpdate(exports.createShiftTemplateSch
 
 exports.createPositionSchema = z.object({
   store: strToNum().optional().nullable(),
-  name: z.string().min(1, 'Position name is required'),
+  name: z.string().trim().min(1, 'Position name is required'),
   departmentId: strToNum().optional().nullable(),
   description: z.string().optional().nullable(),
   status: statusEnum
@@ -2904,7 +2904,7 @@ const laundryItemSchema = z
     product: strToNum(),
     quantity: strToNum().refine((v) => hasQtyPrecision(v), {
       message: 'quantity allows at most three decimals'
-    }),
+    }).refine((v) => v > 0, { message: 'Jumlah harus lebih dari 0' }),
     price: strToNum().optional().default(0),
     expectedPrice: z
       .any()
