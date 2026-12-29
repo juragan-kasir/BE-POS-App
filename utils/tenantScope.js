@@ -379,6 +379,12 @@ async function listStoreIds(req, requested = req.query?.store) {
   return roster
 }
 
+// `{ store: ... }` for a list over a scalar store column, {} when global.
+async function listStoreWhere(req) {
+  const condition = storeIdsCondition(await listStoreIds(req))
+  return condition === undefined ? {} : { store: condition }
+}
+
 // Every outlet this request may see: the outlet(s) it names, or, when it names
 // none ("Semua toko"), the caller's whole roster. null = no narrowing (global
 // caller). req.storeId alone is the FIRST outlet of the roster, so a read or a
@@ -459,6 +465,18 @@ function nullableArrayStoresWhere(storeIds) {
   }
 }
 
+// WHERE for a LIST or a count over rows with a JSONB-array `store` (queue,
+// supplier score, driver): the outlets listStoreIds() allows, [] = none.
+// Without it an owner (store-bound super_admin) who named no store got the
+// rows of every tenant.
+async function listArrayStoreWhere(req, where = {}, { includeShared = false } = {}) {
+  const ids = await listStoreIds(req)
+  if (ids === null) return { ...where }
+  const ors = (ids.length ? ids : [-1]).map((id) => ({ store: { [Op.contains]: [id] } }))
+  if (includeShared) ors.push({ store: null }, { store: { [Op.eq]: [] } })
+  return { ...where, [Op.and]: [...(where[Op.and] || []), { [Op.or]: ors }] }
+}
+
 // Wave 4 by-id sweep: arrayStoreScope / nullableArrayStoreScope leave every
 // super_admin unconfined, which let a store-bound owner reach another
 // tenant's queue entries, bundles and drivers. This async variant confines
@@ -484,6 +502,8 @@ module.exports = {
   storeTenantId,
   storesTenantIds,
   tenantArrayStoreWhere,
+  listArrayStoreWhere,
+  listStoreWhere,
   productInCallerScope,
   callerStoreIds,
   listStoreIds,

@@ -11,6 +11,7 @@ const {
   promoTenantWhere,
   resolveCampaignTenant
 } = require('../../utils/promoTenant')
+const { listStoreIds } = require('../../utils/tenantScope')
 const { incrementPromoUsage } = require('../service/promoUsageService')
 const { buyXGetYCondition, isActiveOnDay } = require('../../utils/promoRuleCondition')
 const { getStoreClock } = require('../../utils/businessDate')
@@ -730,12 +731,13 @@ const promoController = {
       const storeFilter = req.user?.roleType !== 'super_admin'
         ? (req.user?.store ? Number(req.user.store) : null)
         : (store && store !== '' ? Number(store) : null)
+      const outlets = await listStoreIds(req)
 
       if (storeFilter) {
         where[Op.and] = [campaignsAtOutlet(storeFilter)]
       }
 
-      const usageWhere = storeFilter ? usageAtOutlet(storeFilter) : {}
+      const usageWhere = outlets === null ? {} : { [Op.or]: (outlets.length ? outlets : [-1]).map(usageAtOutlet) }
 
       const [totalCampaigns, activeCampaigns, totalUsage, totalDiscountGiven] =
         await Promise.all([
@@ -768,9 +770,12 @@ const promoController = {
   async autoActivateCampaigns(req, res) {
     try {
       const now = new Date()
+      // An owner is a super_admin of the own business only.
+      const tenant = await promoTenantWhere(req)
 
       const campaignsToActivate = await db.promo_campaign.findAll({
         where: {
+          ...tenant,
           autoActivate: true,
           status: 'draft',
           startDate: { [Op.lte]: now },
@@ -787,6 +792,7 @@ const promoController = {
 
       const campaignsToExpire = await db.promo_campaign.findAll({
         where: {
+          ...tenant,
           status: 'active',
           endDate: { [Op.lt]: now }
         }

@@ -3,6 +3,8 @@ const router = express.Router()
 const thermalPrinterController = require('../controller/thermalPrinter')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
+const { authorizationContextMiddleware } = require('../../utils/authorizationContextMiddleware')
+const { requirePlatformAdmin } = require('../../utils/requirePlatformAdmin')
 const { validateStoreAccess } = require('../../utils/storeValidation')
 
 // All routes require authentication
@@ -30,10 +32,12 @@ router.get(
   thermalPrinterController.getPrinterStatus
 )
 
-// Configure printer (super_admin only)
+// Configure printer. One printer connection is shared by the whole server, so
+// this is the platform's, not a tenant owner's (also a "super_admin").
 router.post(
   '/configure',
-  requireRole('super_admin'),
+  authorizationContextMiddleware,
+  requirePlatformAdmin,
   thermalPrinterController.configurePrinter
 )
 
