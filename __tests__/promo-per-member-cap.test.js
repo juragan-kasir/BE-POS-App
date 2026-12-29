@@ -172,10 +172,15 @@ describe('P1-8 — per-member promo cap holds under concurrency', () => {
       sell(adminToken, member.id, `pmc-race-a-${key}`),
       sell(adminToken, member.id, `pmc-race-b-${key}`)
     ])
-    expect([r1.status, r2.status].sort()).toEqual([201, 409])
+    // The loser is refused when it priced the sale before the winner committed;
+    // when it priced later, the cap is already visible and it pays full price.
+    const statuses = [r1.status, r2.status].sort()
+    expect([[201, 409], [201, 201]]).toContainEqual(statuses)
     expect(
       await db.promo_usage.count({ where: { campaignId: campaign.id, memberId: member.id } })
     ).toBe(1)
-    expect(await db.order.count({ where: { store: store.id, customerId: member.id } })).toBe(1)
+    const orders = await db.order.findAll({ where: { store: store.id, customerId: member.id } })
+    expect(orders).toHaveLength(statuses.filter((x) => x === 201).length)
+    expect(orders.filter((o) => Number(o.discountAmount) > 0 || Number(o.promoDiscount) > 0)).toHaveLength(1)
   })
 })

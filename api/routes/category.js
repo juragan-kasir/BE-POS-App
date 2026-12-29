@@ -46,6 +46,7 @@ const uploadImage = multer({
 })
 
 const categoryController = require('../controller/category')
+const oneSaveAtATime = require('../../utils/oneSaveAtATime')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
 const { validateStoreAccess } = require('../../utils/storeValidation')
@@ -79,6 +80,7 @@ router.post(
   requireRole('super_admin', 'admin'),
   uploadImage.single('image'),
   validate(createCategorySchema),
+  oneSaveAtATime('category', (b) => b.name),
   categoryController.addNewCategory
 )
 
