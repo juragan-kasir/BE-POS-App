@@ -2,7 +2,7 @@ const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { emitToStore } = require('../service/socket')
-const { tenantArrayStoreWhere } = require('../../utils/tenantScope')
+const { listArrayStoreWhere, tenantArrayStoreWhere } = require('../../utils/tenantScope')
 
 const { nextQueueNumber } = require('../../utils/documentNumber')
 
@@ -10,16 +10,8 @@ const queueController = {
   async getQueueList(req, res) {
     try {
       const { search, status, priority, page = 1, limit = 20 } = req.query
-      const store = req.query.store
 
-      const where = {}
-      if (req.user?.roleType !== 'super_admin') {
-        if (req.user?.store) {
-          where.store = { [Op.contains]: [Number(req.user.store)] }
-        }
-      } else if (store && store !== '') {
-        where.store = { [Op.contains]: [Number(store)] }
-      }
+      const where = await listArrayStoreWhere(req)
 
       if (status && status !== 'all') {
         where.status = status
@@ -336,16 +328,8 @@ const queueController = {
 
   async getQueueStats(req, res) {
     try {
-      const store = req.query.store
 
-      const where = {}
-      if (req.user?.roleType !== 'super_admin') {
-        if (req.user?.store) {
-          where.store = { [Op.contains]: [Number(req.user.store)] }
-        }
-      } else if (store && store !== '') {
-        where.store = { [Op.contains]: [Number(store)] }
-      }
+      const where = await listArrayStoreWhere(req)
 
       const today = new Date()
       today.setHours(0, 0, 0, 0)

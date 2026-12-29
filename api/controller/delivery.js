@@ -4,6 +4,8 @@ const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
 const { emitToStore } = require('../service/socket')
 const {
+  listArrayStoreWhere,
+  listStoreWhere,
   scalarStoreScope,
   tenantArrayStoreWhere,
   tenantStoreWhere
@@ -16,16 +18,8 @@ const deliveryController = {
   async getDeliveryOrders(req, res) {
     try {
       const { search, status, source, page = 1, limit = 10 } = req.query
-      const store = req.query.store
 
-      const where = {}
-      if (req.user?.roleType !== 'super_admin') {
-        if (req.user?.store) {
-          where.store = Number(req.user.store)
-        }
-      } else if (store && store !== '') {
-        where.store = Number(store)
-      }
+      const where = await listStoreWhere(req)
 
       if (status && status !== 'all') {
         where.status = status
@@ -441,39 +435,15 @@ const deliveryController = {
   async getDrivers(req, res) {
     try {
       const { search, status, page = 1, limit = 10 } = req.query
-      const store = req.query.store
 
-      const where = {}
-      if (req.user?.roleType !== 'super_admin') {
-        if (req.user?.store) {
-          const storeId = Number(req.user.store)
-          where[Op.or] = [
-            { store: null },
-            { store: { [Op.contains]: [storeId] } },
-            db.sequelize.literal('"driver"."store" = \'[]\'::jsonb')
-          ]
-        }
-      } else if (store && store !== '') {
-        const storeId = Number(store)
-        where[Op.or] = [
-          { store: null },
-          { store: { [Op.contains]: [storeId] } },
-          db.sequelize.literal('"driver"."store" = \'[]\'::jsonb')
-        ]
-      }
+      const where = await listArrayStoreWhere(req, {}, { includeShared: true })
 
       if (search) {
-        const searchClause = [
+        where[Op.or] = [
           { name: { [Op.iLike]: `%${search}%` } },
           { phone: { [Op.iLike]: `%${search}%` } },
           { vehiclePlate: { [Op.iLike]: `%${search}%` } }
         ]
-        if (where[Op.or]) {
-          where[Op.and] = [{ [Op.or]: where[Op.or] }, { [Op.or]: searchClause }]
-          delete where[Op.or]
-        } else {
-          where[Op.or] = searchClause
-        }
       }
       if (status && status !== 'all') {
         where.status = status
@@ -820,13 +790,7 @@ const deliveryController = {
 
   async getDeliveryStats(req, res) {
     try {
-      const store = req.query.store
-      const where = {}
-      if (store && store !== '' && req.user?.roleType === 'super_admin') {
-        where.store = Number(store)
-      } else if (req.user?.roleType !== 'super_admin' && req.user?.store) {
-        where.store = Number(req.user.store)
-      }
+      const where = await listStoreWhere(req)
 
       const [
         total,
@@ -846,33 +810,9 @@ const deliveryController = {
         db.delivery_order.count({ where: { ...where, status: 'cancelled' } })
       ])
 
-      const totalDrivers = await db.driver.count({
-        where:
-          store && store !== ''
-            ? {
-                [Op.or]: [
-                  { store: null },
-                  { store: { [Op.contains]: [Number(store)] } },
-                  db.sequelize.literal('"driver"."store" = \'[]\'::jsonb')
-                ]
-              }
-            : {}
-      })
-
-      const activeDrivers = await db.driver.count({
-        where: {
-          status: 'active',
-          ...(store && store !== ''
-            ? {
-                [Op.or]: [
-                  { store: null },
-                  { store: { [Op.contains]: [Number(store)] } },
-                  db.sequelize.literal('"driver"."store" = \'[]\'::jsonb')
-                ]
-              }
-            : {})
-        }
-      })
+      const driverWhere = await listArrayStoreWhere(req, {}, { includeShared: true })
+      const totalDrivers = await db.driver.count({ where: driverWhere })
+      const activeDrivers = await db.driver.count({ where: { ...driverWhere, status: 'active' } })
 
       return res.status(200).json({
         success: true,

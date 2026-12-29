@@ -1,7 +1,7 @@
 const db = require('../../db/models')
 const { Op } = require('sequelize')
 const { enrichAuditFields } = require('../../utils/auditFields')
-const { arrayStoreScope } = require('../../utils/tenantScope')
+const { arrayStoreScope, listArrayStoreWhere } = require('../../utils/tenantScope')
 const { DEFAULT_TIMEZONE, getStoreDayBounds, getStoreLocalDate } = require('../../utils/businessDate')
 
 const calculateGrade = (score) => {
@@ -16,16 +16,8 @@ const supplierPerformanceController = {
   async getSupplierScores(req, res) {
     try {
       const { search, period, grade, page = 1, limit = 10 } = req.query
-      const store = req.query.store
 
-      const where = {}
-      if (req.user?.roleType !== 'super_admin') {
-        if (req.user?.store) {
-          where.store = { [Op.contains]: [Number(req.user.store)] }
-        }
-      } else if (store && store !== '') {
-        where.store = { [Op.contains]: [Number(store)] }
-      }
+      const where = await listArrayStoreWhere(req)
 
       if (period && period !== 'all') {
         where.period = period
@@ -465,16 +457,8 @@ const supplierPerformanceController = {
   async getSupplierPerformanceSummary(req, res) {
     try {
       const { supplierId } = req.params
-      const store = req.query.store
 
-      const where = { supplierId: Number(supplierId) }
-      if (req.user?.roleType !== 'super_admin') {
-        if (req.user?.store) {
-          where.store = { [Op.contains]: [Number(req.user.store)] }
-        }
-      } else if (store && store !== '') {
-        where.store = { [Op.contains]: [Number(store)] }
-      }
+      const where = await listArrayStoreWhere(req, { supplierId: Number(supplierId) })
 
       const scores = await db.supplier_score.findAll({
         where,
@@ -523,18 +507,10 @@ const supplierPerformanceController = {
 
   async getTopSuppliers(req, res) {
     try {
-      const store = req.query.store
       const period = req.query.period || 'all_time'
       const limit = parseInt(req.query.limit) || 5
 
-      const where = { period }
-      if (req.user?.roleType !== 'super_admin') {
-        if (req.user?.store) {
-          where.store = { [Op.contains]: [Number(req.user.store)] }
-        }
-      } else if (store && store !== '') {
-        where.store = { [Op.contains]: [Number(store)] }
-      }
+      const where = await listArrayStoreWhere(req, { period })
 
       const topSuppliers = await db.supplier_score.findAll({
         where,
