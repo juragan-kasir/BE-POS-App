@@ -164,6 +164,7 @@ const CATALOG = {
       menu('/cashier', 'Kasir'),
       menu('/customers', 'Pelanggan'),
       menu('/employees', 'Akun Kasir'),
+      menu('/expenses', 'Pengeluaran'),
       menu('/catalog', 'Katalog'),
       menu('/reports', 'Laporan'),
       menu('/settings', 'Pengaturan'),
@@ -182,6 +183,7 @@ const CATALOG = {
       menu('/products', 'Produk'),
       menu('/shift', 'Shift'),
       menu('/employees', 'Karyawan'),
+      menu('/expenses', 'Pengeluaran'),
       menu('/settings', 'Pengaturan')
     ],
     modules: [

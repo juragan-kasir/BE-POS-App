@@ -14,6 +14,7 @@ const {
 const { toStoreRangeBound } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { otherStaffActivity } = require('../service/registerOtherStaff')
+const { CASH_EXPENSE_RULE_EXCLUSIONS, notDeletedByEndSql } = require('../service/drawerExpense')
 
 // P1 (DR-PAY-ATTR-06): payment-breakdown bucketing speaks canonical
 // methods. Historical rows whose tender cannot be mapped are summed into
@@ -155,24 +156,6 @@ async function performTableResetCleanup(store) {
 // cashSalesReceived is NET CASH RETAINED IN THE DRAWER (cashReceived minus
 // changeGiven), never gross customer tender — do not sum raw cashReceived
 // alone for any expected-cash purpose.
-// BA-02 (BR-LDY-024): a laundry pays an expense out of the drawer when it is
-// paid; expense.markPaid then books it as a cash_movement (petty_cash) on the
-// open register, which the movement totals below already subtract. The
-// F&B rule (BR-CASH-004: approved cash expenses CREATED during the session)
-// must therefore skip laundry outlets and any expense paid from a drawer, or
-// the same money would count twice (or count while still unpaid).
-const CASH_EXPENSE_RULE_EXCLUSIONS = `
-        AND NOT EXISTS (SELECT 1 FROM location l JOIN tenant tn ON tn.id = l."tenantId"
-                         WHERE l.id = expense."store" AND tn."businessType" = 'laundry')
-        AND NOT EXISTS (SELECT 1 FROM expense_payment ep
-                          JOIN cash_movement cm ON cm."idempotencyKey" = 'expense-payment:' || ep.id
-                         WHERE ep."expenseId" = expense.id)`
-
-// A deleted expense was never paid out of this drawer. One deleted after the
-// shift closed still counts there, so a closed shift keeps its figures.
-const notDeletedByEndSql = (prefix = '') =>
-  `(${prefix}"deletedAt" IS NULL OR ${prefix}"deletedAt" > :endAt)`
-
 async function computeCashLedgerSummary({
   registerId,
   store,

@@ -49,7 +49,7 @@ const dailyWageFailure = (res, error) => {
 }
 
 // BA-02: cash_movement.idempotencyKey of a drawer-paid expense payment.
-// Also read by cashRegister.js (CASH_EXPENSE_RULE_EXCLUSIONS).
+// Also read by service/drawerExpense.js (CASH_EXPENSE_RULE_EXCLUSIONS).
 const EXPENSE_PAYMENT_KEY = 'expense-payment:'
 
 // BA-02 / E-59: the active drawer cash-outs of an expense's payments. Each is
