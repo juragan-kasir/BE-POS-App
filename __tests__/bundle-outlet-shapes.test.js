@@ -7,6 +7,7 @@ process.env.VERCEL = 'true'
 // a bundle as text (`store: "7"`) or null for "Semua Toko". Every screen that
 // offers bundles must agree on where one is sold, and "all outlets" means the
 // outlets of that business, never another one.
+const crypto = require('crypto')
 const request = require('supertest')
 const { signSessionToken } = require('../test-helpers/authSession')
 const app = require('../api/index')
@@ -121,4 +122,18 @@ test('a "Semua Toko" bundle saved before its business was recorded still belongs
   await db.product_bundle.update({ tenantId: null }, { where: { id }, hooks: false })
   expect(await seenAt(a, a.stores[0].id, id)).toEqual(everywhere)
   expect(await seenAt(b, b.stores[0].id, id)).toEqual(nowhere)
+})
+
+test('a random code already in use is drawn again, not a failed save', async () => {
+  const draws = [1234, 1234, 5678]
+  const rnd = jest.spyOn(crypto, 'randomInt').mockImplementation(() => draws.shift() ?? 9999)
+  const old = jest.spyOn(Math, 'random').mockReturnValue(0.1234)
+  try {
+    const first = await db.product_bundle.findByPk(await addBundle(a, null))
+    const second = await db.product_bundle.findByPk(await addBundle(a, null))
+    expect([first.sku.slice(-5), second.sku.slice(-5)]).toEqual(['-1234', '-5678'])
+  } finally {
+    rnd.mockRestore()
+    old.mockRestore()
+  }
 })
