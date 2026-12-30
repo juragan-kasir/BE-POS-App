@@ -111,6 +111,25 @@ describe('selling on credit', () => {
     expect(shown.storeCredit).toMatchObject({ total: 100000, paid: 0, outstanding: 100000, status: 'UNPAID' })
   })
 
+  test('the sales list says what is still owed, until it is paid off', async () => {
+    const member = await newMember()
+    const order = await sold(member, 1)
+    const paidNow = await sold(null, 1, undefined, { storeCredit: undefined, paymentMethod: 'cash', cashAmount: 50000, changeAmount: 0 })
+    const listed = async (extra = '') => {
+      const res = await send('get', `/order/get-orders?store=${store.id}&limit=200${extra}`)
+      expect(res.status).toBe(200)
+      return (id) => res.body.data.find((o) => o.id === id)
+    }
+    const before = await listed()
+    expect(before(order.id)).toMatchObject({ status: 'paid', storeCredit: { total: 50000, paid: 0, outstanding: 50000, status: 'UNPAID' } })
+    expect(before(order.id).items).toHaveLength(1)
+    expect(before(paidNow.id)).not.toHaveProperty('storeCredit')
+    expect((await pay(member, 20000)).status).toBe(201)
+    expect((await listed(`&cashRegisterId=${order.cashRegisterId}`))(order.id)).toMatchObject({ paymentMethods: ['STORE_CREDIT'], storeCredit: { paid: 20000, outstanding: 30000, status: 'PARTIAL' } })
+    expect((await pay(member, 30000)).status).toBe(201)
+    expect((await listed())(order.id).storeCredit).toMatchObject({ outstanding: 0, status: 'PAID' })
+  })
+
   test('with a cash down payment: only that is in the drawer, change included', async () => {
     const member = await newMember()
     const cash = await drawer()

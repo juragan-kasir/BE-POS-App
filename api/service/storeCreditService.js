@@ -417,18 +417,34 @@ const memberDetail = async ({ store, memberId }) => {
   }
 }
 
+const debtShape = (debt) => ({
+  id: debt.id,
+  total: Number(debt.totalAmount),
+  paid: Number(debt.paidAmount),
+  outstanding: Number(debt.outstandingAmount),
+  dueDate: debt.dueDate,
+  status: debt.status
+})
+
 /** The debt of one sale, for its detail page. Null when it was not on credit. */
 const orderDebt = async (order) => {
   if (order.paymentMethod !== STORE_CREDIT) return null
   const debt = await debtOfOrder(order.id)
-  return debt && {
-    id: debt.id,
-    total: Number(debt.totalAmount),
-    paid: Number(debt.paidAmount),
-    outstanding: Number(debt.outstandingAmount),
-    dueDate: debt.dueDate,
-    status: debt.status
-  }
+  return debt && debtShape(debt)
+}
+
+/**
+ * A list of sales, each credit sale with its debt: the sale itself is `paid`
+ * from day one, so without this the history calls an unpaid debt settled.
+ */
+const withDebts = async (orders) => {
+  const ids = orders.filter((o) => o.paymentMethod === STORE_CREDIT).map((o) => o.id)
+  if (!ids.length) return orders
+  const debts = await db.accounts_receivable.findAll({ where: { orderId: ids, creditTerm: TERM } })
+  const byOrder = new Map(debts.map((debt) => [Number(debt.orderId), debtShape(debt)]))
+  return orders.map((o) =>
+    byOrder.has(Number(o.id)) ? { ...(o.toJSON ? o.toJSON() : o), storeCredit: byOrder.get(Number(o.id)) } : o
+  )
 }
 
 /** Instalments as cash-flow rows ({ typePayment, total }): the sale itself brought no money in. */
@@ -458,5 +474,6 @@ module.exports = {
   listMembers,
   memberDetail,
   orderDebt,
+  withDebts,
   collectedByMethod
 }
