@@ -134,7 +134,7 @@ const CATALOG = {
       mod('expenses', 'Pengeluaran', ALL, [menu('/finance/expenses', 'Pengeluaran')], { api: ['/expense', '/expense-category'], sharedReads: ['/expense', '/expense-category'] }),
       mod('finance.pnl', 'Laba rugi', ALL, [menu('/finance/profit-loss', 'Laba rugi')], { api: ['/accounting/income-statement'] }),
       mod('promo', 'Promo', MEDIUM_UP, [menu('/management/promos', 'Promo')], { api: ['/promo'], sharedReads: ['/promo'] }),
-      mod('finance.cash', 'Kas & bank', MEDIUM_UP, [menu('/finance/cash', 'Kas & bank')], { api: ['/cash-register/:id/movement'] }),
+      mod('finance.cash', 'Kas & bank', MEDIUM_UP, [menu('/finance/cash', 'Kas & bank')], { api: ['/cash-register/:id/movement', '/accounting/owner-money', '/accounting/opening-balance'] }),
       mod('hr', 'Karyawan & shift', MEDIUM_UP, [menu('/management/employees', 'Karyawan'), menu('/management/shifts', 'Rekap shift')], { api: ['/employee'], sharedReads: ['/employee'] }),
       mod('finance.budget', 'Anggaran', FULL_ONLY, [menu('/finance/budgets', 'Anggaran')])
     ]

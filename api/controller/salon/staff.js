@@ -5,6 +5,7 @@ const { Op } = require('sequelize')
 const db = require('../../../db/models')
 const { salonRoute, withStatus } = require('./http')
 const { SalonError } = require('../../service/salonContext')
+const { freeEmployeeNumber } = require('../../../utils/employeeNumber')
 const {
   StaffInput,
   StaffProfileInput,
@@ -175,7 +176,7 @@ exports.createStaff = salonRoute({ perm: 'employee.manage', store: true }, async
         store: store.id,
         position: position.id,
         status: 'active',
-        employeeID: String(crypto.randomInt(100000, 999999)),
+        employeeID: await freeEmployeeNumber(t),
         createdBy: user.id
       },
       { transaction: t }

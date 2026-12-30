@@ -58,6 +58,48 @@ describe('an employee without an email', () => {
   })
 })
 
+describe('a drawn employee number that is already taken', () => {
+  const crypto = require('crypto')
+  afterEach(() => jest.restoreAllMocks())
+  // The first draw returns `number`, later draws are really random.
+  const drawFirst = (number) => {
+    const real = crypto.randomInt
+    let first = true
+    jest.spyOn(crypto, 'randomInt').mockImplementation((...args) => {
+      if (args[0] === 100000 && first) { first = false; return Number(number) }
+      return real(...args)
+    })
+    jest.spyOn(Math, 'random').mockReturnValueOnce((Number(number) - 100000) / 900000 + 1e-9)
+  }
+
+  test('adding an employee draws again, also when the holder was deleted', async () => {
+    const holder = await db.user.findByPk((await add({})).body.data.id)
+    drawFirst(holder.employeeID)
+    const next = await add({})
+    expect(next.status).toBe(200)
+    expect((await db.user.findByPk(next.body.data.id)).employeeID).not.toBe(holder.employeeID)
+
+    jest.restoreAllMocks()
+    await holder.destroy()
+    drawFirst(holder.employeeID)
+    expect((await add({})).status).toBe(200)
+  })
+
+  test('typing the number of a deleted employee is refused, not an error', async () => {
+    const holder = await db.user.findByPk((await add({})).body.data.id)
+    await holder.destroy()
+    expect((await add({ employeeId: holder.employeeID })).status).toBe(409)
+  })
+
+  test('the number suggested by the form is free', async () => {
+    const holder = await db.user.findByPk((await add({})).body.data.id)
+    drawFirst(holder.employeeID)
+    const res = await call('get', '/auth/generate-employee-id', ownerToken)
+    expect(res.status).toBe(200)
+    expect(JSON.stringify(res.body)).not.toContain(holder.employeeID)
+  })
+})
+
 describe('an owner manages the staff of every outlet of the business', () => {
   let id
   beforeAll(async () => { id = (await add({ store: branch.id })).body.data.id })

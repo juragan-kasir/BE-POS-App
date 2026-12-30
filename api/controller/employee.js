@@ -12,6 +12,7 @@ const {
 const { createNotification } = require('../../utils/createNotification')
 const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
+const { freeEmployeeNumber } = require('../../utils/employeeNumber')
 const {
   syncEmployeeShift,
   validateShiftMembership,
@@ -297,7 +298,8 @@ exports.addEmployee = async (req, res) => {
     const employeeID = body?.employeeID || body?.employeeId
     if (employeeID) {
       const existingEmployeeID = await User.findOne({
-        where: { employeeID }
+        where: { employeeID },
+        paranoid: false
       })
       if (existingEmployeeID) {
         return res.status(409).json({
@@ -351,7 +353,7 @@ exports.addEmployee = async (req, res) => {
     const employeeId =
       body?.employeeID ||
       body?.employeeId ||
-      String(crypto.randomInt(100000, 999999))
+      (await freeEmployeeNumber())
 
     const isDraft = (body?.status || 'active') === 'draft'
     const draftSuffix = isDraft ? `draft-${employeeId}` : null
