@@ -16,7 +16,13 @@ const {
   attemptJob,
   recordImmediateAttempt
 } = require('../service/accountingOutboxService')
-const { normalizePaymentMethod, requiresTenderReference } = require('../service/canonicalPayment')
+const {
+  STORE_CREDIT,
+  ledgerMethod,
+  normalizePaymentMethod,
+  requiresTenderReference
+} = require('../service/canonicalPayment')
+const storeCreditService = require('../service/storeCreditService')
 const { resolveAttributedRegister } = require('../service/settlementAttribution')
 const { reverseEarnedPoints, adjustMemberPoints, restoreRedeemedPoints } = require('../service/loyaltyService')
 const { planOriginalTenderRefund, isOrderHeaderMethod } = require('../service/returnRefundPlan')
@@ -794,7 +800,7 @@ const salesReturnController = {
               throw approvalError(409, plan.message, plan.code)
             }
             parts = plan.parts.map((p) => ({
-              method: normalizePaymentMethod(p.row.typePayment),
+              method: ledgerMethod(p.row.typePayment),
               amount: p.amount,
               paymentMethodName: p.row.paymentMethodName ?? null,
               settlementId: p.row.id
@@ -808,6 +814,29 @@ const salesReturnController = {
                 settlementId: null
               }
             ]
+          }
+          // BR-CRD-004: the debt goes down first; only what the customer has
+          // already paid is given back (in cash unless staff chose otherwise).
+          const debtCut = order.paymentMethod === STORE_CREDIT
+            ? await storeCreditService.lowerDebtForReturn({
+              orderId: order.id,
+              returnId: ret.id,
+              amount: Math.abs(Number(ret.refundAmount)),
+              userId: req.user?.id,
+              transaction
+            })
+            : 0
+          if (order.paymentMethod === STORE_CREDIT) {
+            let cut = debtCut
+            parts = parts.flatMap((part) => {
+              const off = Math.min(cut, part.amount)
+              cut -= off
+              const back = part.amount - off
+              return [
+                ...(off ? [{ ...part, method: STORE_CREDIT, amount: off }] : []),
+                ...(back ? [{ ...part, method: part.method === STORE_CREDIT ? 'CASH' : part.method, amount: back }] : [])
+              ]
+            }).map((part) => ({ ...part, paymentMethodName: part.method === 'CASH' ? null : part.paymentMethodName }))
           }
           // BA gap 009 (DR-23 §D/§G, DR-13): a non-cash refund carries its
           // external reference (OTHER: a description) so it stays
@@ -860,7 +889,7 @@ const salesReturnController = {
                 paymentMethodName: part.paymentMethodName,
                 amount: -Math.abs(part.amount),
                 referenceNumber:
-                  part.method === 'CASH' || part.method === 'POINTS' ? null : trimmedReference || null,
+                  ['CASH', 'POINTS', STORE_CREDIT].includes(part.method) ? null : trimmedReference || null,
                 cashRegisterId: refundRegisterId,
                 notes: part.settlementId
                   ? `Refund for return ${ret.returnNumber} (settlement #${part.settlementId})`

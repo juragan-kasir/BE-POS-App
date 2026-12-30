@@ -586,6 +586,14 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20261231000001-stock-transfer-ingredient.js'],
     // The transfer screens select the new columns, so run B48 BEFORE the merge.
     openGates: []
+  }),
+  B49: deepFreeze({
+    id: 'B49',
+    title: 'Store credit (kas bon) as a ledger tender',
+    expectedCount: 1,
+    migrations: ['20270101000001-store-credit-tender.js'],
+    // Until B49 runs only a credit sale is refused; everything else works.
+    openGates: []
   })
 })
 
@@ -636,7 +644,8 @@ const BATCH_ORDER = Object.freeze([
   'B45',
   'B46',
   'B47',
-  'B48'
+  'B48',
+  'B49'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

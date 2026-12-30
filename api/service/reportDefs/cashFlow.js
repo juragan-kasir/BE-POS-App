@@ -2,6 +2,7 @@
 const db = require('../../../db/models')
 const { assertReportStore, getReportStores } = require('./getReportStore')
 const { bucketCashFlowTenders } = require('../canonicalPayment')
+const { collectedByMethod } = require('../storeCreditService')
 const { DEFAULT_TIMEZONE, getStoreDayBounds } = require('../../../utils/businessDate')
 
 const defaultColumns = [
@@ -61,7 +62,10 @@ const getData = async (req) => {
     qris: penerimaanQris,
     transfer: penerimaanTransfer,
     lainnya
-  } = bucketCashFlowTenders(paymentRows)
+  } = bucketCashFlowTenders([
+    ...paymentRows,
+    ...(await collectedByMethod({ stores, startDate: replacements.startDate, endDate: replacements.endDate }))
+  ])
 
   const expReplacements = {}
   let expConditions = `"status" = 'approved' AND "isActive" IS NOT FALSE AND "deletedAt" IS NULL`

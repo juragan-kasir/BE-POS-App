@@ -3,6 +3,7 @@ const Member = db.member
 const { Op } = require('sequelize')
 const { createAudit } = require('../../utils/auditLog')
 const { enrichAuditFields } = require('../../utils/auditFields')
+const { owedBy } = require('../service/storeCreditService')
 const {
   callerStoreIds,
   storeIdsCondition,
@@ -575,6 +576,15 @@ exports.deleteMember = async (req, res) => {
       return res.status(403).json({
         success: false,
         message: 'Anda tidak memiliki akses untuk menghapus member ini'
+      })
+    }
+
+    // BR-CRD-003: deleting the member would leave a debt nobody can collect.
+    if ((await owedBy(member.id)) > 0) {
+      return res.status(409).json({
+        success: false,
+        code: 'MEMBER_HAS_DEBT',
+        message: 'Member ini masih punya kas bon. Lunasi atau hapus piutangnya dulu'
       })
     }
 

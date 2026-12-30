@@ -1,6 +1,6 @@
 'use strict'
 const db = require('../../db/models')
-const { reportingBucket } = require('./canonicalPayment')
+const { STORE_CREDIT, reportingBucket } = require('./canonicalPayment')
 const { lineHppSql, refundLinesSql } = require('../../utils/refundSql')
 const { toStoreDateOnly } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
@@ -145,6 +145,13 @@ const DEFAULT_ACCOUNTS = [
     type: 'expense',
     normalBalance: 'debit',
     description: 'Beban gaji'
+  },
+  {
+    code: '6200',
+    name: 'Bad Debt Expense',
+    type: 'expense',
+    normalBalance: 'debit',
+    description: 'Piutang macet yang dihapus'
   },
   {
     code: '6900',
@@ -475,8 +482,10 @@ async function reversePurchaseJournal({
 // CONFIG]); they, and any unresolvable legacy tender, keep the pre-DR-23
 // class 1000 rather than an invented account.
 const NON_CASH_CLEARING_METHODS = new Set(['CARD', 'BANK_TRANSFER', 'E_WALLET', 'QRIS'])
-const tenderAccountCode = (method) =>
-  NON_CASH_CLEARING_METHODS.has(reportingBucket(method)) ? '1400' : '1000'
+const tenderAccountCode = (method) => {
+  if (method === STORE_CREDIT) return '1100' // BR-CRD-002: owed, not received
+  return NON_CASH_CLEARING_METHODS.has(reportingBucket(method)) ? '1400' : '1000'
+}
 
 // The journal is a projection of the ledger: one debit per tender class,
 // from the order's settlement rows (mixed tender via splits → one line per
@@ -886,12 +895,19 @@ async function postSalesReturnJournal({
     const isCashRefund = ['cash', 'tunai', 'banknote'].includes(
       String(refundMethod || 'cash').toLowerCase()
     )
-    const payoutAcc = await findOrCreateAccount(
-      store,
-      isCashRefund ? '1000' : '1400'
-    )
-    if (!revenueAcc || !payoutAcc) return null
-    const payoutName = isCashRefund ? 'Cash' : 'Bank & E-Wallet'
+    // BR-CRD-004: on a credit sale the refund rows say how much came off the
+    // debt and how much was paid out.
+    const refundRows = await db.transaction.findAll({ where: { salesReturnId: returnId }, attributes: ['typePayment', 'amount'] })
+    const payouts = new Map()
+    if (refundRows.some((r) => r.typePayment === STORE_CREDIT)) {
+      for (const r of refundRows) {
+        const code = tenderAccountCode(r.typePayment)
+        payouts.set(code, toNumber((payouts.get(code) || 0) - Number(r.amount)))
+      }
+    } else {
+      payouts.set(isCashRefund ? '1000' : '1400', refund)
+    }
+    if (!revenueAcc) return null
     for (const [code, amount, what] of [
       ['4000', toNumber(refund - taxReturned - serviceReturned), 'revenue'],
       ['2100', taxReturned, 'tax'],
@@ -907,14 +923,12 @@ async function postSalesReturnJournal({
         description: `Refund ${what} for ${returnNumber}`
       })
     }
-    lines.push(
-      {
-        account: payoutAcc.id,
-        debit: 0,
-        credit: refund,
-        description: `${payoutName} refunded for ${returnNumber}`
-      }
-    )
+    for (const [code, amount] of payouts) {
+      const payoutAcc = await findOrCreateAccount(store, code)
+      if (!payoutAcc) return null
+      const what = { 1000: 'Cash refunded', 1100: 'Debt lowered', 1400: 'Bank & E-Wallet refunded' }[code]
+      lines.push({ account: payoutAcc.id, debit: 0, credit: amount, description: `${what} for ${returnNumber}` })
+    }
   }
   if (cogsReturned > 0) {
     const inventoryAcc = await findOrCreateAccount(store, '1200')
@@ -1559,7 +1573,29 @@ async function postCashVarianceJournal({ registerId, createdBy }) {
   })
 }
 
+// BR-CRD-002/005: an instalment moves money from Receivables to Cash or Bank;
+// a written-off debt becomes an expense.
+async function postStoreCreditJournal({ store, paymentId, amount, kind, method, name, date, createdBy }) {
+  const paid = kind === 'payment'
+  const debit = await findOrCreateAccount(store, paid ? tenderAccountCode(method) : '6200', {}, createdBy)
+  const receivable = await findOrCreateAccount(store, '1100', {}, createdBy)
+  const description = paid ? `Bayar kas bon ${name}` : `Piutang macet ${name}`
+  return createJournalEntry({
+    store,
+    date,
+    description,
+    sourceType: paid ? 'store_credit_payment' : 'store_credit_write_off',
+    referenceId: paymentId,
+    lines: [
+      { account: debit.id, debit: toNumber(amount), credit: 0, description },
+      { account: receivable.id, debit: 0, credit: toNumber(amount), description }
+    ],
+    createdBy
+  })
+}
+
 module.exports = {
+  postStoreCreditJournal,
   postCashVarianceJournal,
   cashMovementAccountCode,
   postCashMovementJournal,

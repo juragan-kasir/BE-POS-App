@@ -6,6 +6,15 @@ const { assertIntegerRupiah } = require('../../utils/moneyGuard')
 const { toStoreDateOnly } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 
+// A kas bon has its own page: paying, editing or deleting it here would skip
+// the drawer and the books (BR-CRD-002).
+const { TERM: KASBON } = require('../service/storeCreditService')
+const KASBON_REFUSAL = {
+  success: false,
+  code: 'USE_STORE_CREDIT',
+  message: 'Kas bon diurus di halaman kas bon member'
+}
+
 const accountsReceivableController = {
   async list(req, res) {
     try {
@@ -275,6 +284,11 @@ const accountsReceivableController = {
             .json({ success: false, message: 'AR not found' })
         }
 
+        if (ar.creditTerm === KASBON) {
+          await t.rollback()
+          return res.status(409).json(KASBON_REFUSAL)
+        }
+
         if (ar.status === 'PAID') {
           await t.rollback()
           return res
@@ -455,6 +469,7 @@ const accountsReceivableController = {
       if (!ar) {
         return res.status(404).json({ success: false, message: 'AR not found' })
       }
+      if (ar.creditTerm === KASBON) return res.status(409).json(KASBON_REFUSAL)
 
       const updates = {}
       if (dueDate) updates.dueDate = dueDate
@@ -517,6 +532,11 @@ const accountsReceivableController = {
         if (!ar) {
           await t.rollback()
           return res.status(404).json({ success: false, message: 'AR not found' })
+        }
+
+        if (ar.creditTerm === KASBON) {
+          await t.rollback()
+          return res.status(409).json(KASBON_REFUSAL)
         }
 
         // F-PAY-2: deleting a financially effective AR would orphan its
