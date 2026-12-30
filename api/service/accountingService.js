@@ -1531,7 +1531,36 @@ async function postCashMovementJournal({ movementId, date, createdBy }) {
   })
 }
 
+// BR-FIN-017: the drawer held more or less than it should. Cash follows the
+// counted money; the difference is Cash Over/Short, on the day of the close.
+async function postCashVarianceJournal({ registerId, createdBy }) {
+  const register = await db.cashRegister.findByPk(registerId)
+  if (!register) throw new Error(`Cash register ${registerId} not found`)
+  const variance = toNumber(register.variance)
+  if (variance === 0) return null
+
+  const { store } = register
+  const cash = await findOrCreateAccount(store, '1000', {}, createdBy)
+  const overShort = await findOrCreateAccount(store, '6900', {}, createdBy)
+  const over = Math.max(variance, 0)
+  const short = Math.max(-variance, 0)
+  const description = `Selisih kas tutup laci #${register.id}`
+  return createJournalEntry({
+    store,
+    date: register.closedAt,
+    description,
+    sourceType: 'cash_variance',
+    referenceId: register.id,
+    lines: [
+      { account: cash.id, debit: over, credit: short, description },
+      { account: overShort.id, debit: short, credit: over, description }
+    ],
+    createdBy
+  })
+}
+
 module.exports = {
+  postCashVarianceJournal,
   cashMovementAccountCode,
   postCashMovementJournal,
   postStockTransferJournal,
