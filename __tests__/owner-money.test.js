@@ -211,6 +211,8 @@ describe('money in the drawer', () => {
         expect(res.body.data.status).toBe('pending_approval')
         const { waiting } = await page()
         expect(waiting.movements).toEqual([expect.objectContaining({ id: res.body.data.id, amount: 600000, by: 'owm' })])
+        const early = await closeDrawer(register, 1)
+        expect([early.status, early.body.code]).toEqual([409, 'MOVEMENT_PENDING'])
         expect((await send('post', `/cash-register/movement/${res.body.data.id}/decide`, { decision: 'reject' })).status).toBe(200)
       })
     ).toEqual({})

@@ -1104,6 +1104,7 @@ const cashRegisterController = {
               'Cannot close: this register has cash movements awaiting approval'
             )
             e.statusCode = 409
+            e.code = 'MOVEMENT_PENDING'
             throw e
           }
 
@@ -1305,6 +1306,7 @@ const cashRegisterController = {
       console.log(error)
       return res.status(error.statusCode || 500).json({
         success: false,
+        ...(error.statusCode && error.code ? { code: error.code } : {}),
         message: error.message || 'Internal server error'
       })
     }
