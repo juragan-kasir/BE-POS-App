@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { createdOnDays } = require('../../utils/storeTimezone')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { labelIngredientUnits, restockLine, stockUnitOf } = require('../../utils/stockUnit')
 const { Op } = require('sequelize')
@@ -76,11 +77,8 @@ const stockHistoryController = {
         where.ingredient = ingredient
       }
 
-      if (startDate || endDate) {
-        where.createdAt = {}
-        if (startDate) where.createdAt[Op.gte] = new Date(startDate)
-        if (endDate) where.createdAt[Op.lte] = new Date(endDate + 'T23:59:59')
-      }
+      const createdAt = await createdOnDays(req.storeId || queryStore, startDate, endDate)
+      if (createdAt) where.createdAt = createdAt
 
       const offset = (parseInt(page) - 1) * parseInt(limit)
 

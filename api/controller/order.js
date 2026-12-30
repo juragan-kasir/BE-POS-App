@@ -26,7 +26,7 @@ const { adjustMemberPoints, maybeUpgradeMemberTier, computeEarnedPoints, awardEa
 const { incrementPromoUsage } = require('../service/promoUsageService')
 const { buyXGetYCondition, spendThreshold } = require('../../utils/promoRuleCondition')
 const { getStoreClock, getStoreLocalDate } = require('../../utils/businessDate')
-const { resolveStoreTimezone } = require('../../utils/storeTimezone')
+const { createdOnDays, resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { completedSaleSql, firstSettledInRegisterSql } = require('../../utils/completedSaleSql')
 const {
   enqueueAccountingJob,
@@ -2920,18 +2920,9 @@ exports.getOrdersByStore = async (req, res) => {
         }
       }
     } else {
-      if (date) {
-        where.createdAt = {
-          [require('sequelize').Op.gte]: new Date(date + ' 00:00:00'),
-          [require('sequelize').Op.lte]: new Date(date + ' 23:59:59')
-        }
-      }
-    if (startDate && endDate) {
-      where.createdAt = {
-        [require('sequelize').Op.gte]: new Date(startDate + ' 00:00:00'),
-        [require('sequelize').Op.lte]: new Date(endDate + ' 23:59:59')
-      }
-    }
+      const range = startDate && endDate ? [startDate, endDate] : [date, date]
+      const createdAt = await createdOnDays(storeScope[0], ...range)
+      if (createdAt) where.createdAt = createdAt
     }
     if (table) {
       where.tableId = table
