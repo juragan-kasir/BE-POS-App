@@ -108,6 +108,9 @@ const PREFIX_MODEL = {
   '/booking/resources/': 'booking_resource',
   '/booking/packages/': 'booking_package',
   '/booking/bookings/': 'booking',
+  // Store credit (BR-CRD): debts are accounts_receivable rows.
+  '/store-credit/member/': 'member',
+  '/store-credit/debt/': 'accounts_receivable',
   // DR-33: platform console routes take a tenant id (platform admins only).
   '/platform/tenants/': 'tenant'
 }
@@ -375,6 +378,20 @@ beforeAll(async () => {
     { hooks: false }
   )
   created.push(['booking', victims.booking.id])
+  // An open store-credit debt: anything else is refused for its kind, not its owner.
+  victims.accounts_receivable = await db.accounts_receivable.create({
+    store: victimStore.id,
+    orderId: (await seed('order')).id,
+    customerId: (await seed('member')).id,
+    customerName: `${MARK}-C`.slice(0, 60),
+    invoiceNo: `${MARK}-KB`.slice(0, 30),
+    creditTerm: 'KASBON',
+    totalAmount: 1000,
+    paidAmount: 0,
+    outstandingAmount: 1000,
+    status: 'UNPAID'
+  })
+  created.push(['accounts_receivable', victims.accounts_receivable.id])
 
   const owner = await db.user.create({
     userName: `sweep_owner_${RUN}`,

@@ -114,8 +114,13 @@ describe('selling on credit', () => {
   test('with a cash down payment: only that is in the drawer, change included', async () => {
     const member = await newMember()
     const cash = await drawer()
-    expect(await change(() => sold(member, 2, { downPayment: 30000, dueDate: TODAY }, { paymentMethod: 'cash', cashAmount: 50000, changeAmount: 20000 })))
+    let order
+    expect(await change(async () => { order = await sold(member, 2, { downPayment: 30000, dueDate: TODAY }, { paymentMethod: 'cash', cashAmount: 50000, changeAmount: 20000 }) }))
       .toMatchObject({ cash: 30000, owed: 70000 })
+    expect((await send('get', `/receipt/order/${order.id}`)).body.data).toMatchObject({
+      total: 100000, paymentMethod: 'Kas bon', cashAmount: 50000, changeAmount: 20000,
+      storeCredit: { amount: 70000, downPayment: 30000, dueDate: TODAY }
+    })
     expect(await drawer()).toBe(cash + 30000)
     expect((await detail(member)).debts[0]).toMatchObject({ total: 70000, outstanding: 70000, dueDate: TODAY })
   })
@@ -263,7 +268,8 @@ describe('returns and voids', () => {
     const member = await newMember()
     const order = await sold(member, 2)
     expect((await pay(member, 30000)).status).toBe(201)
-    expect(await change(async () => expect((await giveBack(order, 1)).status).toBe(200))).toMatchObject({ owed: -50000 })
+    // The app sends the order's own method along: same as leaving it out.
+    expect(await change(async () => expect((await giveBack(order, 1, 'STORE_CREDIT')).status).toBe(200))).toMatchObject({ owed: -50000 })
     expect(await refunds(order)).toEqual([['STORE_CREDIT', -50000]])
     expect(await owed(member)).toBe(20000)
     const cash = await drawer()

@@ -1,5 +1,7 @@
 const db = require('../../db/models')
 const { recordAudit, AUDIT_ACTIONS } = require('../../utils/auditLog')
+const { STORE_CREDIT } = require('../service/canonicalPayment')
+const { orderDebt } = require('../service/storeCreditService')
 
 const receiptController = {
   async getOrderReceipt(req, res) {
@@ -22,7 +24,7 @@ const receiptController = {
           {
             model: db.transaction,
             as: 'transactions',
-            attributes: ['id', 'amount', 'cashReceived', 'changeGiven']
+            attributes: ['id', 'amount', 'typePayment', 'cashReceived', 'changeGiven']
           }
         ]
       })
@@ -52,6 +54,12 @@ const receiptController = {
         0
       )
 
+      // Kas bon: what was still owed when the sale was made is not money handed over.
+      const owed = payments
+        .filter((row) => row.typePayment === STORE_CREDIT)
+        .reduce((sum, row) => sum + Number(row.amount), 0)
+      const debt = owed ? await orderDebt(order) : null
+
       const receipt = {
         storeName: order.storeData?.name || 'Toko',
         storeAddress: order.storeData?.address || '',
@@ -74,8 +82,11 @@ const receiptController = {
         serviceCharge: order.serviceChargeAmount || 0,
         total: order.totalPrice || order.finalAmount || 0,
         paymentMethod: order.paymentMethodName || order.paymentMethod || order.typePayment || 'Tunai',
-        cashAmount,
+        cashAmount: cashAmount - owed,
         changeAmount,
+        storeCredit: owed
+          ? { amount: owed, downPayment: Number(order.totalPrice) - owed, dueDate: debt?.dueDate ?? null }
+          : null,
         footer: 'Terima kasih atas kunjungan Anda'
       }
 
