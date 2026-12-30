@@ -475,6 +475,15 @@ exports.createOrderSchema = z.object({
   // FL-13: the outlet's owner PIN, typed when a cashier's manualDiscount is
   // above the limit. Verified, never stored.
   ownerPin: ownerPinField.optional().nullable(),
+  // BR-CRD-001/003: the rest after the down payment goes on the member's
+  // account; paymentMethod/cashAmount describe the down payment only.
+  storeCredit: z
+    .object({
+      downPayment: z.union([z.number(), z.string().max(20)]).optional().nullable(),
+      dueDate: z.string().max(10).optional().nullable()
+    })
+    .optional()
+    .nullable(),
   // DR-23 §M TOTAL_CHANGED: optional payable the client showed the customer
   // (e.g. its server quote's totalPrice). Comparison-only, never persisted:
   // a differing server payable is refused with 409 before any write.

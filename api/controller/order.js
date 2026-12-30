@@ -56,7 +56,14 @@ const {
   financialError,
   retirePendingSplits
 } = require('../service/orderFinancials')
-const { normalizePaymentMethod, requireTenderReference } = require('../service/canonicalPayment')
+const {
+  STORE_CREDIT,
+  ledgerMethod,
+  normalizePaymentMethod,
+  requireTenderReference
+} = require('../service/canonicalPayment')
+const storeCreditService = require('../service/storeCreditService')
+const STORE_CREDIT_NAME = 'Kas bon'
 const { resolvePaymentMethodName } = require('../service/paymentTypeName')
 const { assertSettlementReferenceUnused } = require('../service/settlementReference')
 const { expireStaleQrOrders, expiredOrderIds } = require('../service/qrOrderExpiry')
@@ -1654,7 +1661,8 @@ exports.createOrder = async (req, res) => {
     referenceNumber,
     expectedTotal,
     manualDiscount,
-    ownerPin
+    ownerPin,
+    storeCredit
   } = req.body
 
   // BA gap 005 (DR-23 §K): a counter sale is money-producing, so it needs
@@ -1744,15 +1752,30 @@ exports.createOrder = async (req, res) => {
     // tender carries its reference (OTHER: its description). Both refusals
     // happen before any write. P1 (DR-PAY-ATTR-06): the persisted tender is
     // always canonical; an unknown method is refused with 422.
-    const effectivePaymentMethod = normalizePaymentMethod(paymentMethod)
+    // BR-CRD-001: what the member may owe is decided before any write.
+    const creditPlan = storeCredit
+      ? await storeCreditService.planSale({
+        store: authorizedStore,
+        customerId,
+        total: totals.totalPrice,
+        terms: storeCredit,
+        user: req.user,
+        ownerPin,
+        pinApproved: priced.approvedByOwnerPin
+      })
+      : null
+    const amountNow = creditPlan ? creditPlan.downPayment : totals.totalPrice
+    const paysNow = !creditPlan || amountNow > 0
+
+    const effectivePaymentMethod = paysNow ? normalizePaymentMethod(paymentMethod) : STORE_CREDIT
     if (!effectivePaymentMethod) {
       return res.status(422).json({
         error: 'A payment method is required for a counter sale',
         code: 'PAYMENT_METHOD_REQUIRED'
       })
     }
-    const counterReference = requireTenderReference(effectivePaymentMethod, referenceNumber)
-    const paymentMethodName = await resolvePaymentMethodName({
+    const counterReference = paysNow ? requireTenderReference(effectivePaymentMethod, referenceNumber) : null
+    const paymentMethodName = paysNow && await resolvePaymentMethodName({
       typePaymentId: req.body.typePaymentId,
       method: effectivePaymentMethod,
       store: authorizedStore
@@ -1762,9 +1785,9 @@ exports.createOrder = async (req, res) => {
     // is physically impossible or malformed.
     const { cashReceived, changeGiven } = validateCashTender({
       paymentMethod: effectivePaymentMethod,
-      cashAmount,
-      changeAmount,
-      amountDue: totals.totalPrice
+      cashAmount: paysNow ? cashAmount : null,
+      changeAmount: paysNow ? changeAmount : null,
+      amountDue: amountNow
     })
 
     const orderData = {
@@ -1776,8 +1799,8 @@ exports.createOrder = async (req, res) => {
       customerName,
       customerPhone,
       notes,
-      paymentMethod: effectivePaymentMethod,
-      paymentMethodName,
+      paymentMethod: creditPlan ? STORE_CREDIT : effectivePaymentMethod,
+      paymentMethodName: creditPlan ? STORE_CREDIT_NAME : paymentMethodName,
       source: source || 'pos',
       status: 'paid',
       paymentStatus: 'paid',
@@ -1867,27 +1890,38 @@ exports.createOrder = async (req, res) => {
          t
        )
 
-       // BA 004 (DR-23 §D): never the same reference twice per store+method.
-       await assertSettlementReferenceUnused({
-         store: authorizedStore,
-         method: effectivePaymentMethod,
-         reference: counterReference,
-         transaction: t
-       })
-       await recordOrderPayment(
-        createdOrder,
-        effectivePaymentMethod,
-        totals.totalPrice,
-        req.user?.id,
-        t,
-        cashReceived,
-        changeGiven,
-        {
-          cashRegisterId: openRegister.id,
-          referenceNumber: counterReference,
-          paymentMethodName
-        }
-      )
+       if (paysNow) {
+         // BA 004 (DR-23 §D): never the same reference twice per store+method.
+         await assertSettlementReferenceUnused({
+           store: authorizedStore,
+           method: effectivePaymentMethod,
+           reference: counterReference,
+           transaction: t
+         })
+         await recordOrderPayment(
+          createdOrder,
+          effectivePaymentMethod,
+          amountNow,
+          req.user?.id,
+          t,
+          cashReceived,
+          changeGiven,
+          {
+            cashRegisterId: openRegister.id,
+            referenceNumber: counterReference,
+            paymentMethodName
+          }
+        )
+       }
+       // Last on purpose: refunds start with the newest row, so a return or
+       // void lowers the debt before it pays anything out (BR-CRD-004).
+       if (creditPlan) {
+         await storeCreditService.openDebt({ order: createdOrder, plan: creditPlan, userId: req.user?.id, transaction: t })
+         await recordOrderPayment(createdOrder, STORE_CREDIT, creditPlan.owes, req.user?.id, t, null, 0, {
+           cashRegisterId: openRegister.id,
+           paymentMethodName: STORE_CREDIT_NAME
+         })
+       }
       await createInitialOrderStatus(
         createdOrder,
         createdOrder.cashierName,
@@ -1968,6 +2002,9 @@ exports.createOrder = async (req, res) => {
         order.id,
         `Created order: ${orderNumber}`
       )
+      if (creditPlan?.usedPin) {
+        createAudit(req, 'approve', 'order', order.id, `Kas bon di atas limit disetujui dengan PIN owner: ${orderNumber}`)
+      }
       if (priced.approvedByOwnerPin) {
         createAudit(
           req,
@@ -2046,7 +2083,8 @@ exports.createOrder = async (req, res) => {
     }
     return res.status(error.statusCode).json({
       error: error.message,
-      ...(error.code ? { code: error.code } : {})
+      ...(error.code ? { code: error.code } : {}),
+      ...(storeCredit ? { ...error.extra, ...error.details } : {})
     })
   }
 }
@@ -3007,6 +3045,8 @@ exports.getOrderById = async (req, res) => {
     // E-51: what is still owed, from the ledger (DR-23). The FE settles
     // exactly `financial.outstanding`, never the gross totalPrice.
     data.financial = toFinancialSummary(await computeOrderFinancials(order))
+    // BR-CRD-002: a credit sale is settled in the ledger; the debt is apart.
+    data.storeCredit = await storeCreditService.orderDebt(order)
     return res.status(200).json({
       message: 'Success',
       data
@@ -3908,10 +3948,10 @@ exports.updateOrderStatus = async (req, res) => {
         voidPlan = [...fin.settlements].reverse().map((row) => ({
           row,
           amount: Number(row.amount),
-          method: normalizePaymentMethod(row.typePayment)
+          method: ledgerMethod(row.typePayment)
         }))
         const cashParts = voidPlan.filter((p) => p.method === 'CASH')
-        const externalParts = voidPlan.filter((p) => !['CASH', 'POINTS'].includes(p.method))
+        const externalParts = voidPlan.filter((p) => !['CASH', 'POINTS', STORE_CREDIT].includes(p.method))
         const pointParts = voidPlan.filter((p) => p.method === 'POINTS')
         const refundReference =
           typeof req.body.refundReference === 'string' ? req.body.refundReference.trim() : ''
@@ -3923,7 +3963,7 @@ exports.updateOrderStatus = async (req, res) => {
           )
         }
         voidPlan.forEach((p) => {
-          p.reference = ['CASH', 'POINTS'].includes(p.method) ? null : refundReference
+          p.reference = ['CASH', 'POINTS', STORE_CREDIT].includes(p.method) ? null : refundReference
         })
         if (pointParts.length && !lockedOrder.customerId) {
           throw financialError(
@@ -4138,6 +4178,9 @@ exports.updateOrderStatus = async (req, res) => {
               },
               { transaction: t }
             )
+            if (part.method === STORE_CREDIT) {
+              await storeCreditService.cancelDebt({ orderId: id, userId: req.user?.id, transaction: t })
+            }
             if (part.method === 'POINTS') {
               await adjustMemberPoints({
                 memberId: lockedOrder.customerId,

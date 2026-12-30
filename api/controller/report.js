@@ -3,6 +3,7 @@ const { Op } = require('sequelize')
 const db = require('../../db/models')
 const reportDefs = require('../service/reportDefs')
 const { bucketCashFlowTenders } = require('../service/canonicalPayment')
+const { collectedByMethod } = require('../service/storeCreditService')
 const { completedSaleSql } = require('../../utils/completedSaleSql')
 const { completedOrderWhere, refundTotals, dayKey } = require('../service/salesFigures')
 const {
@@ -413,7 +414,10 @@ exports.getCashFlow = async (req, res) => {
       qris: penerimaanQris,
       transfer: penerimaanTransfer,
       lainnya
-    } = bucketCashFlowTenders(paymentRows)
+    } = bucketCashFlowTenders([
+      ...paymentRows,
+      ...(await collectedByMethod({ stores, startDate: replacements.startDate, endDate: replacements.endDate }))
+    ])
 
     // Aggregate expenses in SQL
     const expReplacements = {}

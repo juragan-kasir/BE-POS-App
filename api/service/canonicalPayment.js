@@ -23,6 +23,11 @@ const CANONICAL_PAYMENT_METHODS = Object.freeze([
 
 const CANONICAL_SET = new Set(CANONICAL_PAYMENT_METHODS)
 
+// BR-CRD-002: the part of a sale the customer still owes (kas bon). Only the
+// store-credit service writes it, so normalizePaymentMethod keeps refusing it:
+// nobody can settle a bill with it. ledgerMethod reads rows already written.
+const STORE_CREDIT = 'STORE_CREDIT'
+
 // P1 §21: deterministic canonical method ordering for payment
 // breakdowns. Total-descending remains the primary display order;
 // this index is the tiebreak (and the standalone canonical sequence).
@@ -36,7 +41,8 @@ const CANONICAL_METHOD_ORDER = Object.freeze({
   QRIS: 4,
   POINTS: 5,
   OTHER: 6,
-  UNRECONCILED: 7
+  STORE_CREDIT: 7,
+  UNRECONCILED: 8
 })
 
 // Lowercase lookup keys. Canonical inputs fold to themselves through the
@@ -120,13 +126,15 @@ function normalizePaymentMethod(value) {
   return canonical
 }
 
+const ledgerMethod = (value) => (value === STORE_CREDIT ? STORE_CREDIT : normalizePaymentMethod(value))
+
 // Reporting-side classification of one stored tender (dashboards and
 // register breakdowns). Never throws: a tender the locked map cannot
 // resolve — or an empty one — is reported in the explicit UNRECONCILED
 // bucket, never folded into another tender. Stored values are untouched.
 function reportingBucket(value) {
   try {
-    return normalizePaymentMethod(value) || 'UNRECONCILED'
+    return ledgerMethod(value) || 'UNRECONCILED'
   } catch {
     return 'UNRECONCILED'
   }
@@ -139,7 +147,7 @@ function reportingBucket(value) {
 // (reportDefs/cashFlow.js) so the two can never diverge again:
 // CASH → tunai; QRIS/E_WALLET → qris; BANK_TRANSFER → transfer;
 // CARD/OTHER/POINTS/UNRECONCILED → lainnya. Every row lands in exactly one
-// bucket, so tender totals are preserved and only CASH feeds Tunai.
+// bucket (STORE_CREDIT in none: it is not money), and only CASH feeds Tunai.
 function bucketCashFlowTenders(paymentRows) {
   const buckets = { tunai: 0, qris: 0, transfer: 0, lainnya: 0 }
   for (const row of paymentRows || []) {
@@ -154,6 +162,8 @@ function bucketCashFlowTenders(paymentRows) {
         break
       case 'BANK_TRANSFER':
         buckets.transfer += amount
+        break
+      case STORE_CREDIT: // no money came in; instalments are added by the reader
         break
       default:
         buckets.lainnya += amount
@@ -187,6 +197,8 @@ const mergeMethodRows = (rows, { amountKey = 'amount', countKey = 'count' } = {}
 }
 
 module.exports = {
+  STORE_CREDIT,
+  ledgerMethod,
   CANONICAL_PAYMENT_METHODS,
   CANONICAL_METHOD_ORDER,
   REFERENCE_REQUIRED_METHODS,

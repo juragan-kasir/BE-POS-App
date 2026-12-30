@@ -117,6 +117,7 @@ const ALLOWLISTED_ROUTE_FILES = Object.freeze({
   // role menu does not carry back-office keys, so a menu gate would break them.
   'order.js': 'Counter/QR orders; payment.collect / order.cancel / order.void / order.reconcile capabilities; public QR create is rate-limited.',
   'splitBill.js': 'Split bills; split.manage / payment.collect capabilities.',
+  'storeCredit.js': 'Retail store credit (FE-RETAIL-App, no FE-POS menu entry): the cashier takes instalments; requireRole(staff), write-off super_admin only.',
   'parkedCart.js': 'Cashier parked carts; store-scoped, any authenticated cashier.',
   'laundry.js': 'Laundry counter flows (orders, turnaround, report); every route is validateStoreAccess store-scoped and by-id lookups filter on the caller store. Role gating moves to canonical permissions in the W7 sweep.',
   'booking.js': 'Booking API for FE-BOOKING-App (own menu, no FE-POS menu entry; BOOKING-BA / DR-32). Every handler runs through bookingRoute(): booking tenant + outlet resolved from the session (BR-BKG-001) and a booking permission from utils/bookingCapabilities.js (roleType map while AUTHZ_OWNER_V2 is off).',

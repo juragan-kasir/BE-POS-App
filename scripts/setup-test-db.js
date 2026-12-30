@@ -762,7 +762,9 @@ module.exports = async () => {
     // Consignment (B47).
     '20261230000001-consignment',
     // Ingredients in a stock transfer (B48).
-    '20261231000001-stock-transfer-ingredient'
+    '20261231000001-stock-transfer-ingredient',
+    // Store credit tender (B49).
+    '20270101000001-store-credit-tender'
   ]
   try {
     const { Sequelize } = require('sequelize')

@@ -1,5 +1,5 @@
 'use strict'
-const { normalizePaymentMethod } = require('./canonicalPayment')
+const { STORE_CREDIT, ledgerMethod } = require('./canonicalPayment')
 
 // DR-23 §K (BA §35.10): "Same key and same payload: the original result is
 // replayed with no new effect. Same key and different payload: refused (409
@@ -103,7 +103,7 @@ const initialSettlement = (order) =>
 
 const canonicalMethod = (value) => {
   try {
-    return normalizePaymentMethod(value)
+    return ledgerMethod(value)
   } catch {
     return undefined // unrecognized: can never equal a persisted tender
   }
@@ -163,8 +163,18 @@ const counterOrderMismatches = (
   if (!linesMatch(order.items, body.items)) fields.push('items')
   else if (!overridesMatch(order.items, body.items)) fields.push('items.priceOverride')
 
-  const method = canonicalMethod(body.paymentMethod || 'cash')
-  if (method !== canonicalMethod(order.paymentMethod)) fields.push('paymentMethod')
+  // BR-CRD-003: a credit sale is recognised by its header; its first ledger
+  // row is the down payment, or the debt itself when nothing was paid.
+  const settlement = initialSettlement(order)
+  const onCredit = canonicalMethod(order.paymentMethod) === STORE_CREDIT
+  const paidNow = onCredit && settlement?.typePayment === STORE_CREDIT ? 0 : Number(settlement?.amount) || 0
+  let method = canonicalMethod(body.paymentMethod || 'cash')
+  if (onCredit || body.storeCredit) {
+    if (!onCredit || !body.storeCredit) fields.push('storeCredit')
+    else if (intOrZero(body.storeCredit.downPayment) !== paidNow) fields.push('storeCredit.downPayment')
+    else if (paidNow > 0 && method !== canonicalMethod(settlement.typePayment)) fields.push('paymentMethod')
+    if (!paidNow) method = null
+  } else if (method !== canonicalMethod(order.paymentMethod)) fields.push('paymentMethod')
 
   if (idOrNull(body.tableId) !== idOrNull(order.tableId)) fields.push('tableId')
   if (memberMismatch(order, body)) fields.push('customerId')
@@ -237,7 +247,6 @@ const counterOrderMismatches = (
   }
 
   // Tender detail on the initial ledger row.
-  const settlement = initialSettlement(order)
   if (settlement && method) {
     if (method === 'CASH') {
       let expected = null
@@ -246,7 +255,7 @@ const counterOrderMismatches = (
           paymentMethod: 'CASH',
           cashAmount: body.cashAmount,
           changeAmount: body.changeAmount,
-          amountDue: Number(order.totalPrice)
+          amountDue: onCredit ? paidNow : Number(order.totalPrice)
         })
       } catch {
         expected = null

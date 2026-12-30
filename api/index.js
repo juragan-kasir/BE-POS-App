@@ -104,6 +104,7 @@ const reservationRoutes = require('./routes/reservation')
 const ingredientCategoryRoutes = require('./routes/ingredientCategory')
 const purchasePaymentRoutes = require('./routes/purchasePayment')
 const accountsReceivableRoutes = require('./routes/accountsReceivable')
+const storeCreditRoutes = require('./routes/storeCredit')
 const exportMasterRoutes = require('./routes/exportMaster')
 const faq = require('./routes/faq')
 const deliveryRoutes = require('./routes/delivery')
@@ -307,6 +308,7 @@ const routes = [
   { path: '/ingredient-category', route: ingredientCategoryRoutes },
   { path: '/purchase-payment', route: purchasePaymentRoutes },
   { path: '/accounts-receivable', route: accountsReceivableRoutes },
+  { path: '/store-credit', route: storeCreditRoutes },
   { path: '/export', route: exportMasterRoutes },
   { path: '/faq', route: faq },
   { path: '/delivery', route: deliveryRoutes },
