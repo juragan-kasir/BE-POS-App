@@ -228,8 +228,9 @@ const overview = async ({ store, startDate, endDate }) => {
       type: db.sequelize.QueryTypes.SELECT
     })
 
-  const [register, balances, entries, movements, waitingMovements, variances] = await Promise.all([
+  const [register, opening, balances, entries, movements, waitingMovements, variances] = await Promise.all([
     openRegister(store),
+    openingEntry(store),
     bookedBefore(store, nextDay(today)),
     db.journal_entry.findAll({
       where: { store, sourceType: SOURCE, date: { [db.Sequelize.Op.between]: [start, end] } },
@@ -289,6 +290,7 @@ const overview = async ({ store, startDate, endDate }) => {
     startDate: start,
     endDate: end,
     drawer: register ? { id: register.id, openedAt: register.openedAt } : null,
+    opening: opening ? { date: opening.date, entryNumber: opening.entryNumber } : null,
     balances: { cash: balances.cash, bank: balances.bank },
     rows,
     waiting: {

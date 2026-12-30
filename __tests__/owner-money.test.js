@@ -195,6 +195,7 @@ describe('money in the drawer', () => {
     expect(
       await change(async () => {
         const { id } = (await add({ kind: 'draw', from: 'drawer', amount: 900 })).body.data
+        expect((await send('delete', `${URL}/drawer-${id}`, undefined, otherToken)).status).toBe(404)
         expect((await send('delete', `${URL}/drawer-${id}`)).status).toBe(201)
       })
     ).toEqual({})
@@ -232,7 +233,9 @@ describe('money in the drawer', () => {
 })
 
 test('a day before the opening balance is already in it', async () => {
+  expect((await page()).opening).toBeNull()
   expect((await send('post', '/accounting/opening-balance', { date: TODAY, cash: 5 })).status).toBe(201)
+  expect((await page()).opening).toMatchObject({ date: TODAY })
   const res = await add({ kind: 'draw', from: 'bank', amount: 10, date: YESTERDAY })
   expect([res.status, res.body.code]).toEqual([400, 'BEFORE_OPENING_BALANCE'])
   expect((await add({ kind: 'draw', from: 'bank', amount: 10 })).status).toBe(201)

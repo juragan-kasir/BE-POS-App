@@ -123,6 +123,7 @@ const PARAM_MODEL = {
 }
 // Not an id of a tenant row, or not safe to fire at a shared test DB.
 const SKIP = [
+  [/\/accounting\/owner-money\/:id$/, 'id is books-n or drawer-n; owner-money.test.js cancels across tenants'],
   [/^post \/backup\/restore\//, 'restores a database backup'],
   [/\/:token\b/, 'public capability token, not a row id'],
   [/\/:key\b/, 'report key, not a row id'],
