@@ -135,6 +135,8 @@ describe('the API map of the catalogue', () => {
     expect(moduleForRequest('salon', 'POST', '/salon/appointments/7/complete')).toBeNull()
     expect(moduleForRequest('laundry', 'POST', '/cash-register/7/movement')).toBe('finance.cash')
     expect(moduleForRequest('laundry', 'GET', '/cash-register/7/movements')).toBeNull()
+    expect(moduleForRequest('laundry', 'POST', '/accounting/owner-money')).toBe('finance.cash')
+    expect(moduleForRequest('laundry', 'POST', '/accounting/opening-balance')).toBe('finance.cash')
   })
 
   test('selling, products, users and settings never belong to a module', () => {

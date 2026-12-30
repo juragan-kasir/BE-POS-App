@@ -54,6 +54,7 @@ const { hashResetToken, resetTokenMatches } = require('../../utils/resetToken')
 const { tenantLifecycleBlock } = require('../../utils/authorization')
 const { demoExpiredBody } = require('../../utils/demoExpiry')
 const { modulesFor } = require('../../utils/moduleGate')
+const { freeEmployeeNumber } = require('../../utils/employeeNumber')
 
 // Get User By Location
 // CRIT-2: ordinary roles (user/admin/kasir) are ALWAYS restricted to their own
@@ -910,7 +911,7 @@ exports.registerNewUser = async (req, res) => {
     })
 
     if (!findUser) {
-      const employeeID = String(Math.floor(100000 + Math.random() * 900000))
+      const employeeID = await freeEmployeeNumber()
 
       // Get default role (Staff/Karyawan) - roleType 'user'
       const defaultRole = await db.role.findOne({
@@ -1213,7 +1214,7 @@ exports.resetPassword = async (req, res) => {
 // Generate Employee ID
 exports.generateEmployeeId = async (req, res) => {
   try {
-    const employeeId = String(Math.floor(100000 + Math.random() * 900000))
+    const employeeId = await freeEmployeeNumber()
 
     return res.status(200).json({
       success: true,
