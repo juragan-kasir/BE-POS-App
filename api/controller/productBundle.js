@@ -1,3 +1,4 @@
+const crypto = require('crypto')
 const db = require('../../db/models')
 const { outletHasModule } = require('../../utils/moduleGate')
 const { Op } = require('sequelize')
@@ -21,15 +22,30 @@ const parseBundleBody = (req) => {
   return body
 }
 
-const generateBundleSku = (prefix = 'BNDL') => {
+const SKU_TRIES = 20
+
+/**
+ * A bundle code (BNDL-<date>-<4 digits>) this business does not use yet. The
+ * code is unique per business, so a plain random one now and then hit a taken
+ * code and saving the bundle failed with a 500.
+ */
+const freeBundleSku = async (tenantId, prefix = 'BNDL') => {
   const date = new Date()
   const year = date.getFullYear()
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
-  const random = Math.floor(Math.random() * 10000)
-    .toString()
-    .padStart(4, '0')
-  return `${prefix}-${year}${month}${day}-${random}`
+  const base = `${prefix}-${year}${month}${day}`
+  for (let i = 0; i < SKU_TRIES; i++) {
+    const sku = `${base}-${String(crypto.randomInt(0, 10000)).padStart(4, '0')}`
+    const taken = await db.product_bundle.findOne({
+      where: { tenantId: tenantId ?? null, sku },
+      paranoid: false,
+      attributes: ['id']
+    })
+    if (!taken) return sku
+  }
+  // Practically every 4-digit code of today is in use: use a longer one.
+  return `${base}-${crypto.randomInt(100000, 1000000000)}`
 }
 
 // F-1: same validity-window contract order.js's createCustomerOrder uses to
@@ -372,8 +388,6 @@ const bundleController = {
           .json({ message: 'Minimal harus ada 1 item dalam bundle' })
       }
 
-      const sku = generateBundleSku()
-
       // MEDIUM fix: removed req.cookies.store. For super_admin, an explicit
       // body.store is preserved (intentional multi-store bundle creation).
       // For non-super-admin, req.storeId is the JWT-pinned authoritative store;
@@ -416,7 +430,7 @@ const bundleController = {
         store: effectiveStore,
         tenantId: storeTenant.tenantId,
         name,
-        sku,
+        sku: await freeBundleSku(storeTenant.tenantId),
         description,
         image: imageUrl,
         bundlePrice: bundlePrice || 0,
