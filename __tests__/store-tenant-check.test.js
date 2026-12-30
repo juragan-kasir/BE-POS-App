@@ -52,6 +52,9 @@ describe('ck_<table>_store_tenant', () => {
   const EXCLUDED = {
     auditLog: 'not business data; 10 UAT rows have a store and no tenant (W3-z discovery)',
     consignment: 'tenantId is NOT NULL in the table (batch B47), stricter than the CHECK',
+    fixed_asset: 'tenantId is NOT NULL in the table (batch B50), stricter than the CHECK',
+    loan: 'tenantId is NOT NULL in the table (batch B50), stricter than the CHECK',
+    loan_payment: 'tenantId is NOT NULL in the table (batch B50), stricter than the CHECK',
     ingredient_processing: 'tenantId is NOT NULL in the table (batch B45), stricter than the CHECK',
     laundry_order: 'tenant set by the laundry service, no attachStoreTenant hook yet',
     laundry_turnaround: 'tenant set by the laundry service, no attachStoreTenant hook yet',

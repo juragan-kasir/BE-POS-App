@@ -49,6 +49,13 @@ const DEFAULT_ACCOUNTS = [
     description: 'Aset tetap'
   },
   {
+    code: '1390',
+    name: 'Accumulated Depreciation',
+    type: 'asset',
+    normalBalance: 'credit',
+    description: 'Penyusutan aset tetap yang sudah dibukukan'
+  },
+  {
     code: '1400',
     name: 'Bank & E-Wallet',
     type: 'asset',
@@ -75,6 +82,13 @@ const DEFAULT_ACCOUNTS = [
     type: 'liability',
     normalBalance: 'credit',
     description: 'Hutang gaji & lembur'
+  },
+  {
+    code: '2300',
+    name: 'Loans Payable',
+    type: 'liability',
+    normalBalance: 'credit',
+    description: 'Pinjaman yang belum lunas'
   },
   {
     code: '3000',
@@ -152,6 +166,27 @@ const DEFAULT_ACCOUNTS = [
     type: 'expense',
     normalBalance: 'debit',
     description: 'Piutang macet yang dihapus'
+  },
+  {
+    code: '6300',
+    name: 'Loan Interest',
+    type: 'expense',
+    normalBalance: 'debit',
+    description: 'Bunga pinjaman'
+  },
+  {
+    code: '6400',
+    name: 'Depreciation',
+    type: 'expense',
+    normalBalance: 'debit',
+    description: 'Penyusutan aset tetap'
+  },
+  {
+    code: '6500',
+    name: 'Loss on Assets',
+    type: 'expense',
+    normalBalance: 'debit',
+    description: 'Rugi saat aset dijual atau dibuang'
   },
   {
     code: '6900',

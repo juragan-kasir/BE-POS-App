@@ -6,6 +6,7 @@ const router = express.Router()
 router.use(menuWriteGate('accounting.js'))
 const accountingController = require('../controller/accounting')
 const ownerMoney = require('../controller/ownerMoney')
+const wealth = require('../controller/wealth')
 const oneSaveAtATime = require('../../utils/oneSaveAtATime')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
@@ -136,5 +137,16 @@ router.get(
   validateStoreAccess,
   accountingController.getBalanceSheet
 )
+
+// BR-FIN-016, BR-FIN-019…021: fixed assets, loans, and what the outlet is worth
+const owner = [authorization, requireRole('super_admin', 'admin'), validateStoreAccess]
+router.get('/wealth', ...owner, wealth.overview)
+router.post('/assets', ...owner, wealth.createAsset)
+router.post('/assets/:id/dispose', ...owner, wealth.disposeAsset)
+router.delete('/assets/:id', ...owner, wealth.cancelAsset)
+router.post('/loans', ...owner, wealth.createLoan)
+router.delete('/loans/:id', ...owner, wealth.cancelLoan)
+router.post('/loans/:id/payments', ...owner, wealth.payLoan)
+router.delete('/loan-payments/:id', ...owner, wealth.cancelLoanPayment)
 
 module.exports = router
