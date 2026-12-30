@@ -14,16 +14,12 @@ const {
 const { toStoreRangeBound } = require('../../utils/businessDate')
 const { resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { otherStaffActivity } = require('../service/registerOtherStaff')
-const { CASH_EXPENSE_RULE_EXCLUSIONS, notDeletedByEndSql } = require('../service/drawerExpense')
+const { CASH_EXPENSE_RULE_EXCLUSIONS, COUNTED_MOVEMENT, notDeletedByEndSql } = require('../service/drawerExpense')
 const { cashMovementAccountCode } = require('../service/accountingService')
 const { enqueueAccountingJob } = require('../service/accountingOutboxService')
 const { enqueueVarianceJournal, postDrawerJournal } = require('../service/drawerJournal')
 
 const MOVEMENT_JOURNAL = 'cash_movement_journal'
-// Reversing marks the original 'reversed' (so it leaves the totals) and writes
-// an opposite row for the history and the books. Counting that row as well
-// would take the money out of the drawer twice.
-const COUNTED_MOVEMENT = '"reversalOfId" IS NULL'
 
 // Queues the journal of a movement that counts in the drawer, inside the same
 // transaction as the movement. A movement without an account of its own
@@ -1108,6 +1104,7 @@ const cashRegisterController = {
               'Cannot close: this register has cash movements awaiting approval'
             )
             e.statusCode = 409
+            e.code = 'MOVEMENT_PENDING'
             throw e
           }
 
@@ -1309,6 +1306,7 @@ const cashRegisterController = {
       console.log(error)
       return res.status(error.statusCode || 500).json({
         success: false,
+        ...(error.statusCode && error.code ? { code: error.code } : {}),
         message: error.message || 'Internal server error'
       })
     }

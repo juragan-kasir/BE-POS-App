@@ -5,6 +5,7 @@ const router = express.Router()
 // Role Management checkboxes guard the writes (api/menuRouteMap.js)
 router.use(menuWriteGate('accounting.js'))
 const accountingController = require('../controller/accounting')
+const ownerMoney = require('../controller/ownerMoney')
 const oneSaveAtATime = require('../../utils/oneSaveAtATime')
 const authorization = require('../../utils/authorization')
 const { requireRole } = require('../../utils/authorization')
@@ -82,6 +83,28 @@ router.delete(
   requireRole('super_admin', 'admin'),
   validateStoreAccess,
   accountingController.cancelOpeningBalance
+)
+
+router.get(
+  '/owner-money',
+  authorization,
+  requireRole('super_admin', 'admin'),
+  validateStoreAccess,
+  ownerMoney.list
+)
+router.post(
+  '/owner-money',
+  authorization,
+  requireRole('super_admin', 'admin'),
+  validateStoreAccess,
+  ownerMoney.create
+)
+router.delete(
+  '/owner-money/:id',
+  authorization,
+  requireRole('super_admin', 'admin'),
+  validateStoreAccess,
+  ownerMoney.cancel
 )
 
 router.get(

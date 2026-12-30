@@ -160,9 +160,9 @@ const settlePayments = (payments, due) => {
     })
 }
 
-/** BR-SLN-016: modal + tunai + deposit tunai − refund tunai − pengeluaran tunai (BR-CASH-004). */
-const expectedCash = ({ openingCash, cashSales, depositCash, refunds, cashExpenses = 0 }) =>
-  openingCash + cashSales + depositCash - refunds - cashExpenses
+/** BR-SLN-016: modal + tunai + deposit tunai − refund tunai − pengeluaran tunai (BR-CASH-004) + uang masuk/keluar laci (BR-FIN-018). */
+const expectedCash = ({ openingCash, cashSales, depositCash, refunds, cashExpenses = 0, cashMovements = 0 }) =>
+  openingCash + cashSales + depositCash - refunds - cashExpenses + cashMovements
 
 // Contract method ↔ canonical transaction.typePayment (DR-23).
 const CANONICAL_METHOD = Object.freeze({ cash: 'CASH', qris: 'QRIS', transfer: 'BANK_TRANSFER', card: 'CARD' })

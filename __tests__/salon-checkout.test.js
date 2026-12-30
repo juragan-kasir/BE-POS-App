@@ -447,11 +447,29 @@ describe('shift, checkout and refund', () => {
     expect(await read()).toBe(7000)
   })
 
-  test('close = blind count against modal + tunai + deposit tunai − refund tunai − pengeluaran tunai', async () => {
-    const res = await call('kasir', 'post', `/salon/shift/close${qa()}`, { countedCash: 112000 })
+  test('owner money through the drawer counts in the shift; a large withdrawal must be decided before the close', async () => {
+    const move = (body) => call('admin', 'post', `/accounting/owner-money${qa()}`, { store: stores.a.id, date: localDate(Date.now(), TZ), idempotencyKey: `salon-laci-${stamp}-${body.kind}-${body.amount}`, ...body })
+    const net = async () => (await call('kasir', 'get', `/salon/shift/current${qa()}`)).body.shift.cashMovements
+    expect((await move({ kind: 'draw', from: 'drawer', amount: 10000 })).status).toBe(201)
+    expect((await move({ kind: 'capital', to: 'drawer', amount: 4000 })).status).toBe(201)
+    expect(await net()).toBe(-6000)
+    const undo = await move({ kind: 'draw', from: 'drawer', amount: 500 })
+    expect((await call('admin', 'delete', `/accounting/owner-money/drawer-${undo.body.data.id}${qa()}`)).status).toBeLessThan(300)
+    expect(await net()).toBe(-6000)
+
+    const large = await move({ kind: 'draw', from: 'drawer', amount: 600000 })
+    expect(large.body.data.status).toBe('pending_approval')
+    expect(await net()).toBe(-6000)
+    const early = await call('kasir', 'post', `/salon/shift/close${qa()}`, { countedCash: 1 })
+    expect([early.status, early.body.code]).toEqual([409, 'MOVEMENT_PENDING'])
+    expect((await call('admin', 'post', `/cash-register/movement/${large.body.data.id}/decide${qa()}`, { decision: 'reject' })).status).toBeLessThan(300)
+  })
+
+  test('close = blind count against modal + tunai + deposit tunai − refund tunai − pengeluaran tunai + uang laci', async () => {
+    const res = await call('kasir', 'post', `/salon/shift/close${qa()}`, { countedCash: 106000 })
     expect(res.status).toBe(200)
-    // 100000 + 52500 + 20000 − 52500 − 7000
-    expect(res.body).toMatchObject({ status: 'closed', expectedCash: 113000, countedCash: 112000, variance: -1000, refunds: 52500, cashExpenses: 7000 })
+    // 100000 + 52500 + 20000 − 52500 − 7000 − 6000
+    expect(res.body).toMatchObject({ status: 'closed', expectedCash: 107000, countedCash: 106000, variance: -1000, refunds: 52500, cashExpenses: 7000, cashMovements: -6000 })
     // BR-FIN-017: the missing 1,000 is booked against Cash Over/Short
     const [booked] = await db.sequelize.query(
       `SELECT a.code, (l.debit - l.credit)::int AS net FROM journal_entry e

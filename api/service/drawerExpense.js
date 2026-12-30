@@ -45,4 +45,22 @@ const cashExpensesByRegister = async (registerIds, transaction) => {
   return new Map(rows.map((r) => [Number(r.id), Number(r.total)]))
 }
 
-module.exports = { CASH_EXPENSE_RULE_EXCLUSIONS, notDeletedByEndSql, cashExpensesByRegister }
+// Reversing marks the original 'reversed' (so it leaves the totals) and writes
+// an opposite row for the history and the books. Counting that row as well
+// would take the money out of the drawer twice.
+const COUNTED_MOVEMENT = '"reversalOfId" IS NULL'
+
+/** Net of the drawer movements per drawer: put in minus taken out (BR-FIN-018). */
+const cashMovementsByRegister = async (registerIds, transaction) => {
+  if (!registerIds.length) return new Map()
+  const rows = await db.sequelize.query(
+    `SELECT "cashRegisterId" AS id, SUM(CASE WHEN type = 'cash_in' THEN amount ELSE -amount END)::bigint AS net
+       FROM cash_movement
+      WHERE "cashRegisterId" IN (:registerIds) AND status = 'active' AND ${COUNTED_MOVEMENT}
+      GROUP BY "cashRegisterId"`,
+    { replacements: { registerIds }, type: db.sequelize.QueryTypes.SELECT, transaction }
+  )
+  return new Map(rows.map((r) => [Number(r.id), Number(r.net)]))
+}
+
+module.exports = { CASH_EXPENSE_RULE_EXCLUSIONS, COUNTED_MOVEMENT, notDeletedByEndSql, cashExpensesByRegister, cashMovementsByRegister }
