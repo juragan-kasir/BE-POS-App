@@ -1,40 +1,20 @@
 'use strict'
 const { createAudit } = require('../../utils/auditLog')
+const { answer: answerFor, fail } = require('../../utils/oneOutletHandler')
 const cashRegister = require('./cashRegister')
 const service = require('../service/ownerMoneyService')
 
-const fail = (status, code, message) => Object.assign(new Error(message), { status, code })
-
-const storeOf = (req) => {
-  const store = Number(req.storeId)
-  const several = Array.isArray(req.storeIds) && req.storeIds.length > 1
-  if (!several && Number.isInteger(store) && store > 0) return store
-  throw fail(400, 'STORE_REQUIRED', 'Choose one outlet')
-}
-
-const answer = (handler) => async (req, res) => {
-  try {
-    await handler(req, res)
-  } catch (error) {
-    if (error.status) {
-      const { code, message, field } = error
-      return res.status(error.status).json({ success: false, code, message, ...(field && { field }) })
-    }
-    console.error('owner money error:', error)
-    return res.status(500).json({ success: false, message: 'Internal server error' })
-  }
-}
+const answer = (handler) => answerFor('owner money', handler)
 
 module.exports = {
   // BR-FIN-018
-  list: answer(async (req, res) => {
+  list: answer(async (req, res, store) => {
     const { startDate, endDate } = req.query
-    const data = await service.overview({ store: storeOf(req), startDate, endDate })
+    const data = await service.overview({ store, startDate, endDate })
     res.status(200).json({ success: true, data })
   }),
 
-  create: answer(async (req, res) => {
-    const store = storeOf(req)
+  create: answer(async (req, res, store) => {
     const money = service.read(req.body || {})
     await service.checkDay(store, money)
 
@@ -58,8 +38,7 @@ module.exports = {
     })
   }),
 
-  cancel: answer(async (req, res) => {
-    const store = storeOf(req)
+  cancel: answer(async (req, res, store) => {
     const [, source, id] = /^(books|drawer)-(\d{1,9})$/.exec(req.params.id) || []
     if (!source) throw fail(404, 'NOT_FOUND', 'Entry not found')
     if (source === 'drawer') {

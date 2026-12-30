@@ -78,6 +78,10 @@ const PREFIX_MODEL = {
   '/backup/': 'db_backup',
   '/accounting/accounts/': 'account',
   '/accounting/journals/': 'journal_entry',
+  // Fixed assets and loans (B50).
+  '/accounting/assets/': 'fixed_asset',
+  '/accounting/loans/': 'loan',
+  '/accounting/loan-payments/': 'loan_payment',
   '/location/': 'location',
   // Laundry (2026-11-14): order ids are POS order ids; turnaround is its own row.
   '/laundry/order/': 'order',
@@ -392,6 +396,18 @@ beforeAll(async () => {
     status: 'UNPAID'
   })
   created.push(['accounts_receivable', victims.accounts_receivable.id])
+  // Their places and amounts are CHECKed, so no generic values.
+  const owned = { store: victimStore.id, date: '2026-01-10', idempotencyKey: `${MARK}-key` }
+  victims.loan = await db.loan.create({ ...owned, lender: 'V', amount: 1000, receivedTo: 'bank' })
+  victims.fixed_asset = await db.fixed_asset.create({ ...owned, name: 'V', price: 1000, paidFrom: 'bank' })
+  victims.loan_payment = await db.loan_payment.create({
+    ...owned,
+    loanId: victims.loan.id,
+    principal: 100,
+    interest: 0,
+    paidFrom: 'bank'
+  })
+  for (const model of ['fixed_asset', 'loan', 'loan_payment']) created.push([model, victims[model].id])
 
   const owner = await db.user.create({
     userName: `sweep_owner_${RUN}`,

@@ -13,6 +13,7 @@ const {
   createJournalEntry
 } = require('../service/accountingService')
 const openingBalance = require('../service/openingBalanceService')
+const { bookDepreciation } = require('../service/fixedAssetService')
 
 const getStore = (req) => {
   if (req.user?.roleType === 'super_admin') return req.storeId || null
@@ -37,8 +38,11 @@ const reportStoreIds = (req) =>
     : [getStore(req)].filter(Boolean)
 const storeWhereOf = (storeIds) =>
   storeIds === null ? {} : { store: storeIdsCondition(storeIds.map(Number)) }
-const ensureAccountsFor = async (storeIds, userId) => {
+// Before a report reads the books: the accounts exist and every month of
+// depreciation that has passed is booked (BR-FIN-016).
+const prepareBooks = async (storeIds, userId) => {
   for (const id of storeIds || []) await ensureDefaultAccounts(id, userId)
+  await bookDepreciation(storeIds && storeIds.map(Number))
 }
 
 const accountIncludes = () => ({
@@ -164,6 +168,7 @@ module.exports = {
       const store = openingStore(req)
       const { date } = req.query
       if (date) await openingBalance.checkDate(store, date)
+      await prepareBooks([store], req.user?.id)
       return res.status(200).json({
         success: true,
         data: {
@@ -179,6 +184,7 @@ module.exports = {
   async createOpeningBalance(req, res) {
     try {
       const store = openingStore(req)
+      await prepareBooks([store], req.user?.id)
       const entry = await openingBalance.create({ store, body: req.body || {}, userId: req.user?.id })
       createAudit(req, 'create', 'journal_entry', entry.id, `Recorded opening balance ${entry.entryNumber}`)
       return res.status(201).json({ success: true, data: entry })
@@ -212,7 +218,7 @@ module.exports = {
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      await ensureAccountsFor(storeIds, req.user?.id)
+      await prepareBooks(storeIds, req.user?.id)
       const accounts = await db.account.findAll({
         where: {
           ...storeWhereOf(storeIds),
@@ -402,6 +408,7 @@ module.exports = {
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
+      await prepareBooks(storeIds, req.user?.id)
       const where = storeWhereOf(storeIds)
       if (req.query.sourceType) where.sourceType = req.query.sourceType
       if (req.query.startDate || req.query.endDate) {
@@ -676,7 +683,7 @@ module.exports = {
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      await ensureAccountsFor(storeIds, req.user?.id)
+      await prepareBooks(storeIds, req.user?.id)
       const dateWhere = {}
       if (req.query.startDate || req.query.endDate) {
         dateWhere.date = {}
@@ -726,7 +733,7 @@ module.exports = {
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      await ensureAccountsFor(storeIds, req.user?.id)
+      await prepareBooks(storeIds, req.user?.id)
       const dateWhere = {}
       if (req.query.startDate || req.query.endDate) {
         dateWhere.date = {}
@@ -783,7 +790,7 @@ module.exports = {
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      await ensureAccountsFor(storeIds, req.user?.id)
+      await prepareBooks(storeIds, req.user?.id)
       const asOf = req.query.asOf || null
       const dateWhere = asOf ? { date: { [Op.lte]: asOf } } : {}
       const { balances, accountByCode } = await buildBalanceMap({
@@ -861,7 +868,7 @@ module.exports = {
           .status(400)
           .json({ success: false, message: 'Store is required' })
       }
-      await ensureAccountsFor(storeIds, req.user?.id)
+      await prepareBooks(storeIds, req.user?.id)
       const dateWhere = {}
       if (req.query.startDate || req.query.endDate) {
         dateWhere.date = {}

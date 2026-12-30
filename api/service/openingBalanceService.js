@@ -16,7 +16,8 @@ const FIELDS = {
   cash: { code: '1000', side: 1 },
   bank: { code: '1400', side: 1 },
   stock: { code: '1200', side: 1 },
-  fixedAssets: { code: '1300', side: 1 },
+  // worth now, so what is written off already counts
+  fixedAssets: { code: '1300', less: '1390', side: 1 },
   debts: { code: '2000', side: -1 }
 }
 const MAX_AMOUNT = 999999999999
@@ -70,16 +71,16 @@ const bookedBefore = async (store, date, transaction) => {
         AND e.status IN ('posted', 'reversed') AND a.code IN (:codes)
       GROUP BY a.code`,
     {
-      replacements: { store, date, codes: Object.values(FIELDS).map((f) => f.code) },
+      replacements: { store, date, codes: Object.values(FIELDS).flatMap((f) => [f.code, f.less].filter(Boolean)) },
       type: db.sequelize.QueryTypes.SELECT,
       transaction
     }
   )
   const net = new Map(rows.map((r) => [r.code, Number(r.net)]))
   return Object.fromEntries(
-    Object.entries(FIELDS).map(([field, { code, side }]) => [
+    Object.entries(FIELDS).map(([field, { code, less, side }]) => [
       field,
-      round(side * (net.get(code) || 0)) || 0
+      round(side * ((net.get(code) || 0) + (net.get(less) || 0))) || 0
     ])
   )
 }
@@ -164,6 +165,14 @@ const cancel = async ({ store, userId }) =>
     await lockStore(store, transaction)
     const entry = await activeEntry(store, transaction)
     if (!entry) throw fail(404, 'OPENING_BALANCE_NOT_FOUND', 'This outlet has no opening balance')
+    // Those assets have no purchase of their own in the books.
+    const listed = await db.fixed_asset.count({
+      where: { store, paidFrom: 'opening', status: ['active', 'disposed'] },
+      transaction
+    })
+    if (listed) {
+      throw fail(409, 'OPENING_BALANCE_HAS_ASSETS', 'Cancel the assets taken from the opening balance first')
+    }
     const reversal = await createJournalEntry({
       store,
       date: entry.date,
