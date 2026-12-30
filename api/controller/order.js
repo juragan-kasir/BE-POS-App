@@ -2974,7 +2974,7 @@ exports.getOrdersByStore = async (req, res) => {
 
     return res.status(200).json({
       message: 'Success',
-      data: cashRegisterId ? await withPayments(orders) : orders,
+      data: await storeCreditService.withDebts(cashRegisterId ? await withPayments(orders) : orders),
       pagination: {
         total,
         page: pageNum,
