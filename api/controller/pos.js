@@ -33,7 +33,7 @@ const {
   getStoreLocalDate,
   toStoreRangeBound
 } = require('../../utils/businessDate')
-const { resolveStoreTimezone } = require('../../utils/storeTimezone')
+const { createdOnDays, resolveStoreTimezone } = require('../../utils/storeTimezone')
 const { completedSaleSql } = require('../../utils/completedSaleSql')
 const { ingredientBaseCostSql } = require('../service/itemCostService')
 const {
@@ -1244,11 +1244,8 @@ const posController = {
         where.transferNumber = { [Op.iLike]: `%${search}%` }
       }
 
-      if (startDate || endDate) {
-        where.createdAt = {}
-        if (startDate) where.createdAt[Op.gte] = new Date(startDate)
-        if (endDate) where.createdAt[Op.lte] = new Date(endDate + 'T23:59:59')
-      }
+      const createdAt = await createdOnDays(req.storeId, startDate, endDate)
+      if (createdAt) where.createdAt = createdAt
 
       const offset = (parseInt(page) - 1) * parseInt(limit)
 

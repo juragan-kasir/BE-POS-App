@@ -1,4 +1,5 @@
 const db = require('../../db/models')
+const { createdOnDays } = require('../../utils/storeTimezone')
 const { nextDocumentNumber } = require('../../utils/documentNumber')
 const { stockUnitOf } = require('../../utils/stockUnit')
 const { requestStoreWhere, tenantStoreWhere, storesInCallerTenant } = require('../../utils/tenantScope')
@@ -89,11 +90,8 @@ const purchaseReturnController = {
         const poIds = matchingPOItems.map((item) => item.purchaseOrder)
         where.purchaseOrder = { [Op.in]: poIds }
       }
-      if (startDate || endDate) {
-        where.createdAt = {}
-        if (startDate) where.createdAt[Op.gte] = new Date(startDate)
-        if (endDate) where.createdAt[Op.lte] = new Date(endDate + 'T23:59:59')
-      }
+      const createdAt = await createdOnDays(effectiveStore, startDate, endDate)
+      if (createdAt) where.createdAt = createdAt
 
       const offset = (parseInt(page) - 1) * parseInt(limit)
 
