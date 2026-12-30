@@ -5,7 +5,7 @@ const { salonRoute, withStatus } = require('./http')
 const { SalonError } = require('../../service/salonContext')
 const { OpenShiftInput, CloseShiftInput } = require('../../validation/salonSchemas')
 const { expectedCash } = require('../../service/salonMoney')
-const { cashExpensesByRegister } = require('../../service/drawerExpense')
+const { cashExpensesByRegister, cashMovementsByRegister } = require('../../service/drawerExpense')
 const { enqueueVarianceJournal, postDrawerJournal } = require('../../service/drawerJournal')
 const { toIso } = require('../../service/salonTime')
 
@@ -37,7 +37,7 @@ const requireOpenRegister = async (store, transaction, message = 'Buka shift kas
 }
 
 const statsFor = async (registerIds, transaction) => {
-  const empty = () => ({ cashSales: 0, nonCashSales: 0, refunds: 0, depositCash: 0, cashExpenses: 0, orderCount: 0 })
+  const empty = () => ({ cashSales: 0, nonCashSales: 0, refunds: 0, depositCash: 0, cashExpenses: 0, cashMovements: 0, orderCount: 0 })
   const out = new Map(registerIds.map((id) => [id, empty()]))
   if (!registerIds.length) return out
   const opts = { replacements: { ids: registerIds, deposit: `${DEPOSIT_KEY_PREFIX}%` }, type: db.sequelize.QueryTypes.SELECT, transaction }
@@ -68,6 +68,8 @@ const statsFor = async (registerIds, transaction) => {
   )
   const expenses = await cashExpensesByRegister(registerIds, transaction)
   for (const [id, total] of expenses) out.get(id).cashExpenses = total
+  const movements = await cashMovementsByRegister(registerIds, transaction)
+  for (const [id, net] of movements) out.get(id).cashMovements = net
   for (const r of money) Object.assign(out.get(Number(r.id)), { cashSales: Number(r.cashSales), nonCashSales: Number(r.nonCashSales), refunds: Number(r.refunds) })
   for (const r of deposits) out.get(Number(r.id)).depositCash = Number(r.depositCash)
   for (const r of orders) out.get(Number(r.id)).orderCount = r.orderCount
@@ -103,6 +105,7 @@ const serializeShifts = async (registers, transaction) => {
       refunds: s.refunds,
       depositCash: s.depositCash,
       cashExpenses: s.cashExpenses,
+      cashMovements: s.cashMovements,
       orderCount: s.orderCount,
       status: open ? 'open' : 'closed'
     }
@@ -152,6 +155,8 @@ exports.closeShift = salonRoute({ perm: 'shift.manage', store: true }, async ({ 
   const id = await db.sequelize.transaction(async (t) => {
     const register = await findOpenRegister(store, t, t.LOCK.UPDATE)
     if (!register) throw new SalonError('SHIFT_CLOSED', 'Tidak ada shift yang terbuka', 409)
+    const waiting = await db.cashMovement.count({ where: { cashRegisterId: register.id, status: 'pending_approval' }, transaction: t })
+    if (waiting) throw new SalonError('MOVEMENT_PENDING', 'Ada uang keluar laci yang menunggu persetujuan owner. Putuskan dulu di menu Keuangan, lalu tutup shift.', 409)
     const s = (await statsFor([register.id], t)).get(register.id)
     const openingCash = Number(register.openingBalance) || 0
     // BR-SLN-016 blind count: the counted cash is taken first, the system
