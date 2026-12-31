@@ -5,7 +5,7 @@
 // Console only learns whether they are set.
 const { z } = require('zod')
 const db = require('../../db/models')
-const { PLANS, PLAN_LABELS } = require('../../utils/moduleCatalog')
+const { PLANS } = require('../../utils/moduleCatalog')
 const { DEMO_DURATIONS } = require('../../utils/demoExpiry')
 
 const emptyToNull = (value) =>
@@ -21,7 +21,64 @@ const line = (max) =>
     .regex(/^[^\r\n]*$/, 'must be a single line')
 
 const price = z.number().int().min(0).max(1_000_000_000).nullable()
-const planPrice = z.strictObject({ monthly: price, yearly: price })
+
+// What each price card on the website says (juragankasir.com/harga/), one card
+// per plan. The benefits only name what the plan has in utils/moduleCatalog.js.
+const CARDS = {
+  small: {
+    name: 'Starter',
+    badge: null,
+    tagline: 'Mulai rapi',
+    description: 'Untuk 1 outlet kecil yang mau berhenti nyatat di buku.',
+    features: [
+      'Kasir (POS) + struk thermal',
+      'Tunai, QRIS, e-wallet, kartu',
+      'Buka/tutup register + laporan X/Z',
+      'Laporan harian'
+    ]
+  },
+  medium: {
+    name: 'Bisnis',
+    badge: 'Paling lengkap',
+    tagline: 'Satu outlet, semua jalan',
+    description:
+      'Untuk outlet dengan dine-in, dapur sibuk, dan pembukuan rapi.',
+    features: [
+      'Semua di Starter',
+      'QR order meja + layar dapur (KDS)',
+      'Meja, reservasi, dan antrean',
+      'Stok bahan baku',
+      'Pengeluaran & arus kas',
+      'Member, poin, dan promo'
+    ]
+  },
+  full: {
+    name: 'Multi-cabang',
+    badge: null,
+    tagline: 'Banyak cabang, satu kendali',
+    description:
+      'Untuk usaha dengan 2 outlet atau lebih, gudang, atau dapur pusat.',
+    features: [
+      'Semua di Bisnis',
+      'Pembelian, supplier, dan utang',
+      'Harga per toko',
+      'Transfer stok antar lokasi',
+      'Dashboard gabungan',
+      'Hak akses per toko + audit log'
+    ]
+  }
+}
+// The defaults also complete a row saved before the cards existed.
+const planCard = (card) =>
+  z.strictObject({
+    name: line(30).min(1).default(card.name),
+    badge: orNull(line(30)).default(card.badge),
+    tagline: line(60).min(1).default(card.tagline),
+    description: line(200).default(card.description),
+    monthly: price,
+    yearly: price,
+    features: z.array(line(80).min(1)).max(12).default(card.features)
+  })
 const count = (max) => z.number().int().min(1).max(max)
 
 const whatsapp = z
@@ -37,7 +94,7 @@ const SCHEMAS = {
     .strictObject({
       published: z.boolean(),
       plans: z.strictObject(
-        Object.fromEntries(PLANS.map((key) => [key, planPrice]))
+        Object.fromEntries(PLANS.map((key) => [key, planCard(CARDS[key])]))
       )
     })
     .refine(
@@ -75,7 +132,7 @@ const DEFAULTS = {
   pricing: {
     published: false,
     plans: Object.fromEntries(
-      PLANS.map((key) => [key, { monthly: null, yearly: null }])
+      PLANS.map((key) => [key, { ...CARDS[key], monthly: null, yearly: null }])
     )
   },
   contact: { whatsapp: null, email: null, hours: null },
@@ -92,7 +149,7 @@ const DEFAULTS = {
 const SECTIONS = Object.freeze(Object.keys(SCHEMAS))
 
 const view = (section, row) => ({
-  value: row?.value ?? DEFAULTS[section],
+  value: row ? SCHEMAS[section].parse(row.value) : DEFAULTS[section],
   version: row?.version ?? 0,
   updatedAt: row?.version ? row.updatedAt : null,
   updatedBy: row?.updatedBy ?? null
@@ -111,21 +168,19 @@ async function readSettings(transaction) {
   )
 }
 
-// What the website may see. E-mail identity and demo limits stay internal.
+// What the website may see. The cards always; the prices once published. E-mail identity and demo limits stay internal.
 async function publicSettings() {
   const { pricing, contact } = await readSettings()
   return {
-    pricing: pricing.value.published
-      ? {
-          currency: 'IDR',
-          per: 'outlet',
-          plans: PLANS.map((key) => ({
-            key,
-            label: PLAN_LABELS[key],
-            ...pricing.value.plans[key]
-          }))
-        }
-      : null,
+    pricing: {
+      currency: 'IDR',
+      per: 'outlet',
+      plans: PLANS.map((key) => ({
+        key,
+        ...pricing.value.plans[key],
+        ...(pricing.value.published ? {} : { monthly: null, yearly: null })
+      }))
+    },
     contact: contact.value
   }
 }
