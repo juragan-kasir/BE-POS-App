@@ -31,8 +31,8 @@ const APP_NAME = Object.freeze({
   fnb: 'Juragan Kasir F&B',
   retail: 'Juragan Kasir Retail',
   laundry: 'Juragan Kasir Laundry',
-  salon: 'Juragan Kasir Salon',
-  bakery: 'Juragan Kasir Bakery',
+  salon: 'Juragan Kasir Kecantikan',
+  bakery: 'Juragan Kasir Katering',
   booking: 'Juragan Kasir Booking'
 })
 
