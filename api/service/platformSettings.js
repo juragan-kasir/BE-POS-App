@@ -22,63 +22,215 @@ const line = (max) =>
 
 const price = z.number().int().min(0).max(1_000_000_000).nullable()
 
-// What each price card on the website says (juragankasir.com/harga/), one card
-// per plan. The benefits only name what the plan has in utils/moduleCatalog.js.
+// What each price card on the website says (juragankasir.com/harga/): one set of
+// cards per business type, one card per plan. The benefits only name what the
+// plan has in utils/moduleCatalog.js.
+const card = (name, tagline, description, features, over) => ({
+  shown: true,
+  name,
+  badge: null,
+  tagline,
+  description,
+  features,
+  ...over
+})
+// The full plan of these types holds the same modules as the medium one, so
+// its card starts hidden.
+const SAME_AS_MEDIUM = card(
+  'Multi-cabang',
+  'Banyak cabang, satu kendali',
+  'Untuk usaha dengan 2 outlet atau lebih.',
+  ['Semua di Bisnis'],
+  { shown: false }
+)
 const CARDS = {
-  small: {
-    name: 'Starter',
-    badge: null,
-    tagline: 'Mulai rapi',
-    description: 'Untuk 1 outlet kecil yang mau berhenti nyatat di buku.',
-    features: [
-      'Kasir (POS) + struk thermal',
-      'Tunai, QRIS, e-wallet, kartu',
-      'Buka/tutup register + laporan X/Z',
-      'Laporan harian'
-    ]
-  },
-  medium: {
-    name: 'Bisnis',
-    badge: 'Paling lengkap',
-    tagline: 'Satu outlet, semua jalan',
-    description:
-      'Untuk outlet dengan dine-in, dapur sibuk, dan pembukuan rapi.',
-    features: [
-      'Semua di Starter',
-      'QR order meja + layar dapur (KDS)',
-      'Meja, reservasi, dan antrean',
-      'Stok bahan baku',
-      'Pengeluaran & arus kas',
-      'Member, poin, dan promo'
-    ]
-  },
-  full: {
-    name: 'Multi-cabang',
-    badge: null,
-    tagline: 'Banyak cabang, satu kendali',
-    description:
+  fnb: {
+    small: card(
+      'Starter',
+      'Mulai rapi',
+      'Untuk 1 outlet kecil yang mau berhenti nyatat di buku.',
+      [
+        'Kasir (POS) + struk thermal',
+        'Tunai, QRIS, e-wallet, kartu',
+        'Buka/tutup register + laporan X/Z',
+        'Laporan harian'
+      ]
+    ),
+    medium: card(
+      'Bisnis',
+      'Satu outlet, semua jalan',
+      'Untuk outlet dengan dine-in, dapur sibuk, dan pengeluaran yang tercatat rapi.',
+      [
+        'Semua di Starter',
+        'QR order meja + layar dapur (KDS)',
+        'Meja, reservasi, dan antrean',
+        'Stok bahan baku',
+        'Pengeluaran & arus kas',
+        'Member, poin, dan promo'
+      ],
+      { badge: 'Paling lengkap' }
+    ),
+    full: card(
+      'Multi-cabang',
+      'Banyak cabang, satu kendali',
       'Untuk usaha dengan 2 outlet atau lebih, gudang, atau dapur pusat.',
-    features: [
-      'Semua di Bisnis',
-      'Pembelian, supplier, dan utang',
-      'Harga per toko',
-      'Transfer stok antar lokasi',
-      'Dashboard gabungan',
-      'Hak akses per toko + audit log'
-    ]
+      [
+        'Semua di Bisnis',
+        'Pembelian, supplier, dan utang',
+        'Harga per toko',
+        'Transfer stok antar lokasi',
+        'Dashboard gabungan',
+        'Hak akses per toko + audit log'
+      ]
+    )
+  },
+  retail: {
+    small: card(
+      'Starter',
+      'Toko rapi dari kasir sampai stok',
+      'Untuk toko kelontong dan minimarket yang mau stoknya jelas.',
+      [
+        'Kasir eceran, grosir, dan timbangan',
+        'Stok masuk + stok opname',
+        'Buka/tutup shift + selisih kas',
+        'Pengeluaran dan laporan'
+      ]
+    ),
+    medium: card(
+      'Bisnis',
+      'Pelanggan balik lagi',
+      'Untuk toko dengan pelanggan tetap dan promo rutin.',
+      ['Semua di Starter', 'Member dan tier member', 'Promo'],
+      { badge: 'Paling lengkap' }
+    ),
+    full: SAME_AS_MEDIUM
+  },
+  laundry: {
+    small: card(
+      'Starter',
+      'Cucian nggak ketuker',
+      'Untuk laundry kiloan dan satuan yang baru mau rapi.',
+      [
+        'Kasir kiloan dan satuan',
+        'Paket waktu + papan proses',
+        'Nota dan tag cucian',
+        'Pengeluaran dan laba rugi'
+      ]
+    ),
+    medium: card(
+      'Bisnis',
+      'Tim dan kas terkendali',
+      'Untuk laundry dengan karyawan dan shift.',
+      ['Semua di Starter', 'Karyawan dan rekap shift', 'Kas & bank', 'Promo'],
+      { badge: 'Rekomendasi' }
+    ),
+    full: card(
+      'Lengkap',
+      'Biaya sesuai rencana',
+      'Untuk laundry yang mengatur anggaran tiap bulan.',
+      ['Semua di Bisnis', 'Anggaran']
+    )
+  },
+  salon: {
+    small: card(
+      'Starter',
+      'Antrean rapi, kasir cepat',
+      'Untuk salon dan barbershop yang melayani walk-in.',
+      [
+        'Kasir layanan dan produk',
+        'Antrean walk-in',
+        'Data pelanggan',
+        'Pengeluaran dan laporan'
+      ]
+    ),
+    medium: card(
+      'Bisnis',
+      'Jadwal dan komisi beres',
+      'Untuk salon dengan booking dan beberapa stylist.',
+      [
+        'Semua di Starter',
+        'Jadwal & booking tanpa bentrok',
+        'Komisi stylist',
+        'Jam kerja dan tukar shift'
+      ],
+      { badge: 'Paling lengkap' }
+    ),
+    full: SAME_AS_MEDIUM
+  },
+  bakery: {
+    small: card(
+      'Starter',
+      'Pesanan tercatat rapi',
+      'Untuk toko kue yang menerima pesanan dan DP.',
+      [
+        'Pesanan dengan tanggal ambil atau antar',
+        'DP dan pelunasan',
+        'Buka/tutup shift + selisih kas',
+        'Pengeluaran'
+      ]
+    ),
+    medium: card(
+      'Bisnis',
+      'Dapur tahu harus buat apa',
+      'Untuk usaha pre-order dengan produksi harian.',
+      ['Semua di Starter', 'Kalender pesanan', 'Rencana produksi per tanggal'],
+      { badge: 'Paling lengkap' }
+    ),
+    full: SAME_AS_MEDIUM
   }
 }
+const PRICED_TYPES = Object.keys(CARDS)
+// Each type is a section of its own: own version, own history. F&B keeps the
+// name it had when it was the only one.
+const pricingSection = (type) =>
+  type === 'fnb' ? 'pricing' : `pricing_${type}`
+
 // The defaults also complete a row saved before the cards existed.
-const planCard = (card) =>
+const planCard = (preset) =>
   z.strictObject({
-    name: line(30).min(1).default(card.name),
-    badge: orNull(line(30)).default(card.badge),
-    tagline: line(60).min(1).default(card.tagline),
-    description: line(200).default(card.description),
+    shown: z.boolean().default(preset.shown),
+    name: line(30).min(1).default(preset.name),
+    badge: orNull(line(30)).default(preset.badge),
+    tagline: line(60).min(1).default(preset.tagline),
+    description: line(200).default(preset.description),
     monthly: price,
     yearly: price,
-    features: z.array(line(80).min(1)).max(12).default(card.features)
+    features: z.array(line(80).min(1)).max(12).default(preset.features)
   })
+// A null price reads "Hubungi kami" on the website.
+const pricingSchema = (cards) =>
+  z
+    .strictObject({
+      published: z.boolean(),
+      plans: z.strictObject(
+        Object.fromEntries(PLANS.map((key) => [key, planCard(cards[key])]))
+      )
+    })
+    .refine((v) => Object.values(v.plans).some((p) => p.shown), {
+      message: 'at least one card must be shown',
+      path: ['plans']
+    })
+    .refine(
+      (v) =>
+        !v.published ||
+        Object.values(v.plans).some(
+          (p) => p.shown && (p.monthly !== null || p.yearly !== null)
+        ),
+      {
+        message: 'at least one price is required before publishing',
+        path: ['published']
+      }
+    )
+const pricingDefault = (cards) => ({
+  published: false,
+  plans: Object.fromEntries(
+    PLANS.map((key) => [key, { ...cards[key], monthly: null, yearly: null }])
+  )
+})
+const perType = (build) =>
+  Object.fromEntries(
+    PRICED_TYPES.map((type) => [pricingSection(type), build(CARDS[type])])
+  )
 const count = (max) => z.number().int().min(1).max(max)
 
 const whatsapp = z
@@ -89,25 +241,7 @@ const whatsapp = z
   )
 
 const SCHEMAS = {
-  // A null price reads "Hubungi kami" on the website.
-  pricing: z
-    .strictObject({
-      published: z.boolean(),
-      plans: z.strictObject(
-        Object.fromEntries(PLANS.map((key) => [key, planCard(CARDS[key])]))
-      )
-    })
-    .refine(
-      (v) =>
-        !v.published ||
-        Object.values(v.plans).some(
-          (p) => p.monthly !== null || p.yearly !== null
-        ),
-      {
-        message: 'at least one price is required before publishing',
-        path: ['published']
-      }
-    ),
+  ...perType(pricingSchema),
   contact: z.strictObject({
     whatsapp: orNull(whatsapp),
     email: orNull(email),
@@ -129,12 +263,7 @@ const SCHEMAS = {
 }
 
 const DEFAULTS = {
-  pricing: {
-    published: false,
-    plans: Object.fromEntries(
-      PLANS.map((key) => [key, { ...CARDS[key], monthly: null, yearly: null }])
-    )
-  },
+  ...perType(pricingDefault),
   contact: { whatsapp: null, email: null, hours: null },
   email: { senderName: 'Juragan Kasir', replyTo: null, notifyTo: [] },
   demo: {
@@ -168,20 +297,30 @@ async function readSettings(transaction) {
   )
 }
 
-// What the website may see. The cards always; the prices once published. E-mail identity and demo limits stay internal.
+// What the website may see: the shown cards always, their prices once published.
+// E-mail identity and demo limits stay internal.
 async function publicSettings() {
-  const { pricing, contact } = await readSettings()
+  const settings = await readSettings()
   return {
     pricing: {
       currency: 'IDR',
       per: 'outlet',
-      plans: PLANS.map((key) => ({
-        key,
-        ...pricing.value.plans[key],
-        ...(pricing.value.published ? {} : { monthly: null, yearly: null })
-      }))
+      types: PRICED_TYPES.map((type) => {
+        const { published, plans } = settings[pricingSection(type)].value
+        return {
+          key: type,
+          plans: PLANS.filter((key) => plans[key].shown).map((key) => {
+            const { shown: _shown, ...plan } = plans[key]
+            return {
+              key,
+              ...plan,
+              ...(published ? {} : { monthly: null, yearly: null })
+            }
+          })
+        }
+      })
     },
-    contact: contact.value
+    contact: settings.contact.value
   }
 }
 

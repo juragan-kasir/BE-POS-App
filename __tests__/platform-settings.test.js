@@ -9,6 +9,7 @@ const request = require('supertest')
 const { signSessionToken } = require('../test-helpers/authSession')
 const app = require('../api/index')
 const db = require('../db/models')
+const { effectiveModules } = require('../utils/moduleCatalog')
 
 const JWT_SECRET = process.env.JWT_SECRET_KEY || 'secret-key-user'
 const REASON = 'Setelan awal dari owner'
@@ -31,6 +32,8 @@ const put = (section, value, version = 0, reason = REASON) =>
     .set('Authorization', `Bearer ${token}`)
     .send({ value, version, reason })
 const site = () => request(app).get('/public/site-settings')
+const cardsOf = async (type) =>
+  (await site()).body.pricing.types.find((t) => t.key === type).plans
 const audits = () =>
   db.auditLog.findAll({
     where: { userId: user.id, action: 'update_setting' },
@@ -85,7 +88,8 @@ test('defaults: nothing published, demo limits of BR-DEMO-002', async () => {
     maxTransactions: 200
   })
   expect(res.body.smtpConfigured).toBe(false)
-  const { pricing: cards, ...rest } = (await site()).body
+  const { pricing: prices, ...rest } = (await site()).body
+  const cards = prices.types[0]
   // The cards of the website's price page, without a price.
   expect(cards.plans.map((p) => [p.key, p.name, p.monthly, p.yearly])).toEqual([
     ['small', 'Starter', null, null],
@@ -130,13 +134,13 @@ test('a saved price reaches the website, is audited and shows in the history', a
   })
   expect((await site()).body.pricing).toMatchObject({
     currency: 'IDR',
-    per: 'outlet',
-    plans: [
-      { key: 'small', monthly: 99000, yearly: 990000 },
-      { key: 'medium', monthly: 199000, yearly: null },
-      { key: 'full', monthly: null, yearly: null }
-    ]
+    per: 'outlet'
   })
+  expect(await cardsOf('fnb')).toMatchObject([
+    { key: 'small', monthly: 99000, yearly: 990000 },
+    { key: 'medium', monthly: 199000, yearly: null },
+    { key: 'full', monthly: null, yearly: null }
+  ])
   const row = (await audits()).at(-1)
   expect(row).toMatchObject({
     reason: REASON,
@@ -151,7 +155,7 @@ test('a saved price reaches the website, is audited and shows in the history', a
 
 test('an unpublished price never leaves the Console', async () => {
   await put('pricing', pricing({ published: false }))
-  const { plans } = (await site()).body.pricing
+  const plans = await cardsOf('fnb')
   expect(plans.flatMap((p) => [p.monthly, p.yearly])).toEqual(
     Array(6).fill(null)
   )
@@ -171,7 +175,7 @@ test('card texts are edited in the Console and shown on the website', async () =
     plans: { small, medium: plan(null), full: plan(null) }
   })
   expect((await put('pricing', value)).status).toBe(200)
-  const { plans } = (await site()).body.pricing
+  const plans = await cardsOf('fnb')
   expect(plans[0]).toEqual({
     ...small,
     key: 'small',
@@ -195,6 +199,71 @@ test('prices saved before the cards existed keep working', async () => {
   })
   const next = await put('pricing', saved.value, 4)
   expect(next.status).toBe(200)
+})
+
+test('every business type has its own prices, version and history', async () => {
+  expect((await site()).body.pricing.types.map((t) => t.key)).toEqual([
+    'fnb',
+    'retail',
+    'laundry',
+    'salon',
+    'bakery'
+  ])
+  expect((await put('pricing', pricing())).status).toBe(200)
+  const retail = pricing({
+    plans: { small: plan(59000), medium: plan(89000), full: plan(null) }
+  })
+  // Version 0: saving F&B did not move the retail version.
+  const saved = await put('pricing_retail', retail)
+  expect(saved.status).toBe(200)
+  expect(saved.body.version).toBe(1)
+  expect((await get()).body.history[0].section).toBe('pricing_retail')
+  expect((await cardsOf('retail')).map((p) => p.monthly)).toEqual([
+    59000, 89000
+  ])
+  expect((await cardsOf('fnb'))[0].monthly).toBe(99000)
+  // Laundry is not published.
+  expect((await cardsOf('laundry')).every((p) => p.monthly === null)).toBe(true)
+  expect((await put('pricing_hotel', retail)).status).toBe(404)
+})
+
+test('a plan that adds nothing over the medium one starts hidden', async () => {
+  const { sections } = (await get()).body
+  for (const type of ['fnb', 'retail', 'laundry', 'salon', 'bakery']) {
+    const modules = (plan) =>
+      effectiveModules({ businessType: type, plan }).join()
+    const { full } =
+      sections[type === 'fnb' ? 'pricing' : `pricing_${type}`].value.plans
+    expect([type, full.shown]).toEqual([
+      type,
+      modules('full') !== modules('medium')
+    ])
+  }
+})
+
+test('a hidden card stays off the website and does not count as a price', async () => {
+  const hidden = (monthly) => ({ ...plan(monthly), shown: false })
+  const value = pricing({
+    plans: { small: plan(99000), medium: hidden(199000), full: hidden(null) }
+  })
+  expect((await put('pricing_salon', value)).status).toBe(200)
+  const plans = await cardsOf('salon')
+  expect(plans.map((p) => p.key)).toEqual(['small'])
+  expect(plans[0]).not.toHaveProperty('shown')
+  const only = (plans) => put('pricing_bakery', pricing({ plans }))
+  expect(
+    (
+      await only({
+        small: plan(null),
+        medium: plan(null),
+        full: hidden(5000)
+      })
+    ).status
+  ).toBe(400)
+  expect(
+    (await only({ small: hidden(1), medium: hidden(1), full: hidden(1) }))
+      .status
+  ).toBe(400)
 })
 
 test('contact: WhatsApp is stored as 62…, e-mail settings stay private', async () => {
