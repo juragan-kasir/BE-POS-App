@@ -23,7 +23,7 @@ const line = (max) =>
 const price = z.number().int().min(0).max(1_000_000_000).nullable()
 
 // What each price card on the website says (juragankasir.com/harga/), one card
-// per plan. These are the texts the page already had.
+// per plan. The benefits only name what the plan has in utils/moduleCatalog.js.
 const CARDS = {
   small: {
     name: 'Starter',
@@ -33,7 +33,6 @@ const CARDS = {
     features: [
       'Kasir (POS) + struk thermal',
       'Tunai, QRIS, e-wallet, kartu',
-      'Stok & resep per porsi',
       'Buka/tutup register + laporan X/Z',
       'Laporan harian'
     ]
@@ -48,8 +47,8 @@ const CARDS = {
       'Semua di Starter',
       'QR order meja + layar dapur (KDS)',
       'Meja, reservasi, dan antrean',
-      'Pembelian, supplier, dan utang',
-      'Jurnal otomatis, laba rugi, neraca',
+      'Stok bahan baku',
+      'Pengeluaran & arus kas',
       'Member, poin, dan promo'
     ]
   },
@@ -61,9 +60,9 @@ const CARDS = {
       'Untuk usaha dengan 2 outlet atau lebih, gudang, atau dapur pusat.',
     features: [
       'Semua di Bisnis',
+      'Pembelian, supplier, dan utang',
       'Harga per toko',
       'Transfer stok antar lokasi',
-      'Produksi & pengiriman dapur pusat',
       'Dashboard gabungan',
       'Hak akses per toko + audit log'
     ]

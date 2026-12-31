@@ -97,6 +97,12 @@ test('defaults: nothing published, demo limits of BR-DEMO-002', async () => {
     tagline: 'Satu outlet, semua jalan'
   })
   expect(cards.plans[0].features).toContain('Laporan harian')
+  // Purchasing is sold from the full plan only; accounting is not promised yet.
+  const has = (text) =>
+    cards.plans.map((p) => p.features.some((f) => f.includes(text)))
+  expect(has('Pembelian')).toEqual([false, false, true])
+  expect(has('Stok bahan')).toEqual([false, true, false])
+  expect(has('Jurnal')).toEqual([false, false, false])
   expect(rest).toEqual({
     contact: { whatsapp: null, email: null, hours: null },
     demoSignup: { open: false, captchaSiteKey: null, menus: null }
