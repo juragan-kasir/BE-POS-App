@@ -131,6 +131,7 @@ async function publicSettings() {
 }
 
 module.exports = {
+  whatsapp,
   SCHEMAS,
   DEFAULTS,
   SECTIONS,

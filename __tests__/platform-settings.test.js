@@ -87,7 +87,8 @@ test('defaults: nothing published, demo limits of BR-DEMO-002', async () => {
   expect(res.body.smtpConfigured).toBe(false)
   expect((await site()).body).toEqual({
     pricing: null,
-    contact: { whatsapp: null, email: null, hours: null }
+    contact: { whatsapp: null, email: null, hours: null },
+    demoSignup: { open: false, captchaSiteKey: null }
   })
 })
 

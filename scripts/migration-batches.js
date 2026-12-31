@@ -610,6 +610,14 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20270103000001-platform-setting.js'],
     // Until B51 runs only the settings endpoints fail; nothing else reads it.
     openGates: []
+  }),
+  B52: deepFreeze({
+    id: 'B52',
+    title: 'Demo sign-ups from the website',
+    expectedCount: 1,
+    migrations: ['20270104000001-demo-signup.js'],
+    // Until B52 runs only the demo sign-up endpoints fail.
+    openGates: []
   })
 })
 
@@ -663,7 +671,8 @@ const BATCH_ORDER = Object.freeze([
   'B48',
   'B49',
   'B50',
-  'B51'
+  'B51',
+  'B52'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

@@ -768,7 +768,9 @@ module.exports = async () => {
     // Fixed assets and loans (B50).
     '20270102000001-fixed-assets-and-loans',
     // Platform settings (B51).
-    '20270103000001-platform-setting'
+    '20270103000001-platform-setting',
+    // Demo sign-ups (B52).
+    '20270104000001-demo-signup'
   ]
   try {
     const { Sequelize } = require('sequelize')

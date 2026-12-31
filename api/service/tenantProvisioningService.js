@@ -14,15 +14,21 @@ const crypto = require('crypto')
 const bcrypt = require('bcrypt')
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { recordAudit } = require('../../utils/auditLog')
+const { recordAudit, ACTOR_TYPES } = require('../../utils/auditLog')
 const { appUrlFor } = require('../../utils/appUrl')
 const { demoExpiresAtFor } = require('../../utils/demoExpiry')
 const { DEFAULT_PLAN, normalizeOverrides } = require('../../utils/moduleCatalog')
 const { ownerAccountFields } = require('../../utils/ownerAccounts')
-const { createMembership } = require('./membershipAssignmentService')
+const { createMembership, createSystemMembership } = require('./membershipAssignmentService')
 const { createOutletForTenant } = require('./outletProvisioning')
 
 const PASSWORD_LENGTH = 12
+
+// `actor.system`: the demo sign-up on the website, where no user acts.
+const auditActor = (actor) =>
+  actor.system
+    ? { type: ACTOR_TYPES.SYSTEM, id: null, name: actor.name }
+    : { type: 'USER', id: actor.userId, name: actor.name ?? null }
 
 const fail = (status, code, extra = {}) => {
   const err = new Error(extra.message || code)
@@ -305,6 +311,17 @@ async function provision({ req, actor, idempotencyKey, input }) {
       await tenant.update({ ownerId: owner.id }, { transaction: t })
 
       for (const user of [owner, ...coOwners]) {
+        if (actor.system) {
+          await createSystemMembership({
+            name: actor.name,
+            userId: user.id,
+            tenantId: tenant.id,
+            role: 'tenant_admin',
+            reason: 'provisioning',
+            transaction: t
+          })
+          continue
+        }
         await createMembership({
           actor,
           targetUserId: user.id,
@@ -316,7 +333,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
       }
 
       await recordAudit({
-        actor: { type: 'USER', id: actor.userId, name: actor.name ?? null },
+        actor: auditActor(actor),
         req,
         action: 'create',
         entity: 'tenant',
@@ -341,7 +358,7 @@ async function provision({ req, actor, idempotencyKey, input }) {
       // Same action and shape as POST /platform/tenants/:id/owners.
       for (const user of coOwners) {
         await recordAudit({
-          actor: { type: 'USER', id: actor.userId, name: actor.name ?? null },
+          actor: auditActor(actor),
           req,
           action: 'add_owner',
           entity: 'user',

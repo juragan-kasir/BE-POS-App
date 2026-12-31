@@ -51,7 +51,7 @@
 const crypto = require('crypto')
 const db = require('../../db/models')
 const { TARGET_ROLES, resolveAuthorizationContext } = require('../../utils/authContext')
-const { recordAudit } = require('../../utils/auditLog')
+const { recordAudit, ACTOR_TYPES } = require('../../utils/auditLog')
 const { revokeAllUserSessions, revokeContextSession } = require('../../utils/authorizationContextMiddleware')
 const locks = require('../../utils/membershipLocks')
 const { disconnectUser, disconnectSession } = require('./socket')
@@ -475,6 +475,28 @@ async function createMembership({ actor, targetUserId, tenantId, role, reason = 
 
   // Grants rely on per-request re-resolution: no session revocation.
   return publicResult(outcome, rid)
+}
+
+// First membership of an account the system itself just created (demo sign-up):
+// no user acts, so there is no authority to check. Always inside the caller's
+// transaction; the unique key refuses a second row.
+async function createSystemMembership({ name, userId, tenantId, role, reason, transaction }) {
+  const created = await db.tenantMembership.create(
+    { userId, tenantId, role: validateRole(role), status: ACTIVE },
+    { transaction }
+  )
+  await recordAudit({
+    actor: { type: ACTOR_TYPES.SYSTEM, id: null, name },
+    action: 'create',
+    entity: 'membership',
+    entityId: created.id,
+    description: `create: user ${userId}`,
+    tenantId,
+    reason,
+    newState: snapshot(created),
+    source: AUDIT_SOURCE,
+    transaction
+  })
 }
 
 const reduceMembershipStatus = async ({ actor, targetUserId, tenantId, reason, requestId, toStatus, auditAction }) => {
@@ -934,6 +956,7 @@ module.exports = {
   notFound,
   fail,
   createMembership,
+  createSystemMembership,
   deactivateMembership,
   reactivateMembership,
   retireMembership,
