@@ -15,6 +15,7 @@ module.exports = (sequelize, DataTypes) =>
       fullName: { allowNull: false, type: DataTypes.STRING(100) },
       email: { allowNull: false, type: DataTypes.STRING(100) },
       phone: { allowNull: false, type: DataTypes.STRING(20) },
+      modules: { type: DataTypes.JSONB },
       lang: {
         allowNull: false,
         type: DataTypes.STRING(2),

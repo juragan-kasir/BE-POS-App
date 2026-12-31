@@ -31,6 +31,8 @@ module.exports = {
           fullName: { allowNull: false, type: Sequelize.STRING(100) },
           email: { allowNull: false, type: Sequelize.STRING(100) },
           phone: { allowNull: false, type: Sequelize.STRING(20) },
+          // Module keys the visitor picked; null = the default plan.
+          modules: { type: Sequelize.JSONB },
           lang: {
             allowNull: false,
             type: Sequelize.STRING(2),
@@ -60,6 +62,7 @@ module.exports = {
       for (const sql of [
         `CREATE UNIQUE INDEX "uq_demo_signup_email" ON "${TABLE}" ("email") WHERE ${HOLDING}`,
         `CREATE UNIQUE INDEX "uq_demo_signup_phone" ON "${TABLE}" ("phone") WHERE ${HOLDING}`,
+        `CREATE UNIQUE INDEX "uq_demo_signup_tenant" ON "${TABLE}" ("tenantId") WHERE "tenantId" IS NOT NULL`,
         `CREATE INDEX "ix_demo_signup_created" ON "${TABLE}" ("createdAt")`
       ])
         await queryInterface.sequelize.query(sql, { transaction })

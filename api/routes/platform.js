@@ -5,6 +5,7 @@ const authorization = require('../../utils/authorization')
 const { authorizationContextMiddleware } = require('../../utils/authorizationContextMiddleware')
 const { requirePlatformAdmin } = require('../../utils/requirePlatformAdmin')
 const { createUserEndpointLimiter } = require('../../utils/rateLimiters')
+const { skipDemoLimits } = require('../../utils/demoLimits')
 const controller = require('../controller/platform')
 const settings = require('../controller/platformSettings')
 
@@ -22,6 +23,8 @@ const sensitiveLimiter = createUserEndpointLimiter({ windowMs: 60 * 1000, max: 1
 // gate. A tenant/store scope (including a store-bound super_admin) is refused,
 // so a new platform route cannot be added without the check.
 router.use(authorization, authorizationContextMiddleware, requirePlatformAdmin)
+// Demo limits bind the visitor, not the platform team.
+router.use(skipDemoLimits)
 
 router.get('/availability', availabilityLimiter, controller.availability)
 router.get('/tenants', controller.listTenants)

@@ -88,7 +88,7 @@ test('defaults: nothing published, demo limits of BR-DEMO-002', async () => {
   expect((await site()).body).toEqual({
     pricing: null,
     contact: { whatsapp: null, email: null, hours: null },
-    demoSignup: { open: false, captchaSiteKey: null }
+    demoSignup: { open: false, captchaSiteKey: null, menus: null }
   })
 })
 

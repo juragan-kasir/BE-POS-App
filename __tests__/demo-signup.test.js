@@ -14,6 +14,7 @@ const request = require('supertest')
 const app = require('../api/index')
 const db = require('../db/models')
 const { sendEmail } = require('../utils/emailService')
+const { effectiveModules } = require('../utils/moduleCatalog')
 
 const SITE = 'https://juragankasir.com'
 const run = Date.now().toString(36)
@@ -209,6 +210,187 @@ test('a failed account creation gives the place back and can be retried', async 
   spy.mockRestore()
   expect((await rowOf(body.email)).status).toBe('PENDING')
   expect((await post('/verify', { token: body.token })).status).toBe(200)
+})
+
+describe('menus the visitor picks', () => {
+  const modulesOf = async (email) => {
+    const { tenantId } = await rowOf(email)
+    return effectiveModules(await db.tenant.findByPk(tenantId))
+  }
+  const demoWith = async (over) => {
+    const body = await signUp(over)
+    expect((await post('/verify', { token: body.token })).status).toBe(200)
+    return modulesOf(body.email)
+  }
+
+  test('the website lists the catalogue, without modules outside V1', async () => {
+    const { menus } = (await request(app).get('/public/site-settings')).body
+      .demoSignup
+    expect(Object.keys(menus)).toEqual([
+      'fnb',
+      'retail',
+      'laundry',
+      'salon',
+      'bakery'
+    ])
+    expect(menus.fnb.core).toContain('Kasir')
+    const keys = menus.fnb.modules.map((m) => m.key)
+    expect(keys).toContain('fnb.qr')
+    expect(keys).not.toContain('purchasing')
+    expect(
+      menus.laundry.modules.find((m) => m.key === 'finance.budget')
+    ).toEqual({
+      key: 'finance.budget',
+      label: 'Anggaran',
+      menus: ['Anggaran'],
+      suggested: false
+    })
+  })
+
+  test('the demo has exactly the picked modules, above the default plan too', async () => {
+    expect(
+      await demoWith({
+        businessType: 'laundry',
+        modules: 'finance.budget,promo'
+      })
+    ).toEqual(['promo', 'finance.budget'])
+  })
+
+  test('nothing picked = core menus only; not sent = the default plan', async () => {
+    expect(await demoWith({ modules: '' })).toEqual([])
+    const plain = await demoWith()
+    expect(plain).toContain('fnb.qr')
+    expect(plain).not.toContain('purchasing')
+  })
+
+  test.each(['purchasing', 'salon.queue', 'ngawur'])(
+    'refused for F&B: %s',
+    async (modules) => {
+      expect((await post('', form({ modules }))).status).toBe(400)
+    }
+  )
+})
+
+describe('limits of one demo', () => {
+  const owner = async (over) => {
+    const body = await signUp(over)
+    const made = await post('/verify', { token: body.token })
+    const link = new URL(made.body.setPasswordUrl).searchParams.get('token')
+    await request(app)
+      .post('/auth/password-link/consume')
+      .send({ token: link, newPassword: 'rahasia-budi-1' })
+    const { tenantId } = await rowOf(body.email)
+    const outlet = await db.location.findOne({ where: { tenantId } })
+    return { tenantId, outlet }
+  }
+  const order = (store, i) =>
+    db.order.create({
+      store,
+      orderNumber: `LIM-${run}-${store}-${i}`,
+      status: 'pending',
+      totalPrice: 1000
+    })
+  const account = (store, i) =>
+    db.user.create({
+      userName: `lim_${run}_${store}_${i}`,
+      roleType: 'user',
+      userType: 'user',
+      status: 'active',
+      store
+    })
+  const reached = { code: 'DEMO_LIMIT_REACHED' }
+
+  test('outlets, accounts and transactions stop at the Console limits', async () => {
+    const { tenantId, outlet } = await owner()
+    await limits({ maxOutlets: 2, maxAccounts: 3, maxTransactions: 2 })
+
+    const more = (name) =>
+      db.location.create({ store: null, name, tenantId, businessType: 'fnb' })
+    await more(`Cabang ${run}`)
+    await expect(more(`Cabang tiga ${run}`)).rejects.toMatchObject(reached)
+
+    // The owner is the first account.
+    await account(outlet.id, 1)
+    await account(outlet.id, 2)
+    await expect(account(outlet.id, 3)).rejects.toMatchObject(reached)
+    const outsider = await account(null, 4)
+    await expect(outsider.update({ store: outlet.id })).rejects.toMatchObject(
+      reached
+    )
+
+    const first = await order(outlet.id, 1)
+    await order(outlet.id, 2)
+    // Deleting a transaction does not make room.
+    await first.destroy()
+    await expect(order(outlet.id, 3)).rejects.toMatchObject(reached)
+
+    // Raised in the Console: works at once.
+    await limits({ maxTransactions: 3 })
+    await order(outlet.id, 3)
+
+    // A customer, no longer a demo: no limit.
+    await limits({ maxTransactions: 1 })
+    await db.tenant.update({ isDemo: false }, { where: { id: tenantId } })
+    await order(outlet.id, 4)
+  })
+
+  test('parallel sales cannot pass the limit', async () => {
+    const { outlet } = await owner()
+    await limits({ maxTransactions: 3 })
+    const sale = (i) =>
+      db.sequelize.transaction((transaction) =>
+        db.order.create(
+          {
+            store: outlet.id,
+            orderNumber: `PAR-${run}-${outlet.id}-${i}`,
+            status: 'pending',
+            totalPrice: 1000
+          },
+          { transaction }
+        )
+      )
+    const results = await Promise.allSettled([1, 2, 3, 4, 5, 6].map(sale))
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(3)
+  })
+
+  test('a demo made in the Console has no limits', async () => {
+    await limits({ maxTransactions: 1, maxOutlets: 1, maxAccounts: 1 })
+    const tenant = await db.tenant.create({
+      code: `konsol-${run}`,
+      name: 'Demo Konsol',
+      status: 'active',
+      businessType: 'fnb',
+      isDemo: true
+    })
+    const outlet = await db.location.create({
+      name: `Konsol ${run}`,
+      tenantId: tenant.id,
+      businessType: 'fnb'
+    })
+    await order(outlet.id, 1)
+    await order(outlet.id, 2)
+    await account(outlet.id, 1)
+    await account(outlet.id, 2)
+  })
+
+  test('the app gets 409 with the reason, whatever the handler answered', async () => {
+    const { bodyFor, demoLimitResponder } = require('../utils/demoLimits')
+    const userContext = require('../utils/userContext')
+    const express = require('express')
+    const mini = express()
+    mini.use((_q, _s, next) => userContext.run({}, () => next()))
+    mini.use(demoLimitResponder)
+    const { outlet } = await owner()
+    await limits({ maxTransactions: 1 })
+    await order(outlet.id, 1)
+    mini.post('/sale', (_q, res) =>
+      order(outlet.id, 2).catch(() => res.status(500).json({ message: 'x' }))
+    )
+    const res = await request(mini).post('/sale')
+    expect(res.status).toBe(409)
+    expect(res.body).toEqual(bodyFor({ model: 'order', max: 1 }))
+    expect(res.body.message).toContain('maksimal 1 transaksi')
+  })
 })
 
 test('refused: unknown or expired link', async () => {

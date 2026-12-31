@@ -13,6 +13,7 @@ const db = require('../../db/models')
 const { APP_NAME, appUrlFor } = require('../../utils/appUrl')
 const { isEmailConfigured, sendEmail } = require('../../utils/emailService')
 const { provision } = require('./tenantProvisioningService')
+const { CATALOG, DEFAULT_PLAN } = require('../../utils/moduleCatalog')
 const { hashToken, issueLink } = require('./passwordLink')
 const { whatsapp, readSettings } = require('./platformSettings')
 
@@ -42,16 +43,55 @@ const line = (max) =>
     .max(max)
     .regex(/^[^\r\n<>]*$/)
 
-const signupSchema = z.object({
-  businessType: z.enum(['fnb', 'retail', 'laundry', 'salon', 'bakery']),
-  businessName: line(100),
-  fullName: line(100),
-  email: z.string().trim().toLowerCase().email().max(100),
-  phone: whatsapp,
-  consent: z.literal('yes'),
-  lang: z.enum(['id', 'en']).default('id'),
-  captcha: z.string().min(1).max(4096)
-})
+const BUSINESS_TYPES = ['fnb', 'retail', 'laundry', 'salon', 'bakery']
+
+// The menus a visitor can choose from, straight from the plan catalogue.
+// Modules outside the V1 scope are not offered (and stay off).
+const offered = (businessType) =>
+  CATALOG[businessType].modules.filter((module) => !module.phase2)
+const menuChoices = () =>
+  Object.fromEntries(
+    BUSINESS_TYPES.map((type) => [
+      type,
+      {
+        core: CATALOG[type].core.map((menu) => menu.label),
+        modules: offered(type).map(({ key, label, plans, menus }) => ({
+          key,
+          label,
+          menus: menus.map((menu) => menu.label),
+          suggested: plans.includes(DEFAULT_PLAN)
+        }))
+      }
+    ])
+  )
+
+const signupSchema = z
+  .object({
+    businessType: z.enum(BUSINESS_TYPES),
+    businessName: line(100),
+    fullName: line(100),
+    email: z.string().trim().toLowerCase().email().max(100),
+    phone: whatsapp,
+    consent: z.literal('yes'),
+    lang: z.enum(['id', 'en']).default('id'),
+    // "a,b,c"; empty = only the core menus; absent = the default plan.
+    modules: z
+      .string()
+      .max(1000)
+      .transform((text) => [...new Set(text.split(',').filter(Boolean))])
+      .optional(),
+    captcha: z.string().min(1).max(4096)
+  })
+  .superRefine((value, ctx) => {
+    const known = new Set(offered(value.businessType).map((m) => m.key))
+    for (const key of value.modules ?? [])
+      if (!known.has(key))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['modules'],
+          message: `unknown module "${key}"`
+        })
+  })
 
 const fail = (status, code, message) =>
   Object.assign(new Error(message), {
@@ -68,7 +108,8 @@ const isOpen = () =>
 
 const publicState = () => ({
   open: isOpen(),
-  captchaSiteKey: isOpen() ? process.env.TURNSTILE_SITE_KEY : null
+  captchaSiteKey: isOpen() ? process.env.TURNSTILE_SITE_KEY : null,
+  menus: isOpen() ? menuChoices() : null
 })
 
 async function captchaPassed(response, ip) {
@@ -160,7 +201,15 @@ async function requestSignup({ input, ip }) {
         'Pendaftaran sedang ramai. Coba lagi satu jam lagi.'
       )
     if (same >= MAX_MAILS_PER_EMAIL) return null
-    const { businessType, businessName, fullName, email, phone, lang } = input
+    const {
+      businessType,
+      businessName,
+      fullName,
+      email,
+      phone,
+      modules,
+      lang
+    } = input
     return db.demoSignup.create(
       {
         businessType,
@@ -168,6 +217,7 @@ async function requestSignup({ input, ip }) {
         fullName,
         email,
         phone,
+        modules: modules ?? null,
         lang,
         tokenHash: hashToken(token),
         tokenExpiresAt: new Date(Date.now() + TOKEN_TTL_MS)
@@ -319,7 +369,18 @@ async function provisionFor(row, demo, req) {
         name: row.businessName,
         phone: row.phone,
         isDemo: true,
-        demoDuration: demo.duration
+        demoDuration: demo.duration,
+        ...(row.modules
+          ? {
+              plan: DEFAULT_PLAN,
+              moduleOverrides: Object.fromEntries(
+                offered(row.businessType).map(({ key }) => [
+                  key,
+                  row.modules.includes(key)
+                ])
+              )
+            }
+          : {})
       },
       outlet: {
         name: row.businessName,
