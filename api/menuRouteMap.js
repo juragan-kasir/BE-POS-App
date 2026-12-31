@@ -103,6 +103,8 @@ const ALLOWLISTED_ROUTE_FILES = Object.freeze({
     'External scheduler surface, not a user menu; fail-closed CRON_SECRET (Bearer) gate.',
   'auth.js':
     'Public authentication + account self-service; the authorization/session layer owns admission.',
+  'public.js':
+    'What the website may read without a login (published prices, contact); no session, no tenant data.',
   // Canonical-permission surfaces (authorizationContextMiddleware + scope).
   'assignment.js': 'Store assignments; every mutation is re-authorized from the canonical context in the T-03A service.',
   'authorizationContext.js': 'Session context selection for the caller itself; authorization owns admission.',
