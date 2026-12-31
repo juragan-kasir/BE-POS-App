@@ -487,14 +487,15 @@ test.each([
   'TURNSTILE_SITE_KEY'
 ])('closed without %s', async (key) => {
   const site = () => request(app).get('/public/site-settings')
-  expect((await site()).body.demoSignup).toEqual({
+  expect((await site()).body.demoSignup).toMatchObject({
     open: true,
     captchaSiteKey: 'site-key'
   })
   delete process.env[key]
   expect((await site()).body.demoSignup).toEqual({
     open: false,
-    captchaSiteKey: null
+    captchaSiteKey: null,
+    menus: null
   })
   for (const res of [
     await post('', form()),
