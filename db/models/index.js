@@ -126,6 +126,8 @@ Object.keys(db).forEach((modelName) => {
   })
 })
 
+require('../../utils/demoLimits').installDemoLimitHooks(db)
+
 // ponytail: removed broken beforeSave hook that set updatedAt=null on create
 
 db.sequelize = sequelize

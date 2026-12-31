@@ -98,8 +98,8 @@ const view = (section, row) => ({
   updatedBy: row?.updatedBy ?? null
 })
 
-async function readSettings() {
-  const rows = await db.platformSetting.findAll()
+async function readSettings(transaction) {
+  const rows = await db.platformSetting.findAll({ transaction })
   return Object.fromEntries(
     SECTIONS.map((section) => [
       section,
@@ -131,6 +131,7 @@ async function publicSettings() {
 }
 
 module.exports = {
+  whatsapp,
   SCHEMAS,
   DEFAULTS,
   SECTIONS,

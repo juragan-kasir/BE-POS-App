@@ -28,11 +28,17 @@ const getFromAddress = () =>
   process.env.SMTP_FROM ||
   `"Bisa Nota" <${process.env.SMTP_USER || 'no-reply@localhost'}>`
 
+// Same mailbox, other display name (set in the Console).
+const withName = (from, name) => ({
+  name,
+  address: /<([^>]+)>/.exec(from)?.[1] ?? from
+})
+
 /**
  * Send an email via SMTP (nodemailer).
  * Throws a clear error when SMTP_* is not configured.
  */
-async function sendEmail({ to, subject, html, text }) {
+async function sendEmail({ to, subject, html, text, fromName, replyTo }) {
   const transporter = getTransporter()
   if (!transporter) {
     throw new Error(
@@ -41,7 +47,8 @@ async function sendEmail({ to, subject, html, text }) {
   }
 
   await transporter.sendMail({
-    from: getFromAddress(),
+    from: fromName ? withName(getFromAddress(), fromName) : getFromAddress(),
+    ...(replyTo ? { replyTo } : {}),
     to,
     subject,
     html,

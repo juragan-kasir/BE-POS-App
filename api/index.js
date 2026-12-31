@@ -35,6 +35,10 @@ const compression = require('compression')
 const { initSocket } = require('./service/socket')
 const userContext = require('../utils/userContext')
 const {
+  demoLimitResponder,
+  bodyFor: demoLimitBody
+} = require('../utils/demoLimits')
+const {
   valueTooLongResponder,
   valueTooLongFromError,
   bodyFor
@@ -217,6 +221,8 @@ app.use((req, res, next) => {
 app.use(valueTooLongResponder)
 // W3-z / Z2: a write refused for a tenant-less outlet answers 422, not 500.
 app.use(storeTenantResponder)
+// BR-DEMO-002: a write refused by a demo limit answers 409 with the reason.
+app.use(demoLimitResponder)
 
 // ponytail: structured request log JSON — sumber p95/p99 & error rate,
 // tanpa body/PII; skip OPTIONS (preflight noise)
@@ -598,6 +604,7 @@ app.use((err, req, res, _next) => {
       message: tooLarge ? 'Ukuran file melebihi batas 5 MB' : 'Upload ditolak'
     })
   }
+  if (err?.demoLimit) return res.status(409).json(demoLimitBody(err.demoLimit))
   console.error(err.stack)
   Sentry.captureException(err)
   res.status(err.status || 500).json({

@@ -14,18 +14,18 @@ const {
   publicSettings
 } = require('../service/platformSettings')
 
+const { publicState } = require('../service/demoSignup')
+
 const HISTORY = 10
 const AUDIT = { action: 'update_setting', entity: 'platform_setting' }
 
 const internalError = (res, label, err) => {
   console.error(`[platform] ${label} failed:`, err)
-  return res
-    .status(500)
-    .json({
-      success: false,
-      code: 'INTERNAL_ERROR',
-      message: 'Internal Server Error'
-    })
+  return res.status(500).json({
+    success: false,
+    code: 'INTERNAL_ERROR',
+    message: 'Internal Server Error'
+  })
 }
 
 // GET /platform/settings. The history comes along because the Console audit
@@ -142,7 +142,10 @@ async function updateSettings(req, res) {
 // GET /public/site-settings (no login): read by the website.
 async function getPublicSettings(_req, res) {
   try {
-    const settings = await publicSettings()
+    const settings = {
+      ...(await publicSettings()),
+      demoSignup: publicState()
+    }
     res.set('Cache-Control', 'public, max-age=60')
     return res.status(200).json(settings)
   } catch (err) {
