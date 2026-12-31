@@ -85,8 +85,19 @@ test('defaults: nothing published, demo limits of BR-DEMO-002', async () => {
     maxTransactions: 200
   })
   expect(res.body.smtpConfigured).toBe(false)
-  expect((await site()).body).toEqual({
-    pricing: null,
+  const { pricing: cards, ...rest } = (await site()).body
+  // The cards of the website's price page, without a price.
+  expect(cards.plans.map((p) => [p.key, p.name, p.monthly, p.yearly])).toEqual([
+    ['small', 'Starter', null, null],
+    ['medium', 'Bisnis', null, null],
+    ['full', 'Multi-cabang', null, null]
+  ])
+  expect(cards.plans[1]).toMatchObject({
+    badge: 'Paling lengkap',
+    tagline: 'Satu outlet, semua jalan'
+  })
+  expect(cards.plans[0].features).toContain('Laporan harian')
+  expect(rest).toEqual({
     contact: { whatsapp: null, email: null, hours: null },
     demoSignup: { open: false, captchaSiteKey: null, menus: null }
   })
@@ -111,13 +122,13 @@ test('a saved price reaches the website, is audited and shows in the history', a
     actor: user.userName,
     reason: REASON
   })
-  expect((await site()).body.pricing).toEqual({
+  expect((await site()).body.pricing).toMatchObject({
     currency: 'IDR',
     per: 'outlet',
     plans: [
-      { key: 'small', label: 'Kecil', monthly: 99000, yearly: 990000 },
-      { key: 'medium', label: 'Menengah', monthly: 199000, yearly: null },
-      { key: 'full', label: 'Lengkap', monthly: null, yearly: null }
+      { key: 'small', monthly: 99000, yearly: 990000 },
+      { key: 'medium', monthly: 199000, yearly: null },
+      { key: 'full', monthly: null, yearly: null }
     ]
   })
   const row = (await audits()).at(-1)
@@ -134,7 +145,50 @@ test('a saved price reaches the website, is audited and shows in the history', a
 
 test('an unpublished price never leaves the Console', async () => {
   await put('pricing', pricing({ published: false }))
-  expect((await site()).body.pricing).toBeNull()
+  const { plans } = (await site()).body.pricing
+  expect(plans.flatMap((p) => [p.monthly, p.yearly])).toEqual(
+    Array(6).fill(null)
+  )
+})
+
+test('card texts are edited in the Console and shown on the website', async () => {
+  const small = {
+    ...plan(99000),
+    name: 'Kecil',
+    badge: ' ',
+    tagline: 'Baru mulai',
+    description: '',
+    features: ['Kasir', 'Struk & laporan']
+  }
+  const value = pricing({
+    published: false,
+    plans: { small, medium: plan(null), full: plan(null) }
+  })
+  expect((await put('pricing', value)).status).toBe(200)
+  const { plans } = (await site()).body.pricing
+  expect(plans[0]).toEqual({
+    ...small,
+    key: 'small',
+    badge: null,
+    monthly: null
+  })
+  // Cards that were not touched keep their text.
+  expect(plans[1].name).toBe('Bisnis')
+})
+
+test('prices saved before the cards existed keep working', async () => {
+  await db.platformSetting.create({
+    section: 'pricing',
+    version: 4,
+    value: pricing()
+  })
+  const saved = (await get()).body.sections.pricing
+  expect(saved).toMatchObject({
+    version: 4,
+    value: { plans: { small: { monthly: 99000, name: 'Starter' } } }
+  })
+  const next = await put('pricing', saved.value, 4)
+  expect(next.status).toBe(200)
 })
 
 test('contact: WhatsApp is stored as 62…, e-mail settings stay private', async () => {
@@ -202,6 +256,28 @@ test.each([
     'pricing',
     pricing({
       plans: { small: plan(null), medium: plan(null), full: plan(null) }
+    })
+  ],
+  [
+    'card without a name',
+    'pricing',
+    pricing({
+      plans: {
+        small: { ...plan(1), name: ' ' },
+        medium: plan(1),
+        full: plan(1)
+      }
+    })
+  ],
+  [
+    'more than 12 benefits',
+    'pricing',
+    pricing({
+      plans: {
+        small: { ...plan(1), features: Array(13).fill('a') },
+        medium: plan(1),
+        full: plan(1)
+      }
     })
   ],
   ['missing plan', 'pricing', { published: false, plans: { small: plan(1) } }],
