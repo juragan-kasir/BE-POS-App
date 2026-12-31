@@ -4596,6 +4596,11 @@ postgres-interval@^1.1.0:
   dependencies:
     xtend "^4.0.0"
 
+prettier@^3.9.10:
+  version "3.10.3"
+  resolved "https://registry.npmjs.org/prettier/-/prettier-3.10.3.tgz"
+  integrity sha512-BTnIlluKDaNehpeqxmLdnGWzqQymkp9A7bk0oPcKBeXaTGreVa0Kc/Wmu/T1baKNCbxvDPBVCaRP4ZGCfL16QA==
+
 pretty-format@30.5.1:
   version "30.5.1"
   resolved "https://registry.npmjs.org/pretty-format/-/pretty-format-30.5.1.tgz"

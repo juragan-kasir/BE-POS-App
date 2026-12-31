@@ -26,7 +26,9 @@
     "rehearse:staging": "node scripts/rehearse-staging.js",
     "test": "node scripts/run-tests-sharded.js",
     "test:e2e": "node node_modules/.bin/jest --config jest.config.e2e.js --runInBand --forceExit --detectOpenHandles",
-    "test:isolation": "node --experimental-vm-modules node_modules/.bin/jest __tests__/ingredient-isolation.test.js --forceExit --detectOpenHandles"
+    "test:isolation": "node --experimental-vm-modules node_modules/.bin/jest __tests__/ingredient-isolation.test.js --forceExit --detectOpenHandles",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "author": "",
   "license": "ISC",
@@ -63,6 +65,7 @@
   "devDependencies": {
     "jest": "^30.4.2",
     "nodemon": "^3.1.3",
+    "prettier": "^3.9.10",
     "sequelize-cli": "6.6.5",
     "socket.io-client": "^4.8.4",
     "supertest": "^7.2.2"
