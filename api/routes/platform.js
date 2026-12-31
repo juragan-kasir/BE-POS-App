@@ -6,6 +6,7 @@ const { authorizationContextMiddleware } = require('../../utils/authorizationCon
 const { requirePlatformAdmin } = require('../../utils/requirePlatformAdmin')
 const { createUserEndpointLimiter } = require('../../utils/rateLimiters')
 const controller = require('../controller/platform')
+const settings = require('../controller/platformSettings')
 
 const router = express.Router()
 
@@ -53,5 +54,8 @@ router.post('/tenants/:id/owners/:ownerId/set-password', sensitiveLimiter, contr
 router.post('/tenants/:id/owners/:ownerId/password-link', sensitiveLimiter, controller.createPasswordLink)
 // CON-7: reset the outlet owner PIN (laundry/salon) with a mandatory reason.
 router.post('/tenants/:id/owner/reset-pin', sensitiveLimiter, controller.resetOwnerPin)
+// Platform settings: plan prices, contact, e-mail identity, demo limits.
+router.get('/settings', settings.getSettings)
+router.put('/settings/:section', settings.updateSettings)
 
 module.exports = router

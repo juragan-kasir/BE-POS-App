@@ -602,6 +602,14 @@ const E2_BATCHES = Object.freeze({
     migrations: ['20270102000001-fixed-assets-and-loans.js'],
     // Every accounting report reads fixed_asset, so run B50 BEFORE the merge.
     openGates: []
+  }),
+  B51: deepFreeze({
+    id: 'B51',
+    title: 'Platform settings',
+    expectedCount: 1,
+    migrations: ['20270103000001-platform-setting.js'],
+    // Until B51 runs only the settings endpoints fail; nothing else reads it.
+    openGates: []
   })
 })
 
@@ -654,7 +662,8 @@ const BATCH_ORDER = Object.freeze([
   'B47',
   'B48',
   'B49',
-  'B50'
+  'B50',
+  'B51'
 ])
 
 // D-08 B1 resume contracts. A resume finishes a batch whose earlier members

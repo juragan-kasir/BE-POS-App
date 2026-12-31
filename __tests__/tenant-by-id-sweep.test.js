@@ -134,6 +134,7 @@ const SKIP = [
   [/^post \/backup\/restore\//, 'restores a database backup'],
   [/\/:token\b/, 'public capability token, not a row id'],
   [/\/:key\b/, 'report key, not a row id'],
+  [/^put \/platform\/settings\//, 'name of a platform setting, not a row id'],
   [/\/:code\b/, 'code lookup, not a row id'],
   [/\/:entity\b/, 'audit entity name, not a row id'],
   [
