@@ -2,6 +2,12 @@
 
 const { z } = require('zod')
 const { PLANS, unknownModuleKeys } = require('../../utils/moduleCatalog')
+const {
+  REASON_MESSAGE,
+  looksLikeCredential,
+  containsPassword,
+  mentionsUserName
+} = require('../../utils/auditReason')
 
 // VC-01 G1 — POST /platform/tenants/provision payload.
 // Required: businessType, tenant{code,name}, owner{fullName,userName}. An
@@ -133,11 +139,25 @@ const demoSettingSchema = z.object({ duration: z.enum(DEMO_DURATION_KEYS).nullab
 // VC-01 G5/G6: every platform write that changes access or credentials
 // carries a reason, stored in the audit row (never a credential).
 const platformReasonSchema = z.object({ reason: z.string().trim().min(5).max(500) })
+// Password, PIN and new-owner actions also refuse a reason that looks like a
+// credential (utils/auditReason.js).
+const credentialReason = z
+  .string()
+  .trim()
+  .min(5)
+  .max(500)
+  .refine((reason) => !looksLikeCredential(reason), REASON_MESSAGE)
+const credentialReasonSchema = z.object({ reason: credentialReason })
 
 // CON-9B: the password the owner dictates. No message carries the value.
-const setOwnerPasswordSchema = platformReasonSchema.extend({
-  password: z.string().min(8, 'Password minimal 8 karakter').max(120, 'Password maksimal 120 karakter')
-})
+const setOwnerPasswordSchema = credentialReasonSchema
+  .extend({
+    password: z.string().min(8, 'Password minimal 8 karakter').max(120, 'Password maksimal 120 karakter')
+  })
+  .refine((data) => !containsPassword(data.reason, data.password), {
+    message: REASON_MESSAGE,
+    path: ['reason']
+  })
 
 // CON-4: PATCH /platform/tenants/:id — edit name, city, phone (main outlet).
 // At least one of the three must be present; every edit carries a reason.
@@ -163,15 +183,18 @@ const createOutletSchema = provisionOutletSchema.extend({
 // CON-6: POST /platform/tenants/:id/owners — same owner fields as
 // provisioning (without withOwnerPin) + mandatory reason. Empty phone/email
 // from the Console form are accepted and stored as null.
-const addOwnerSchema = coOwnerSchema.extend({
-  reason: z.string().trim().min(5).max(500)
-})
+const addOwnerSchema = coOwnerSchema
+  .extend({ reason: credentialReason })
+  .refine((data) => !mentionsUserName(data.reason, data.userName), {
+    message: REASON_MESSAGE,
+    path: ['reason']
+  })
 
 // CON-7: POST /platform/tenants/:id/owner/reset-pin — outlet + mandatory
 // reason. Console sends outletId as a string (contract Id), so coerce it.
 const resetPinSchema = z.object({
   outletId: z.coerce.number().int().positive(),
-  reason: z.string().trim().min(5).max(500)
+  reason: credentialReason
 })
 
 // ENT-1: PUT /platform/tenants/:id/modules — the full new setting (not a
@@ -192,6 +215,7 @@ module.exports = {
   resetPinSchema,
   demoSettingSchema,
   platformReasonSchema,
+  credentialReasonSchema,
   setOwnerPasswordSchema,
   updateTenantSchema,
   BUSINESS_TYPES,

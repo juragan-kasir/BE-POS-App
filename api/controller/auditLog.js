@@ -16,6 +16,7 @@
 // (200, no existence oracle) and record a DENIED attribution event.
 
 const db = require('../../db/models')
+const { safeReason } = require('../../utils/auditReason')
 const { canAccessResource } = require('../../utils/authContext')
 const {
   auditScopeWhere,
@@ -75,6 +76,11 @@ const emptyResult = (res, page = 1, limit = 20) =>
     pagination: paginationOf(page, limit, 0)
   })
 
+const withSafeReason = (row) => {
+  const audit = row.get({ plain: true })
+  return { ...audit, reason: safeReason(audit.action, audit.reason) }
+}
+
 const auditLogController = {
   async getAll(req, res) {
     try {
@@ -104,7 +110,7 @@ const auditLogController = {
       return res.status(200).json({
         success: true,
         message: 'Success get audit logs',
-        data: rows,
+        data: rows.map(withSafeReason),
         pagination: paginationOf(page, limit, count)
       })
     } catch (error) {
@@ -154,7 +160,7 @@ const auditLogController = {
       return res.status(200).json({
         success: true,
         message: 'Success get audit logs',
-        data,
+        data: data.map(withSafeReason),
         pagination: paginationOf(page, limit, total)
       })
     } catch (error) {
