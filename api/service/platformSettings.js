@@ -5,7 +5,7 @@
 // Console only learns whether they are set.
 const { z } = require('zod')
 const db = require('../../db/models')
-const { PLANS } = require('../../utils/moduleCatalog')
+const { CATALOG, DEFAULT_PLAN, PLANS } = require('../../utils/moduleCatalog')
 const { DEMO_DURATIONS } = require('../../utils/demoExpiry')
 
 const emptyToNull = (value) =>
@@ -231,6 +231,40 @@ const perType = (build) =>
   Object.fromEntries(
     PRICED_TYPES.map((type) => [pricingSection(type), build(CARDS[type])])
   )
+
+// Which modules the sign-up form on the website offers, per business type:
+// not at all, as a choice, or as a choice that is already ticked. Modules
+// outside the V1 scope cannot be offered, so they are not in the list.
+const SIGNUP_CHOICES = ['hidden', 'optional', 'picked']
+const signupSection = (type) => `signup_${type}`
+const offeredModules = (type) =>
+  CATALOG[type].modules.filter((module) => !module.phase2)
+const signupDefault = (type) => ({
+  modules: Object.fromEntries(
+    offeredModules(type).map(({ key, plans }) => [
+      key,
+      plans.includes(DEFAULT_PLAN) ? 'picked' : 'optional'
+    ])
+  )
+})
+// The defaults complete a row saved before a module existed; keys of modules
+// that are gone are dropped.
+const signupSchema = (type) =>
+  z.strictObject({
+    modules: z.object(
+      Object.fromEntries(
+        Object.entries(signupDefault(type).modules).map(([key, choice]) => [
+          key,
+          z.enum(SIGNUP_CHOICES).default(choice)
+        ])
+      )
+    )
+  })
+const perSignup = (build) =>
+  Object.fromEntries(
+    PRICED_TYPES.map((type) => [signupSection(type), build(type)])
+  )
+
 const count = (max) => z.number().int().min(1).max(max)
 
 const whatsapp = z
@@ -242,6 +276,7 @@ const whatsapp = z
 
 const SCHEMAS = {
   ...perType(pricingSchema),
+  ...perSignup(signupSchema),
   contact: z.strictObject({
     whatsapp: orNull(whatsapp),
     email: orNull(email),
@@ -264,6 +299,7 @@ const SCHEMAS = {
 
 const DEFAULTS = {
   ...perType(pricingDefault),
+  ...perSignup(signupDefault),
   contact: { whatsapp: null, email: null, hours: null },
   email: { senderName: 'Juragan Kasir', replyTo: null, notifyTo: [] },
   demo: {
@@ -326,6 +362,8 @@ async function publicSettings() {
 
 module.exports = {
   whatsapp,
+  offeredModules,
+  signupSection,
   SCHEMAS,
   DEFAULTS,
   SECTIONS,

@@ -263,6 +263,53 @@ describe('menus the visitor picks', () => {
     expect(plain).not.toContain('purchasing')
   })
 
+  describe('chosen in the Console', () => {
+    const signup = (type, modules) =>
+      db.platformSetting.upsert({
+        section: `signup_${type}`,
+        version: 1,
+        value: { modules }
+      })
+    afterEach(() =>
+      db.platformSetting.destroy({
+        where: { section: ['signup_fnb', 'signup_retail'] }
+      })
+    )
+
+    test('hidden ones leave the form, ticked ones start ticked, per type', async () => {
+      const listed = async () =>
+        (await request(app).get('/public/site-settings')).body.demoSignup.menus
+      const before = await listed()
+      await signup('fnb', {
+        'fnb.qr': 'hidden',
+        'fnb.kds': 'optional',
+        'multiStore.pricing': 'picked'
+      })
+      const after = await listed()
+      const ticked = Object.fromEntries(
+        after.fnb.modules.map((m) => [m.key, m.suggested])
+      )
+      expect(ticked).not.toHaveProperty('fnb.qr')
+      expect(ticked).toMatchObject({
+        'fnb.kds': false,
+        'multiStore.pricing': true,
+        // Not in the saved row: as in the catalogue.
+        inventory: true
+      })
+      expect(after.fnb.core).toEqual(before.fnb.core)
+      expect(after.retail).toEqual(before.retail)
+    })
+
+    test('a hidden module never reaches the demo, sent or not', async () => {
+      await signup('fnb', { 'fnb.qr': 'hidden', 'fnb.kds': 'optional' })
+      expect(await demoWith({ modules: 'fnb.qr,promo' })).toEqual(['promo'])
+      const plain = await demoWith()
+      expect(plain).toContain('inventory')
+      expect(plain).not.toContain('fnb.qr')
+      expect(plain).not.toContain('fnb.kds')
+    })
+  })
+
   test.each(['purchasing', 'salon.queue', 'ngawur'])(
     'refused for F&B: %s',
     async (modules) => {

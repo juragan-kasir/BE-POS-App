@@ -15,7 +15,12 @@ const { isEmailConfigured, sendEmail } = require('../../utils/emailService')
 const { provision } = require('./tenantProvisioningService')
 const { CATALOG, DEFAULT_PLAN } = require('../../utils/moduleCatalog')
 const { hashToken, issueLink } = require('./passwordLink')
-const { whatsapp, readSettings } = require('./platformSettings')
+const {
+  offeredModules,
+  readSettings,
+  signupSection,
+  whatsapp
+} = require('./platformSettings')
 
 const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
@@ -45,22 +50,31 @@ const line = (max) =>
 
 const BUSINESS_TYPES = ['fnb', 'retail', 'laundry', 'salon', 'bakery']
 
-// The menus a visitor can choose from, straight from the plan catalogue.
-// Modules outside the V1 scope are not offered (and stay off).
-const offered = (businessType) =>
-  CATALOG[businessType].modules.filter((module) => !module.phase2)
-const menuChoices = () =>
+// The menus a visitor can choose from: the plan catalogue, minus what the
+// Console hides from the form.
+const shownModules = (settings, type) => {
+  const choices = settings[signupSection(type)].value.modules
+  return offeredModules(type)
+    .filter(({ key }) => choices[key] !== 'hidden')
+    .map((module) => ({
+      ...module,
+      suggested: choices[module.key] === 'picked'
+    }))
+}
+const menuChoices = (settings) =>
   Object.fromEntries(
     BUSINESS_TYPES.map((type) => [
       type,
       {
         core: CATALOG[type].core.map((menu) => menu.label),
-        modules: offered(type).map(({ key, label, plans, menus }) => ({
-          key,
-          label,
-          menus: menus.map((menu) => menu.label),
-          suggested: plans.includes(DEFAULT_PLAN)
-        }))
+        modules: shownModules(settings, type).map(
+          ({ key, label, menus, suggested }) => ({
+            key,
+            label,
+            menus: menus.map((menu) => menu.label),
+            suggested
+          })
+        )
       }
     ])
   )
@@ -74,7 +88,7 @@ const signupSchema = z
     phone: whatsapp,
     consent: z.literal('yes'),
     lang: z.enum(['id', 'en']).default('id'),
-    // "a,b,c"; empty = only the core menus; absent = the default plan.
+    // "a,b,c"; empty = only the core menus; absent = the ticked ones.
     modules: z
       .string()
       .max(1000)
@@ -83,7 +97,7 @@ const signupSchema = z
     captcha: z.string().min(1).max(4096)
   })
   .superRefine((value, ctx) => {
-    const known = new Set(offered(value.businessType).map((m) => m.key))
+    const known = new Set(offeredModules(value.businessType).map((m) => m.key))
     for (const key of value.modules ?? [])
       if (!known.has(key))
         ctx.addIssue({
@@ -106,11 +120,25 @@ const isOpen = () =>
   !!process.env.TURNSTILE_SITE_KEY &&
   isEmailConfigured()
 
-const publicState = () => ({
-  open: isOpen(),
-  captchaSiteKey: isOpen() ? process.env.TURNSTILE_SITE_KEY : null,
-  menus: isOpen() ? menuChoices() : null
-})
+const publicState = async () =>
+  isOpen()
+    ? {
+        open: true,
+        captchaSiteKey: process.env.TURNSTILE_SITE_KEY,
+        menus: menuChoices(await readSettings())
+      }
+    : { open: false, captchaSiteKey: null, menus: null }
+
+// A page opened before a module was hidden may still send it: left out, so the
+// visitor is not stopped by a menu they cannot see any more.
+async function pickedModules({ businessType, modules }) {
+  const shown = shownModules(await readSettings(), businessType)
+  return shown
+    .filter(({ key, suggested }) =>
+      modules ? modules.includes(key) : suggested
+    )
+    .map(({ key }) => key)
+}
 
 async function captchaPassed(response, ip) {
   try {
@@ -183,6 +211,7 @@ async function requestSignup({ input, ip }) {
     }
   })
 
+  const modules = await pickedModules(input)
   const token = crypto.randomBytes(32).toString('base64url')
   const row = await db.sequelize.transaction(async (transaction) => {
     await lock(transaction)
@@ -201,15 +230,7 @@ async function requestSignup({ input, ip }) {
         'Pendaftaran sedang ramai. Coba lagi satu jam lagi.'
       )
     if (same >= MAX_MAILS_PER_EMAIL) return null
-    const {
-      businessType,
-      businessName,
-      fullName,
-      email,
-      phone,
-      modules,
-      lang
-    } = input
+    const { businessType, businessName, fullName, email, phone, lang } = input
     return db.demoSignup.create(
       {
         businessType,
@@ -217,7 +238,7 @@ async function requestSignup({ input, ip }) {
         fullName,
         email,
         phone,
-        modules: modules ?? null,
+        modules,
         lang,
         tokenHash: hashToken(token),
         tokenExpiresAt: new Date(Date.now() + TOKEN_TTL_MS)
@@ -374,7 +395,7 @@ async function provisionFor(row, demo, req) {
           ? {
               plan: DEFAULT_PLAN,
               moduleOverrides: Object.fromEntries(
-                offered(row.businessType).map(({ key }) => [
+                offeredModules(row.businessType).map(({ key }) => [
                   key,
                   row.modules.includes(key)
                 ])
