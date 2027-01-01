@@ -266,6 +266,31 @@ test('a hidden card stays off the website and does not count as a price', async 
   ).toBe(400)
 })
 
+test('the sign-up form has its own modules per business type', async () => {
+  const { sections } = (await get()).body
+  const { modules } = sections.signup_fnb.value
+  expect(modules).toMatchObject({
+    'fnb.qr': 'picked',
+    'multiStore.pricing': 'optional'
+  })
+  // Outside the V1 scope: cannot be offered.
+  expect(modules).not.toHaveProperty('purchasing')
+  expect(Object.keys(sections.signup_salon.value.modules)).toContain(
+    'salon.queue'
+  )
+
+  const res = await put('signup_fnb', {
+    modules: { ...modules, 'fnb.qr': 'hidden', purchasing: 'picked' }
+  })
+  expect(res.status).toBe(200)
+  expect(res.body.value.modules).toEqual({ ...modules, 'fnb.qr': 'hidden' })
+  const after = (await get()).body
+  expect(after.sections.signup_retail.version).toBe(0)
+  expect(after.history[0].section).toBe('signup_fnb')
+  const bad = await put('signup_fnb', { modules: { 'fnb.qr': 'mungkin' } }, 1)
+  expect(bad.status).toBe(400)
+})
+
 test('contact: WhatsApp is stored as 62…, e-mail settings stay private', async () => {
   const contact = await put('contact', {
     whatsapp: '0812-3456-7890',

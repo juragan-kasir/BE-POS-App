@@ -144,7 +144,7 @@ async function getPublicSettings(_req, res) {
   try {
     const settings = {
       ...(await publicSettings()),
-      demoSignup: publicState()
+      demoSignup: await publicState()
     }
     res.set('Cache-Control', 'public, max-age=60')
     return res.status(200).json(settings)
