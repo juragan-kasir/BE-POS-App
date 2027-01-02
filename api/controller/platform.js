@@ -1173,7 +1173,7 @@ async function setTenantModules(req, res) {
   }
 }
 
-// GET /platform/audit?tenantId=&actor=&action=&from=&to=&page=&pageSize=
+// GET /platform/audit?tenantId=&search=&actor=&action=&from=&to=&page=&pageSize=
 // (VC-01 G4) — cross-tenant audit trail for the Console. Only rows attached
 // to an existing tenant are returned; internal audit payloads never leave
 // the server. Filters mirror the Console AuditPage contract.
@@ -1212,6 +1212,14 @@ async function listAudit(req, res) {
 
   const actor = typeof req.query.actor === 'string' ? req.query.actor.trim() : ''
   if (actor) where.userName = { [Op.iLike]: `%${actor}%` }
+
+  // One search box: actor username, tenant name or tenant code. The Console
+  // shows actors as "@name", so a leading @ is not part of the search.
+  const search = typeof req.query.search === 'string' ? req.query.search.trim().replace(/^@+/, '') : ''
+  if (search) {
+    const like = { [Op.iLike]: `%${search.replace(/[\\%_]/g, '\\$&')}%` }
+    where[Op.or] = [{ userName: like }, { '$tenant.name$': like }, { '$tenant.code$': like }]
+  }
 
   const action = typeof req.query.action === 'string' ? req.query.action.trim() : ''
   if (action) where.action = action
