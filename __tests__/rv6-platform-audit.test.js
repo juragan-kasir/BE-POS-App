@@ -252,3 +252,31 @@ test('hanya platform admin: owner tenant dan tanpa token ditolak', async () => {
   const anon = await request(app).get('/platform/audit')
   expect(anon.status).toBe(401)
 })
+
+// QA FIND005 (2027-01-01): one search box for the actor and the tenant.
+test('search mencari username aktor, nama usaha, dan kode tenant', async () => {
+  const a = await provision()
+  const b = await provision()
+  const key = uniq()
+  const name = `Laundry 100% ${key}`
+  await db.tenant.update({ name }, { where: { id: a.tenant.id } })
+  const actor = `petugas_${key}`
+  const byTenant = await addAudit(a.tenant.id)
+  const byActor = await addAudit(b.tenant.id, { userName: actor })
+
+  const find = async (search, extra = '') => {
+    const res = await as(
+      `/platform/audit?pageSize=100&action=suspend${extra}&search=${encodeURIComponent(search)}`
+    )
+    expect(res.status).toBe(200)
+    expect(res.body.total).toBe(res.body.items.length)
+    return res.body.items.map((i) => i.id).sort((x, y) => x - y)
+  }
+  expect(await find(name.toUpperCase())).toEqual([byTenant.id])
+  expect(await find(a.tenant.code)).toEqual([byTenant.id])
+  expect(await find(`@${actor}`)).toEqual([byActor.id])
+  expect(await find(key)).toEqual([byTenant.id, byActor.id])
+  expect(await find(key, `&tenantId=${b.tenant.id}`)).toEqual([byActor.id])
+  // % and _ are ordinary characters here.
+  expect(await find(`petugas%${key}`)).toEqual([])
+})
