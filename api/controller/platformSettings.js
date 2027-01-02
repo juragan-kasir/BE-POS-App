@@ -4,6 +4,7 @@ const { isDeepStrictEqual } = require('node:util')
 const { z } = require('zod')
 const db = require('../../db/models')
 const { recordAudit } = require('../../utils/auditLog')
+const { changesBetween } = require('../../utils/auditView')
 const { isEmailConfigured } = require('../../utils/emailService')
 const {
   SCHEMAS,
@@ -48,7 +49,8 @@ async function getSettings(_req, res) {
         at: row.createdAt,
         actor: row.userName,
         section: row.newValues?.section ?? null,
-        reason: row.reason
+        reason: row.reason,
+        changes: changesBetween(row.oldValues?.value, row.newValues?.value)
       }))
     })
   } catch (err) {

@@ -146,7 +146,10 @@ test('daftar audit lintas tenant: urut terbaru, bentuk PlatformAuditList, tanpa 
         result: 'SUCCESS',
         tenantId: a.tenant.id,
         tenantCode: a.tenant.code,
-        tenantName: a.tenant.name
+        tenantName: a.tenant.name,
+        by: 'platform',
+        object: { type: 'tenant', id: a.tenant.id, name: null },
+        changes: []
       }
     ],
     page: 1,
@@ -163,7 +166,7 @@ test('daftar audit lintas tenant: urut terbaru, bentuk PlatformAuditList, tanpa 
   expect(all.body.items.every((item) => item.tenantId != null && item.tenantCode && item.tenantName)).toBe(true)
   for (const item of all.body.items) {
     expect(Object.keys(item).sort()).toEqual(
-      ['action', 'actor', 'at', 'id', 'reason', 'result', 'tenantCode', 'tenantId', 'tenantName'].sort()
+      ['action', 'actor', 'at', 'by', 'changes', 'id', 'object', 'reason', 'result', 'tenantCode', 'tenantId', 'tenantName'].sort()
     )
   }
   expect(JSON.stringify(all.body)).not.toContain('oldValues')
@@ -279,4 +282,58 @@ test('search mencari username aktor, nama usaha, dan kode tenant', async () => {
   expect(await find(key, `&tenantId=${b.tenant.id}`)).toEqual([byActor.id])
   // % and _ are ordinary characters here.
   expect(await find(`petugas%${key}`)).toEqual([])
+})
+
+// Console UI/UX audit P1 (2027-01-01): "Dibuat/Dihapus" said nothing about what.
+test('aksi tim platform memuat objek dan nilai lama → baru', async () => {
+  const t = await provision()
+  const edit = await request(app)
+    .patch(`/platform/tenants/${t.tenant.id}`)
+    .set('Authorization', `Bearer ${platformToken}`)
+    .send({ name: 'Usaha Nama Baru', reason: 'Ganti nama usaha' })
+  expect(edit.status).toBe(200)
+  const link = await request(app)
+    .post(`/platform/tenants/${t.tenant.id}/owners/${t.owner.id}/password-link`)
+    .set('Authorization', `Bearer ${platformToken}`)
+    .send({ reason: 'Owner lupa password' })
+  expect(link.status).toBe(200)
+
+  const { items } = (await as(`/platform/audit?tenantId=${t.tenant.id}&by=platform&pageSize=100`)).body
+  expect(items.find((i) => i.action === 'update_tenant')).toMatchObject({
+    by: 'platform',
+    object: { type: 'tenant', id: t.tenant.id, name: 'Usaha Nama Baru' },
+    changes: [{ field: 'name', from: 'Usaha RV616', to: 'Usaha Nama Baru' }]
+  })
+  expect(items.find((i) => i.action === 'password_link').object).toEqual({
+    type: 'user',
+    id: t.owner.id,
+    name: t.owner.userName
+  })
+})
+
+test('aksi tenant hanya memuat objeknya, bukan isi datanya', async () => {
+  const t = await provision()
+  const values = (extra) => ({ source: null, oldValues: null, ...extra })
+  const product = await addAudit(t.tenant.id, values({
+    action: 'create', entity: 'product', entityId: 7, newValues: { name: 'Es Teh', price: 5000 }
+  }))
+  const member = await addAudit(t.tenant.id, values({
+    action: 'delete', entity: 'member', entityId: 8, oldValues: { name: 'Budi Pelanggan', phone: '0812999' }
+  }))
+  const res = await as(`/platform/audit?tenantId=${t.tenant.id}&by=tenant&pageSize=100`)
+  expect(res.body.total).toBe(2)
+  const byId = new Map(res.body.items.map((i) => [i.id, i]))
+  expect(byId.get(product.id)).toMatchObject({
+    by: 'tenant',
+    object: { type: 'product', id: 7, name: 'Es Teh' },
+    changes: null
+  })
+  expect(byId.get(member.id)).toMatchObject({ object: { type: 'member', id: 8, name: null }, changes: null })
+  expect(JSON.stringify(res.body)).not.toMatch(/Budi|0812999|5000/)
+  // The membership row written while the team registers a tenant is the team's.
+  const team = await as(`/platform/audit?tenantId=${t.tenant.id}&by=platform&pageSize=100`)
+  expect(team.body.items.map((i) => i.object.type)).toContain('membership')
+  expect(team.body.items.every((i) => i.by === 'platform')).toBe(true)
+  const wrong = await as('/platform/audit?by=siapa')
+  expect(wrong.status).toBe(400)
 })
