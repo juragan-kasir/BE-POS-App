@@ -3,11 +3,12 @@
 const { isDeepStrictEqual } = require('node:util')
 const { Op } = require('sequelize')
 const db = require('../../db/models')
-const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, setOwnerPasswordSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, tenantModulesSchema, moduleOverrideIssues, BUSINESS_TYPES } = require('../validation/platformSchemas')
+const { provisionTenantSchema, demoSettingSchema, platformReasonSchema, credentialReasonSchema, setOwnerPasswordSchema, updateTenantSchema, createOutletSchema, addOwnerSchema, resetPinSchema, tenantModulesSchema, moduleOverrideIssues, BUSINESS_TYPES } = require('../validation/platformSchemas')
 const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { PLANS, PLAN_LABELS, DEFAULT_PLAN, catalogFor, effectiveModules, normalizeOverrides } = require('../../utils/moduleCatalog')
 const { APP_NAME, appUrlFor } = require('../../utils/appUrl')
 const { recordAudit } = require('../../utils/auditLog')
+const { REASON_MESSAGE, mentionsUserName, safeReason } = require('../../utils/auditReason')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision, generatePassword, generatePin, generateEmployeeId } = require('../service/tenantProvisioningService')
 const { createOutletForTenant } = require('../service/outletProvisioning')
@@ -349,6 +350,8 @@ const internalError = (res, label, err) => {
   return res.status(500).json({ success: false, code: 'INTERNAL_ERROR', message: 'Internal Server Error' })
 }
 
+const reasonRefused = (res) => validationFailed(res, { issues: [{ path: ['reason'], message: REASON_MESSAGE }] })
+
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/
 const AUDIT_RECENT = 10
 
@@ -440,7 +443,7 @@ async function tenantDetailFor(id) {
       at: a.createdAt,
       actor: a.userName || (a.userId != null ? `user#${a.userId}` : 'system'),
       action: a.action,
-      reason: a.reason || null,
+      reason: safeReason(a.action, a.reason),
       result: a.result || 'SUCCESS'
     }))
   }
@@ -876,7 +879,7 @@ const lockTenantOwner = async (id, rawOwnerId, transaction) => {
 // owner who is also a member of other tenants changes there too: those
 // tenants are returned (otherTenantCount) and kept in the audit metadata.
 async function resetOwnerPassword(req, res) {
-  const parsed = platformReasonSchema.safeParse(req.body || {})
+  const parsed = credentialReasonSchema.safeParse(req.body || {})
   return changeOwnerPassword(req, res, parsed, {
     action: 'reset_password',
     password: generatePassword(),
@@ -909,6 +912,7 @@ async function changeOwnerPassword(req, res, parsed, { action, password, mustCha
       const owner = await lockTenantOwner(id, req.params.ownerId, transaction)
       if (owner.missing || owner.forbidden) return owner
       const { tenant, user, otherTenantIds } = owner
+      if (mentionsUserName(parsed.data.reason, user.userName)) return { reasonRefused: true }
       if (password.trim().toLowerCase() === String(user.userName).toLowerCase()) return { sameAsUserName: true }
 
       user.password = password
@@ -938,6 +942,7 @@ async function changeOwnerPassword(req, res, parsed, { action, password, mustCha
     if (outcome.forbidden) {
       return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Platform accounts cannot be reset here' })
     }
+    if (outcome.reasonRefused) return reasonRefused(res)
     if (outcome.sameAsUserName) {
       return res
         .status(400)
@@ -959,7 +964,7 @@ async function changeOwnerPassword(req, res, parsed, { action, password, mustCha
 async function createPasswordLink(req, res) {
   const id = positiveInt(req.params.id, null)
   if (!id) return notFound(res)
-  const parsed = platformReasonSchema.safeParse(req.body || {})
+  const parsed = credentialReasonSchema.safeParse(req.body || {})
   if (!parsed.success) return validationFailed(res, parsed.error)
 
   try {
@@ -967,6 +972,7 @@ async function createPasswordLink(req, res) {
       const owner = await lockTenantOwner(id, req.params.ownerId, transaction)
       if (owner.missing || owner.forbidden) return owner
       const { tenant, user, otherTenantIds } = owner
+      if (mentionsUserName(parsed.data.reason, user.userName)) return { reasonRefused: true }
       if (tenant.status !== 'active' || isDemoExpired(tenant)) return { inactive: true }
 
       const link = await issueLink(db, { userId: user.id, tenant, createdBy: req.user?.id ?? null, transaction })
@@ -991,6 +997,7 @@ async function createPasswordLink(req, res) {
     if (outcome.forbidden) {
       return res.status(403).json({ success: false, code: 'FORBIDDEN', message: 'Platform accounts cannot be reset here' })
     }
+    if (outcome.reasonRefused) return reasonRefused(res)
     if (outcome.inactive) {
       return res.status(409).json({ success: false, code: 'INVALID_STATE', message: 'Tenant is not active' })
     }
@@ -1252,7 +1259,7 @@ async function listAudit(req, res) {
         at: audit.createdAt,
         actor: audit.userName || (audit.userId != null ? `user#${audit.userId}` : 'system'),
         action: audit.action,
-        reason: audit.reason || null,
+        reason: safeReason(audit.action, audit.reason),
         result: audit.result || 'SUCCESS',
         tenantId: tenant.id,
         tenantCode: tenant.code,
