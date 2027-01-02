@@ -127,6 +127,11 @@ test('a saved price reaches the website, is audited and shows in the history', a
     updatedBy: user.userName
   })
   // The Console audit page only lists rows with a tenant, so settings bring their own.
+  expect(settings.history[0].changes.length).toBeGreaterThan(0)
+  for (const change of settings.history[0].changes) {
+    expect(change).toEqual({ field: expect.any(String), from: change.from, to: change.to })
+    expect(change.from).not.toEqual(change.to)
+  }
   expect(settings.history[0]).toMatchObject({
     section: 'pricing',
     actor: user.userName,

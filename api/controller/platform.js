@@ -8,6 +8,7 @@ const { demoExpiresAtFor, isDemoExpired } = require('../../utils/demoExpiry')
 const { PLANS, PLAN_LABELS, DEFAULT_PLAN, catalogFor, effectiveModules, normalizeOverrides } = require('../../utils/moduleCatalog')
 const { APP_NAME, appUrlFor } = require('../../utils/appUrl')
 const { recordAudit } = require('../../utils/auditLog')
+const { PLATFORM_SOURCE, isPlatformAction, changesBetween, objectOf } = require('../../utils/auditView')
 const { REASON_MESSAGE, mentionsUserName, safeReason } = require('../../utils/auditReason')
 const { normalizeTenantCode } = require('../service/tenantIdentity')
 const { provision, generatePassword, generatePin, generateEmployeeId } = require('../service/tenantProvisioningService')
@@ -849,6 +850,15 @@ const isPlatformAccount = async (user, transaction) => {
   return grant != null
 }
 
+// Every account isPlatformAccount accepts.
+const platformAccountIds = async () => {
+  const [admins, grants] = await Promise.all([
+    db.user.findAll({ where: { roleType: 'super_admin', store: null }, attributes: ['id'], paranoid: false, raw: true }),
+    db.platformAdmin.findAll({ where: { status: 'ACTIVE' }, attributes: ['userId'], raw: true })
+  ])
+  return [...new Set([...admins.map((u) => Number(u.id)), ...grants.map((g) => Number(g.userId))])]
+}
+
 // The ACTIVE owner a credential action targets, with the locks it needs.
 // Lock order follows utils/membershipLocks: membership set, then user row.
 const lockTenantOwner = async (id, rawOwnerId, transaction) => {
@@ -1173,7 +1183,7 @@ async function setTenantModules(req, res) {
   }
 }
 
-// GET /platform/audit?tenantId=&search=&actor=&action=&from=&to=&page=&pageSize=
+// GET /platform/audit?tenantId=&search=&actor=&action=&by=&from=&to=&page=&pageSize=
 // (VC-01 G4) — cross-tenant audit trail for the Console. Only rows attached
 // to an existing tenant are returned; internal audit payloads never leave
 // the server. Filters mirror the Console AuditPage contract.
@@ -1224,6 +1234,11 @@ async function listAudit(req, res) {
   const action = typeof req.query.action === 'string' ? req.query.action.trim() : ''
   if (action) where.action = action
 
+  const { by } = req.query
+  if (by && by !== 'platform' && by !== 'tenant') {
+    return validationFailed(res, { issues: [{ path: ['by'], message: 'by must be platform or tenant' }] })
+  }
+
   const from = parseAuditDate(req.query.from)
   const to = parseAuditDate(req.query.to)
   if (from === null || to === null) {
@@ -1241,6 +1256,18 @@ async function listAudit(req, res) {
   }
 
   try {
+    // by=platform: the Juragan Kasir team, from the Console or as one of its
+    // accounts. by=tenant: everyone else.
+    const teamIds = await platformAccountIds()
+    const team = { [Op.or]: [{ source: { [Op.startsWith]: PLATFORM_SOURCE } }, { userId: teamIds }] }
+    if (by === 'platform') where[Op.and] = [team]
+    if (by === 'tenant') {
+      where[Op.and] = [
+        { source: { [Op.or]: [{ [Op.is]: null }, { [Op.notLike]: `${PLATFORM_SOURCE}%` }] } },
+        { userId: { [Op.or]: [{ [Op.is]: null }, { [Op.notIn]: teamIds }] } }
+      ]
+    }
+
     const { rows, count } = await db.auditLog.findAndCountAll({
       where,
       include: [
@@ -1259,9 +1286,16 @@ async function listAudit(req, res) {
       offset: (page - 1) * pageSize
     })
 
+    const userIds = rows.filter((row) => row.entity === 'user' && row.entityId && isPlatformAction(row)).map((row) => row.entityId)
+    const users = userIds.length
+      ? await db.user.findAll({ where: { id: userIds }, attributes: ['id', 'userName'], paranoid: false, raw: true })
+      : []
+    const userNames = new Map(users.map((u) => [Number(u.id), u.userName]))
+
     const items = rows.map((row) => {
       const audit = row.get({ plain: true })
       const tenant = audit.tenant
+      const byPlatform = isPlatformAction(audit)
       return {
         id: audit.id,
         at: audit.createdAt,
@@ -1271,7 +1305,10 @@ async function listAudit(req, res) {
         result: audit.result || 'SUCCESS',
         tenantId: tenant.id,
         tenantCode: tenant.code,
-        tenantName: tenant.name
+        tenantName: tenant.name,
+        by: byPlatform || teamIds.includes(Number(audit.userId)) ? 'platform' : 'tenant',
+        object: objectOf(audit, userNames),
+        changes: byPlatform ? changesBetween(audit.oldValues, audit.newValues) : null
       }
     })
 
