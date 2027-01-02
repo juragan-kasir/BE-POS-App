@@ -77,7 +77,7 @@ const provision = async (businessType = 'fnb') => {
       owner: {
         fullName: 'Owner CON5',
         userName: `con5_own_${uniq()}`,
-        phone: '0813',
+        phone: '08132345678',
         withOwnerPin: businessType === 'laundry' || businessType === 'salon'
       }
     })

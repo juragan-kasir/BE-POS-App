@@ -51,7 +51,7 @@ const basePayload = (businessType = 'fnb', patch = {}) => {
     businessType,
     tenant: { code: `${P}-${businessType}-${uniq()}`.toLowerCase(), name: 'G1 Tenant', city: 'Bandung', phone: '0812', isDemo: true },
     outlet: { name: 'Outlet G1', address: 'Jl. G1', timezone: 'Asia/Jakarta', openTime: '08:00', closeTime: '22:00' },
-    owner: { fullName: 'Owner G1', userName: `${P}_own_${uniq()}`, phone: '0813', email: `${P}_${uniq()}@test.com`, withOwnerPin: false }
+    owner: { fullName: 'Owner G1', userName: `${P}_own_${uniq()}`, phone: '08132345678', email: `${P}_${uniq()}@test.com`, withOwnerPin: false }
   }
   return { ...payload, ...patch }
 }

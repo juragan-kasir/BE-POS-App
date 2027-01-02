@@ -65,7 +65,7 @@ test('audit provisioning dan membership membawa userName aktor platform', async 
       owner: {
         fullName: 'Owner CON8',
         userName: `${P}_own_${uniq()}`,
-        phone: '0813',
+        phone: '08132345678',
         email: `${P}_${uniq()}@test.com`,
         withOwnerPin: false
       }
