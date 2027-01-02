@@ -1,6 +1,7 @@
 'use strict'
 
 const { z } = require('zod')
+const { whatsapp } = require('../service/platformSettings')
 const { PLANS, unknownModuleKeys } = require('../../utils/moduleCatalog')
 const {
   REASON_MESSAGE,
@@ -57,11 +58,24 @@ const ownerUserNameSchema = z
   .max(50)
   .regex(/^[a-zA-Z0-9._-]+$/, 'userName may contain letters, digits, dot, underscore or dash')
 
+// The credentials go to this number. Same rule as the contact number in the
+// platform settings, but kept as typed. Empty is stored as null.
+const ownerPhoneSchema = z
+  .string()
+  .trim()
+  .max(30)
+  .refine(
+    (value) => value === '' || whatsapp.safeParse(value).success,
+    'Nomor WhatsApp tidak valid, contoh 081234567890'
+  )
+  .nullable()
+  .optional()
+
 // Same fields as addOwnerSchema: empty phone/email are accepted, stored as null.
 const coOwnerSchema = z.object({
   fullName: z.string().trim().min(1).max(100),
   userName: ownerUserNameSchema,
-  phone: z.string().trim().max(30).nullable().optional(),
+  phone: ownerPhoneSchema,
   email: z.union([z.string().trim().email().max(100), z.literal('')]).nullable().optional()
 })
 
@@ -105,7 +119,7 @@ const provisionTenantSchema = z
     owner: z.object({
       fullName: z.string().trim().min(1).max(100),
       userName: ownerUserNameSchema,
-      phone: z.string().trim().max(30).nullable().optional(),
+      phone: ownerPhoneSchema,
       email: z.string().trim().email().max(100).nullable().optional(),
       withOwnerPin: z.boolean().optional()
     }),

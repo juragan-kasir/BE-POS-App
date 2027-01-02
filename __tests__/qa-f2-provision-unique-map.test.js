@@ -60,7 +60,7 @@ const basePayload = (overrides = {}) => {
     businessType: 'fnb',
     tenant: { code, name: 'QA F2 Tenant', city: 'Bandung', phone: '0812', isDemo: false },
     outlet: { name: 'Outlet QA F2', address: 'Jl. F2', timezone: 'Asia/Jakarta', openTime: '08:00', closeTime: '22:00' },
-    owner: { fullName: 'Owner QA F2', userName, phone: '0813', email, withOwnerPin: false }
+    owner: { fullName: 'Owner QA F2', userName, phone: '08132345678', email, withOwnerPin: false }
   }
 }
 

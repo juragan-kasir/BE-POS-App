@@ -62,9 +62,9 @@ const provision = async () => {
       businessType: 'retail',
       tenant: { code: key.toLowerCase(), name: 'Usaha CON2' },
       outlet: { name: 'Outlet CON2', address: 'Jl. CON2', timezone: 'Asia/Jakarta', openTime: '08:00', closeTime: '22:00' },
-      owner: { fullName: 'Owner CON2', userName: `con2_own_${uniq()}`.toLowerCase(), phone: '0813', email: `con2_own_${uniq()}@test.com` },
+      owner: { fullName: 'Owner CON2', userName: `con2_own_${uniq()}`.toLowerCase(), phone: '08132345678', email: `con2_own_${uniq()}@test.com` },
       coOwners: [
-        { fullName: 'Co Owner CON2', userName: `con2_co_${uniq()}`.toLowerCase(), phone: '0814', email: `con2_co_${uniq()}@test.com` }
+        { fullName: 'Co Owner CON2', userName: `con2_co_${uniq()}`.toLowerCase(), phone: '08142345678', email: `con2_co_${uniq()}@test.com` }
       ]
     })
   expect(res.status).toBe(201)
@@ -100,7 +100,7 @@ test('provision owner + co-owner: login and context say mustChangePassword, add 
     .send({
       fullName: 'Owner Tambahan',
       userName: `con2_add_${uniq()}`.toLowerCase(),
-      phone: '0815',
+      phone: '08152345678',
       email: `con2_add_${uniq()}@test.com`,
       reason: 'Tambah owner cabang'
     })

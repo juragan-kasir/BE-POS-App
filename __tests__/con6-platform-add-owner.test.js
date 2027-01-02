@@ -76,7 +76,7 @@ const provision = async () => {
       owner: {
         fullName: 'Owner CON6',
         userName: `con6_own_${uniq()}`,
-        phone: '0813',
+        phone: '08132345678',
         email: `con6_own_${uniq()}@test.com`
       }
     })
@@ -92,7 +92,7 @@ const as = (method, path, token = platformToken) =>
 const ownerBody = (extra = {}) => ({
   fullName: 'Owner Dua',
   userName: `con6_own_${uniq()}`.toLowerCase(),
-  phone: '0812',
+  phone: '081212345678',
   email: `con6_${uniq()}@test.com`,
   reason: REASON,
   ...extra
@@ -110,7 +110,7 @@ test('POST owners membuat akun owner + membership tenant_admin, password sekali,
       id: expect.any(Number),
       fullName: 'Owner Dua',
       userName: input.userName,
-      phone: '0812',
+      phone: '081212345678',
       email: input.email,
       status: 'ACTIVE'
     },
@@ -124,7 +124,7 @@ test('POST owners membuat akun owner + membership tenant_admin, password sekali,
     userType: 'admin',
     fullName: 'Owner Dua',
     userName: input.userName,
-    phoneNumber: '0812',
+    phoneNumber: '081212345678',
     email: input.email,
     status: 'active',
     store: p.outlet.id

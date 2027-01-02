@@ -71,7 +71,7 @@ const provision = async ({ city, phone } = {}) => {
         ...(phone !== undefined ? { phone } : {})
       },
       outlet: { name: 'Outlet CON4', address: 'Jl. CON4', timezone: 'Asia/Jakarta', openTime: '08:00', closeTime: '22:00' },
-      owner: { fullName: 'Owner CON4', userName: `con4_own_${uniq()}`, phone: '0813', withOwnerPin: false }
+      owner: { fullName: 'Owner CON4', userName: `con4_own_${uniq()}`, phone: '08132345678', withOwnerPin: false }
     })
   expect(res.status).toBe(201)
   created.tenants.push(res.body.tenant.id)

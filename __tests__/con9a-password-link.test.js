@@ -59,7 +59,7 @@ const provision = async () => {
       businessType: 'retail',
       tenant: { code: key.toLowerCase(), name: 'Usaha CON9' },
       outlet: { name: 'Outlet CON9', address: 'Jl. CON9', timezone: 'Asia/Jakarta', openTime: '08:00', closeTime: '22:00' },
-      owner: { fullName: 'Owner CON9', userName: `con9_own_${uniq()}`, phone: '0813' }
+      owner: { fullName: 'Owner CON9', userName: `con9_own_${uniq()}`, phone: '08132345678' }
     })
   expect(res.status).toBe(201)
   created.tenants.push(res.body.tenant.id)

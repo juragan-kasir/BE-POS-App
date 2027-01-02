@@ -19,7 +19,7 @@ const created = { users: [], tenants: [], keys: [] }
 let platformUser
 let platformToken
 
-const person = (patch = {}) => ({ fullName: 'Owner Cown', userName: `${P}_${uniq()}`, email: `${P}_${uniq()}@test.com`, phone: '0813', ...patch })
+const person = (patch = {}) => ({ fullName: 'Owner Cown', userName: `${P}_${uniq()}`, email: `${P}_${uniq()}@test.com`, phone: '08132345678', ...patch })
 
 const payload = (patch = {}) => ({
   businessType: 'fnb',
